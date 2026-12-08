@@ -1,0 +1,153 @@
+(
+    id: "dungeon_crypt",
+    name: "Sunken Crypt",
+    is_outdoor: false,
+    ambient_light_lux: 85.0,
+    generator: DungeonWfc((
+        seed: 9001,
+        tile_size_m: 4.0,
+        level_height_m: 4.0,
+        grid_bounds: (5, 1, 5),
+        max_retries: 64,
+        kit_registry: [
+            (
+                id: "crypt_floor",
+                model_id: "crypt_floor",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "open",
+                    z_neg: "open",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 3.0,
+                allow_rotations: false,
+            ),
+            (
+                id: "crypt_wall",
+                model_id: "crypt_wall",
+                sockets: (
+                    x_pos: "wall_edge",
+                    x_neg: "wall_edge",
+                    z_pos: "open",
+                    z_neg: "solid",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 2.0,
+                allow_rotations: true,
+            ),
+            (
+                id: "crypt_corner",
+                model_id: "crypt_corner",
+                sockets: (
+                    x_pos: "wall_edge",
+                    x_neg: "solid",
+                    z_pos: "wall_edge",
+                    z_neg: "solid",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 1.0,
+                allow_rotations: true,
+            ),
+            (
+                id: "crypt_pillar",
+                model_id: "crypt_pillar",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "open",
+                    z_neg: "open",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 1.5,
+                allow_rotations: false,
+            ),
+            (
+                id: "crypt_corridor",
+                model_id: "crypt_corridor",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "wall_edge",
+                    z_neg: "wall_edge",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 2.0,
+                allow_rotations: true,
+            ),
+        ],
+        socket_connections: [],
+        pinned_rooms: [
+            (
+                name: "entrance_foyer",
+                cells: [
+                    (
+                        grid_pos: (2, 0, 2),
+                        piece_id: "crypt_floor",
+                        rotation_steps: 0,
+                    ),
+                ],
+            ),
+        ],
+    )),
+    placed_structures: [],
+    lights: [
+        (
+            id: "foyer_torch_east",
+            position: ((9.5, 2.4, 8.0)),
+            color: (1.0, 0.58, 0.22),
+            kind: Point(
+                intensity: 1600.0,
+                range: 12.0,
+            ),
+            shadows_enabled: true,
+        ),
+        (
+            id: "foyer_torch_west",
+            position: ((6.5, 2.4, 8.0)),
+            color: (1.0, 0.58, 0.22),
+            kind: Point(
+                intensity: 1600.0,
+                range: 12.0,
+            ),
+            shadows_enabled: false,
+        ),
+    ],
+    triggers: [
+        (
+            id: "crypt_exit_trigger",
+            position: ((8.0, 0.0, 6.0)),
+            shape: Box(half_extents: (1.5, 1.5, 1.5)),
+            on_enter_script: Some("return_to_meadow"),
+        ),
+    ],
+    waypoints: [
+        (
+            id: "crypt_entrance",
+            position: ((8.0, 0.3, 8.0)),
+            yaw_deg: 180.0,
+            tags: ["party_spawn", "entrance_foyer"],
+        ),
+    ],
+    actors: [
+        (
+            id: "hero_lead",
+            name: "Sir Roland",
+            model_id: "hero_knight",
+            position: ((8.0, 0.3, 8.0)),
+            yaw_deg: 180.0,
+            snap_to_terrain: false,
+            initial_animation: CombatIdle,
+            equipment: {
+                "hand_r": "iron_longsword",
+                "hand_l": "kite_shield",
+                "head": "steel_helm",
+            },
+        ),
+    ],
+)

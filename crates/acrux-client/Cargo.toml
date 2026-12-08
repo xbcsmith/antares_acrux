@@ -1,0 +1,25 @@
+[package]
+name = "acrux-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acrux-domain.workspace = true
+acrux-nav.workspace = true
+acrux-protocol.workspace = true
+acrux-sdk.workspace = true
+acrux-sim.workspace = true
+acrux-terrain.workspace = true
+avian3d.workspace = true
+bevy.workspace = true
+bytemuck.workspace = true
+clap.workspace = true
+noise.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

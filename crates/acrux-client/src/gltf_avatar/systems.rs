@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! ECS systems driving GLTF skeletal animation graphs and bone-socket equipment attachments.
+
+use super::{
+    AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
+    SocketAttachment, attach_glb_model,
+};
+use acrux_domain::models::{AnimationAction, EquipmentSocket};
+use acrux_domain::types::ContentId;
+use bevy::gltf::Gltf;
+use bevy::prelude::*;
+use bevy::world_serialization::WorldAsset;
+use std::collections::HashMap;
+use std::time::Duration;
+
+fn find_descendant<F>(
+    root: Entity,
+    children_q: &Query<&Children>,
+    mut predicate: F,
+) -> Option<Entity>
+where
+    F: FnMut(Entity) -> bool,
+{
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        if predicate(entity) {
+            return Some(entity);
+        }
+        if let Ok(children) = children_q.get(entity) {
+            for child in children.iter() {
+                stack.push(child);
+            }
+        }
+    }
+    None
+}
+
+/// Builds a Bevy [`AnimationGraph`] once an avatar's [`Gltf`] asset and descendant
+/// [`AnimationPlayer`] are both present, then starts playing the desired initial clip.
+pub fn setup_avatar_animation_graphs(
+    mut commands: Commands,
+    gltfs: Option<Res<Assets<Gltf>>>,
+    mut graphs: Option<ResMut<Assets<AnimationGraph>>>,
+    children_q: Query<&Children>,
+    mut players: Query<&mut AnimationPlayer>,
+    mut avatars: Query<(Entity, &mut AvatarRig, Option<&mut AvatarAnimationState>)>,
+) {
+    let (Some(gltfs), Some(graphs)) = (gltfs.as_deref(), graphs.as_deref_mut()) else {
+        return;
+    };
+
+    for (avatar_entity, mut rig, anim_state) in &mut avatars {
+        if rig.graph_built {
+            continue;
+        }
+        let Some(gltf) = gltfs.get(&rig.gltf_handle) else {
+            continue;
+        };
+        let Some(player_entity) =
+            find_descendant(avatar_entity, &children_q, |e| players.contains(e))
+        else {
+            continue;
+        };
+
+        let mut graph = AnimationGraph::new();
+        let mut node_indices = HashMap::new();
+        for (action, clip_name) in rig.clips.all_entries() {
+            if let Some(clip_handle) = gltf.named_animations.get(clip_name) {
+                let node_idx = graph.add_clip(clip_handle.clone(), 1.0, graph.root);
+                node_indices.insert(action, node_idx);
+            }
+        }
+
+        let graph_handle = graphs.add(graph);
+        let mut transitions = AnimationTransitions::new();
+
+        let (desired_action, should_loop) = anim_state
+            .as_deref()
+            .map(|s| (s.desired, s.looping))
+            .unwrap_or((AnimationAction::Idle, true));
+
+        let chosen = node_indices
+            .get(&desired_action)
+            .copied()
+            .map(|idx| (desired_action, idx))
+            .or_else(|| {
+                node_indices
+                    .get(&AnimationAction::Idle)
+                    .copied()
+                    .map(|idx| (AnimationAction::Idle, idx))
+            })
+            .or_else(|| node_indices.iter().next().map(|(&a, &idx)| (a, idx)));
+
+        let mut started_action = None;
+        if let Some((action, node_idx)) = chosen
+            && let Ok(mut player) = players.get_mut(player_entity)
+        {
+            let active_anim = transitions.play(&mut player, node_idx, Duration::ZERO);
+            if should_loop || AvatarAnimationState::is_looping_action(action) {
+                active_anim.repeat();
+            }
+            started_action = Some(action);
+        }
+
+        commands
+            .entity(player_entity)
+            .insert((AnimationGraphHandle(graph_handle), transitions));
+
+        rig.node_indices = node_indices;
+        rig.graph_built = true;
+
+        if let Some(mut state) = anim_state {
+            state.active = started_action;
+        }
+    }
+}
+
+/// Watches [`AvatarAnimationState`] changes and cross-fades the descendant [`AnimationPlayer`].
+pub fn drive_avatar_animation_transitions(
+    children_q: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
+    mut avatars: Query<(Entity, &AvatarRig, &mut AvatarAnimationState)>,
+) {
+    for (avatar_entity, rig, mut state) in &mut avatars {
+        if !rig.graph_built || state.active == Some(state.desired) {
+            continue;
+        }
+        let Some(&node_idx) = rig.node_indices.get(&state.desired) else {
+            continue;
+        };
+        let Some(player_entity) =
+            find_descendant(avatar_entity, &children_q, |e| players.contains(e))
+        else {
+            continue;
+        };
+        if let Ok((mut player, mut transitions)) = players.get_mut(player_entity) {
+            let duration = Duration::from_secs_f32(state.blend_secs.max(0.0));
+            let active_anim = transitions.play(&mut player, node_idx, duration);
+            if state.looping {
+                active_anim.repeat();
+            }
+            state.active = Some(state.desired);
+        }
+    }
+}
+
+/// Spawns and parents equipped `.glb` item models onto matching named skeleton bone entities.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_avatar_equipment_sockets(
+    mut commands: Commands,
+    model_db: Res<ModelDatabaseResource>,
+    mut cache: ResMut<GlbHandleCache>,
+    asset_server: Option<Res<AssetServer>>,
+    children_q: Query<&Children>,
+    names_q: Query<&Name>,
+    attachments_q: Query<&SocketAttachment>,
+    mut avatars: Query<(Entity, &AvatarRig, &mut AvatarEquipment)>,
+) {
+    for (avatar_entity, rig, mut equipment) in &mut avatars {
+        let sockets_to_remove: Vec<EquipmentSocket> = equipment
+            .attached_entities
+            .iter()
+            .filter_map(|(socket, &attached_entity)| {
+                let desired = equipment.equipped.get(socket);
+                let current_matches = desired.is_some_and(|desired_id| {
+                    attachments_q
+                        .get(attached_entity)
+                        .is_ok_and(|att| &att.model_id == desired_id)
+                });
+                if current_matches {
+                    None
+                } else {
+                    Some(socket.clone())
+                }
+            })
+            .collect();
+
+        for socket in sockets_to_remove {
+            if let Some(old_entity) = equipment.attached_entities.remove(&socket) {
+                commands.entity(old_entity).despawn();
+            }
+        }
+
+        let desired_items: Vec<(EquipmentSocket, ContentId)> = equipment
+            .equipped
+            .iter()
+            .filter(|(socket, _)| !equipment.attached_entities.contains_key(*socket))
+            .map(|(s, id)| (s.clone(), id.clone()))
+            .collect();
+
+        for (socket, item_model_id) in desired_items {
+            let Some(bone_name) = rig.sockets.bone_name(&socket) else {
+                continue;
+            };
+            let Some(item_def) = model_db.0.get(&item_model_id) else {
+                continue;
+            };
+            let Some(bone_entity) = find_descendant(avatar_entity, &children_q, |e| {
+                names_q.get(e).is_ok_and(|n| n.as_str() == bone_name)
+            }) else {
+                continue;
+            };
+
+            let cache_key =
+                GlbHandleCache::scene_cache_key(&item_def.glb_path, item_def.scene_index);
+            let scene_handle = if let Some(cached) = cache.scenes.get(&cache_key) {
+                cached.clone()
+            } else if let Some(ref server) = asset_server {
+                cache.load_scene(server, &item_def.glb_path, item_def.scene_index)
+            } else {
+                Handle::<WorldAsset>::default()
+            };
+
+            let attachment_entity = commands
+                .spawn((
+                    SocketAttachment {
+                        socket: socket.clone(),
+                        model_id: item_model_id,
+                    },
+                    Transform::IDENTITY,
+                    ChildOf(bone_entity),
+                ))
+                .id();
+
+            attach_glb_model(&mut commands, attachment_entity, item_def, scene_handle);
+            equipment
+                .attached_entities
+                .insert(socket, attachment_entity);
+        }
+    }
+}

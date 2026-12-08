@@ -1,0 +1,12 @@
+[package]
+name = "acrux-nav"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acrux-domain.workspace = true
+thiserror.workspace = true
