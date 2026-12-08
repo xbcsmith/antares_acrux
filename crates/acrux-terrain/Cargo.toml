@@ -1,0 +1,21 @@
+[package]
+name = "acrux-terrain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acrux-domain.workspace = true
+bevy_math = { version = "0.20", default-features = false, features = ["std"] }
+bevy_procedural_tilemaps.workspace = true
+noise.workspace = true
+noiz.workspace = true
+ordered-float.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

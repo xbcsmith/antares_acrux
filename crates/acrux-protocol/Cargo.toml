@@ -1,0 +1,13 @@
+[package]
+name = "acrux-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acrux-domain.workspace = true
+serde.workspace = true
+thiserror.workspace = true

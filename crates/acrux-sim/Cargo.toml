@@ -1,0 +1,17 @@
+[package]
+name = "acrux-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acrux-domain.workspace = true
+acrux-protocol.workspace = true
+acrux-script.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+serde.workspace = true
+thiserror.workspace = true

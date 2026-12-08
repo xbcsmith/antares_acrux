@@ -1,0 +1,6 @@
+(
+    display_unit: Meters,
+    terrain_stream_radius: 1,
+    enable_grass_instancing: true,
+    initial_hour: 10,
+)

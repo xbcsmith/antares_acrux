@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! Campaign content database loader for RON manifests, models, and area definitions.
+
+use acrux_domain::areas::{AreaDefinition, AreaError};
+use acrux_domain::campaign::{CampaignConfigError, CampaignMetadata, GameConfig};
+use acrux_domain::models::{ModelDatabase, ModelDatabaseError};
+use acrux_domain::types::ContentId;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Errors returned while loading a campaign into a [`ContentDatabase`].
+#[derive(Error, Debug)]
+pub enum DatabaseError {
+    /// Failed to load `campaign.ron`.
+    #[error("Failed to load campaign metadata: {0}")]
+    CampaignMetadata(#[source] Box<CampaignConfigError>),
+    /// Failed to load `config.ron`.
+    #[error("Failed to load campaign config: {0}")]
+    GameConfig(#[source] Box<CampaignConfigError>),
+    /// Failed to load `data/models.ron`.
+    #[error("Failed to load model database: {0}")]
+    Models(#[source] Box<ModelDatabaseError>),
+    /// Failed to enumerate `data/areas/`.
+    #[error("Failed to read areas directory '{path}': {source}")]
+    AreasDirIo {
+        /// Path to the areas directory.
+        path: String,
+        /// Underlying filesystem error.
+        source: std::io::Error,
+    },
+    /// Failed to load or parse a single area RON file.
+    #[error("Failed to load area file '{path}': {source}")]
+    AreaLoad {
+        /// Path to the area RON file.
+        path: String,
+        /// Underlying area load error.
+        source: Box<AreaError>,
+    },
+    /// Two area RON files declared the same [`ContentId`].
+    #[error("Duplicate area id '{area_id}' found in '{path}'")]
+    DuplicateAreaId {
+        /// Duplicate area identifier.
+        area_id: ContentId,
+        /// File path where the duplicate was encountered.
+        path: String,
+    },
+}
+
+/// Complete in-memory campaign content database loaded from a campaign root directory.
+#[derive(Debug, Clone)]
+pub struct ContentDatabase {
+    /// Root filesystem directory of the loaded campaign.
+    pub campaign_root: PathBuf,
+    /// Top-level campaign metadata loaded from `campaign.ron`.
+    pub metadata: CampaignMetadata,
+    /// Runtime campaign configuration loaded from `config.ron` (or defaults).
+    pub config: GameConfig,
+    /// Authoritative `.glb` model manifest loaded from `data/models.ron`.
+    pub models: ModelDatabase,
+    /// All area definitions loaded from `data/areas/*.ron`, keyed by [`ContentId`].
+    pub areas: BTreeMap<ContentId, AreaDefinition>,
+}
+
+impl ContentDatabase {
+    /// Loads a campaign directory into a [`ContentDatabase`].
+    ///
+    /// Reads `campaign.ron`, `config.ron` (falling back to [`GameConfig::default()`] when
+    /// absent), `data/models.ron`, and every `*.ron` file in `data/areas/` sorted
+    /// deterministically by filename.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DatabaseError`] if any required manifest is missing, unreadable, fails
+    /// RON deserialization, or declares duplicate IDs.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    /// use acrux_sdk::database::ContentDatabase;
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let db = ContentDatabase::load_campaign(Path::new("data/test_campaign"))?;
+    ///     assert_eq!(db.metadata.id.as_str(), "test_campaign");
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn load_campaign(campaign_dir: &Path) -> Result<Self, DatabaseError> {
+        let campaign_path = campaign_dir.join("campaign.ron");
+        let metadata = CampaignMetadata::load_from_file(&campaign_path)
+            .map_err(|e| DatabaseError::CampaignMetadata(Box::new(e)))?;
+
+        let config_path = campaign_dir.join("config.ron");
+        let config = if config_path.exists() {
+            GameConfig::load_from_file(&config_path)
+                .map_err(|e| DatabaseError::GameConfig(Box::new(e)))?
+        } else {
+            GameConfig::default()
+        };
+
+        let models_path = campaign_dir.join("data").join("models.ron");
+        let models = ModelDatabase::load_from_file(&models_path)
+            .map_err(|e| DatabaseError::Models(Box::new(e)))?;
+
+        let areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
+
+        Ok(Self {
+            campaign_root: campaign_dir.to_path_buf(),
+            metadata,
+            config,
+            models,
+            areas,
+        })
+    }
+
+    /// Retrieves an [`AreaDefinition`] by [`ContentId`].
+    #[must_use]
+    pub fn area(&self, id: &ContentId) -> Option<&AreaDefinition> {
+        self.areas.get(id)
+    }
+
+    /// Returns the campaign's configured starting [`AreaDefinition`], if present.
+    #[must_use]
+    pub fn starting_area(&self) -> Option<&AreaDefinition> {
+        self.areas.get(&self.metadata.starting_area)
+    }
+}
+
+fn load_areas_dir(areas_dir: &Path) -> Result<BTreeMap<ContentId, AreaDefinition>, DatabaseError> {
+    let mut areas = BTreeMap::new();
+    if !areas_dir.exists() {
+        return Ok(areas);
+    }
+
+    let entries = std::fs::read_dir(areas_dir).map_err(|source| DatabaseError::AreasDirIo {
+        path: areas_dir.display().to_string(),
+        source,
+    })?;
+
+    let mut ron_paths: Vec<PathBuf> = Vec::new();
+    for entry_res in entries {
+        let entry = entry_res.map_err(|source| DatabaseError::AreasDirIo {
+            path: areas_dir.display().to_string(),
+            source,
+        })?;
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("ron") {
+            ron_paths.push(path);
+        }
+    }
+
+    ron_paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+    for path in ron_paths {
+        let area =
+            AreaDefinition::load_from_file(&path).map_err(|source| DatabaseError::AreaLoad {
+                path: path.display().to_string(),
+                source: Box::new(source),
+            })?;
+        if areas.contains_key(&area.id) {
+            return Err(DatabaseError::DuplicateAreaId {
+                area_id: area.id,
+                path: path.display().to_string(),
+            });
+        }
+        areas.insert(area.id.clone(), area);
+    }
+
+    Ok(areas)
+}

@@ -1,0 +1,8 @@
+(
+    id: "test_campaign",
+    name: "Acrux Test Campaign",
+    version: "0.1.0",
+    author: "Acrux Team",
+    description: "Self-contained deterministic test campaign with sunlit outdoor meadow and WFC sunken crypt.",
+    starting_area: "outdoor_meadow",
+)
