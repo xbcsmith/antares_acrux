@@ -3,7 +3,9 @@
 
 //! Command-line tool for Acrux campaign validation and asset tooling.
 
-use acrux_sdk::{ContentDatabase, Validator, write_test_campaign_glbs};
+use acrux_sdk::{
+    ContentDatabase, Severity, Validator, write_test_campaign_audio, write_test_campaign_glbs,
+};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -45,6 +47,11 @@ enum CampaignAction {
         /// Path to the campaign root directory (writes into `<PATH>/assets/models/`).
         path: PathBuf,
     },
+    /// Generate all deterministic `.wav` fixture clips for a test campaign.
+    GenerateTestAudio {
+        /// Path to the campaign root directory (writes into `<PATH>/assets/audio/`).
+        path: PathBuf,
+    },
 }
 
 fn run_validate(path: &Path) -> ExitCode {
@@ -77,21 +84,29 @@ fn run_validate(path: &Path) -> ExitCode {
         );
         ExitCode::FAILURE
     } else {
+        let warnings = findings
+            .iter()
+            .filter(|f| f.severity() == Severity::Warning)
+            .count();
         println!(
-            "Campaign '{}' validated successfully ({} models, {} areas, 0 errors).",
+            "Campaign '{}' validated successfully ({} models, {} areas, {} party member(s), \
+             {} audio clip(s), 0 errors, {warnings} warning(s)).",
             db.metadata.id,
             db.models.len(),
-            db.areas.len()
+            db.areas.len(),
+            db.party.as_ref().map_or(0, |party| party.members.len()),
+            db.audio.clips.len()
         );
         ExitCode::SUCCESS
     }
 }
 
-fn run_generate_test_glbs(path: &Path) -> ExitCode {
-    match write_test_campaign_glbs(path) {
+/// Reports the outcome of a fixture generator that writes `kind` files under `path`.
+fn report_generated(kind: &str, path: &Path, result: std::io::Result<Vec<PathBuf>>) -> ExitCode {
+    match result {
         Ok(paths) => {
             println!(
-                "Generated {} .glb model(s) under '{}':",
+                "Generated {} {kind} file(s) under '{}':",
                 paths.len(),
                 path.display()
             );
@@ -102,7 +117,7 @@ fn run_generate_test_glbs(path: &Path) -> ExitCode {
         }
         Err(err) => {
             eprintln!(
-                "[ERROR] Failed to generate test .glb models under '{}': {err}",
+                "[ERROR] Failed to generate test {kind} files under '{}': {err}",
                 path.display()
             );
             ExitCode::FAILURE
@@ -115,7 +130,33 @@ fn main() -> ExitCode {
     match cli.command {
         Commands::Campaign { action } => match action {
             CampaignAction::Validate { path } => run_validate(&path),
-            CampaignAction::GenerateTestGlbs { path } => run_generate_test_glbs(&path),
+            CampaignAction::GenerateTestGlbs { path } => {
+                report_generated(".glb", &path, write_test_campaign_glbs(&path))
+            }
+            CampaignAction::GenerateTestAudio { path } => {
+                report_generated(".wav", &path, write_test_campaign_audio(&path))
+            }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cli_parses_generate_test_audio() {
+        let cli = Cli::try_parse_from(["acrux-cli", "campaign", "generate-test-audio", "dir"]);
+        assert!(matches!(
+            cli.map(|c| c.command),
+            Ok(Commands::Campaign {
+                action: CampaignAction::GenerateTestAudio { path }
+            }) if path == Path::new("dir")
+        ));
+    }
+
+    #[test]
+    fn test_cli_rejects_generate_test_audio_without_path() {
+        assert!(Cli::try_parse_from(["acrux-cli", "campaign", "generate-test-audio"]).is_err());
     }
 }

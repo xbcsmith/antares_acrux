@@ -36,7 +36,7 @@ foundation with Neverwinter Nights and Baldur's Gate 3 design pillars:
 - **Classic CRPG Depth and SDK v2**: Feats and multiclass builds, visible
   skill-check dialogues with companion interjections, companion approval arcs
   and banter, Stronghold/Keep management, and a standalone visual Campaign
-  Builder GUI (`acrux-builder`).
+  Builder GUI (`acrux-sdk`).
 - **Command/Event Simulation Core**: Authoritative `GameCommand` -> `acrux-sim`
   -> `GameEvent` separation established in Phase 0 for deterministic testing,
   save/load, scripting, and future online co-op (with network transport deferred
@@ -136,7 +136,7 @@ technical debt:
 | --------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | **Game Engine**                   | `bevy`                                                                  | `0.20.1`                                                                   | 3D PBR rendering, GLTF 2.0 scenes, skeletal `AnimationGraph`, ECS, picking, audio |
 | **In-Game UI**                    | `bevy_egui`                                                             | `0.43.1`                                                                   | Multi-column RPG management screens (inventory, spellbook, merchant, stronghold)  |
-| **Builder GUI**                   | `eframe` / `egui`                                                       | `0.38.0`                                                                   | Standalone desktop Campaign Builder application (`acrux-builder`)                 |
+| **Builder GUI**                   | `eframe` / `egui`                                                       | `0.38.0`                                                                   | Standalone desktop Campaign Builder application (`acrux-sdk`, `gui` feature)      |
 | **Physics / Spatial**             | `avian3d`                                                               | `0.8.0`                                                                    | Terrain/GLB colliders, 3D raycasts and shapecasts for LOS, cover, and triggers    |
 | **NavMesh Generation**            | `bevy_rerecast` / `avian_rerecast`                                      | `0.6.1` / `0.7.1`                                                          | Voxelized 3D polygon + detail NavMesh generation across slopes, stairs, and GLBs  |
 | **Steering / Crowd AI**           | `bevy_landmass` / `landmass_rerecast`                                   | `0.13.0` / `0.4.0`                                                         | 3D pathfinding, desired velocity steering, local agent avoidance, formations      |
@@ -153,7 +153,6 @@ technical debt:
 ```mermaid
 flowchart TD
     subgraph Authoring["Authoring and CLI"]
-        Builder["acrux-builder (eframe 0.38 GUI)"]
         CLI["acrux-cli (clap 4.6 CLI)"]
     end
 
@@ -168,11 +167,9 @@ flowchart TD
         Terrain["acrux-terrain (Chunked Heightmaps + WFC Kits + Stamps)"]
         Script["acrux-script (Sandboxed Rhai 1.27 VM + Hooks)"]
         Domain["acrux-domain (RPG Rules, Stats, Items, Spells, Quests, Feats)"]
-        SDK["acrux-sdk (ContentDatabase, RON Loader, Validator, Packager)"]
+        SDK["acrux-sdk (ContentDatabase, RON Loader, Validator, Packager, Campaign Builder GUI)"]
     end
 
-    Builder --> SDK
-    Builder --> Terrain
     CLI --> SDK
     Client --> Protocol
     Client --> Sim
@@ -186,6 +183,7 @@ flowchart TD
     Terrain --> Domain
     SDK --> Domain
     SDK --> Script
+    SDK -.->|gui feature| Terrain
 ```
 
 ### Procedural Environment and 3D Navigation Pipeline
@@ -233,7 +231,7 @@ flowchart LR
 - Create root `Cargo.toml` workspace (Rust `2024` edition, resolver `"3"`),
   `.markdownlint.json`, and workspace crates: `acrux-domain`, `acrux-protocol`,
   `acrux-sim`, `acrux-sdk`, `acrux-cli`, and stub crates `acrux-script`,
-  `acrux-terrain`, `acrux-nav`, `acrux-client`, `acrux-builder`.
+  `acrux-terrain`, `acrux-nav`, `acrux-client`.
 - Configure workspace-wide clippy lints forbidding unguarded `unwrap_used`,
   `expect_used`, and `let_underscore_must_use` in library code.
 - Define `ContentId`, `EntityUid` (UUIDv7), `WorldPos` (`[f32; 3]`),
@@ -428,13 +426,17 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] Multi-avatar 3D party spawning and runtime Lead Character switching
-- [ ] Third-Person spring-arm orbit camera and `WASD` locomotion controller
-- [ ] Isometric Tactical pan/zoom/orbit camera with occlusion cutaway
-- [ ] 3D raycast picking for movement and approach-to-interact workflows
-- [ ] Exploration HUD, minimap, game log, and `AudioPlugin` ported to Bevy
-      `0.20`
-- [ ] `docs/explanation/implementation.md` updated for Phase 2
+- [x] Multi-avatar 3D party spawning and runtime Lead Character switching
+      (completed)
+- [x] Third-Person spring-arm orbit camera and `WASD` locomotion controller
+      (completed)
+- [x] Isometric Tactical pan/zoom/orbit camera with occlusion cutaway
+      (completed)
+- [x] 3D raycast picking for movement and approach-to-interact workflows
+      (completed)
+- [x] Exploration HUD, minimap, game log, and `AudioPlugin` ported to Bevy
+      `0.20` (completed)
+- [x] `docs/explanation/implementation.md` updated for Phase 2 (completed)
 
 #### 2.6 Success Criteria
 
@@ -782,15 +784,19 @@ flowchart LR
 
 ---
 
-### Phase 8: SDK v2 and Visual Campaign Builder (`acrux-builder`)
+### Phase 8: SDK v2 and Visual Campaign Builder (`acrux-sdk`)
 
 #### 8.1 Feature Work
 
-- Port Antares's standalone editor into `crates/acrux-builder/` on `eframe 0.38`
-  / `egui 0.38` (retaining proven tabs for Metadata, Config, Audio, Items,
-  Spells, Conditions, Monsters, Classes, Levels, Races, Proficiencies, Skills,
-  Quests, Dialogues, NPCs, Stock Templates, and Validation while removing all
-  legacy procedural mesh editors).
+- Keep the `acrux-sdk` library free of GUI dependencies for `acrux-client` and
+  `acrux-cli`: gate `eframe`, `egui`, `rfd`, `rodio`, `dirs`, and
+  `acrux-terrain` behind an optional `gui` Cargo feature, and set
+  `required-features = ["gui"]` on the `acrux-sdk` binary target.
+- Port Antares's standalone editor into `crates/acrux-sdk/` on `eframe 0.38` /
+  `egui 0.38` (retaining proven tabs for Metadata, Config, Audio, Items, Spells,
+  Conditions, Monsters, Classes, Levels, Races, Proficiencies, Skills, Quests,
+  Dialogues, NPCs, Stock Templates, and Validation while removing all legacy
+  procedural mesh editors).
 - Build new and upgraded Acrux authoring tabs:
   - **3D Area, Terrain, and WFC Editor**: Interactive noise/biome sliders with
     live chunk preview, brush tools for `FlattenCircle`/`RoadSpline` stamps, WFC
@@ -809,7 +815,7 @@ flowchart LR
 
 #### 8.2 Integrate Feature
 
-- Add **"Playtest From Cursor"** button in `acrux-builder` that launches
+- Add **"Playtest From Cursor"** button in `acrux-sdk` that launches
   `acrux-client` directly into the active Area and coordinates.
 - Finalize `acrux-cli` subcommands for headless CI validation, template
   scaffolding (`acrux-cli campaign init`), and `.tar.gz` SHA-256 module
@@ -817,8 +823,8 @@ flowchart LR
 
 #### 8.3 Configuration Updates
 
-- Add `.yaml` editor workspace configuration (`builder_config.yaml`) supporting
-  CLI flags and environment variable overrides per workspace standards.
+- Add `.yaml` editor workspace configuration (`sdk_config.yaml`) supporting CLI
+  flags and environment variable overrides per workspace standards.
 
 #### 8.4 Testing Requirements
 
@@ -831,7 +837,7 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] Ported `acrux-builder` (`eframe 0.38`) core database tabs with undo/redo
+- [ ] Ported `acrux-sdk` (`eframe 0.38`) core database tabs with undo/redo
 - [ ] 3D Area editor with procedural terrain stamps, WFC pinning, `.glb`
       placement, waypoints, triggers, and NavMesh overlay
 - [ ] `.glb` bone-socket and animation-clip inspector tab
@@ -846,7 +852,7 @@ flowchart LR
 - All four Rust quality gates and `cargo audit --deny warnings` pass across the
   entire workspace.
 - A brand-new campaign created, terrain-generated, scripted, validated, and
-  packaged in `acrux-builder` loads and plays cleanly in `acrux-client`.
+  packaged in `acrux-sdk` loads and plays cleanly in `acrux-client`.
 
 ---
 

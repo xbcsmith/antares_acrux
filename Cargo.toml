@@ -10,7 +10,6 @@ members = [
     "crates/acrux-sdk",
     "crates/acrux-client",
     "crates/acrux-cli",
-    "crates/acrux-builder",
 ]
 
 [workspace.package]
@@ -39,7 +38,7 @@ acrux-nav = { path = "crates/acrux-nav" }
 acrux-sdk = { path = "crates/acrux-sdk" }
 
 # Game engine & physics
-bevy = { version = "0.20.1", default-features = true }
+bevy = { version = "0.20.1", default-features = true, features = ["wav"] }
 avian3d = { version = "0.8.0", default-features = true }
 bevy_procedural_tilemaps = { version = "0.5.1", default-features = false }
 

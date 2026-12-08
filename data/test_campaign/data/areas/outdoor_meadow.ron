@@ -222,13 +222,26 @@
             tags: ["quest_marker"],
         ),
     ],
+    // The party from `data/party.ron` spawns at the `party_spawn` waypoint.
+    // Everything pickable sits on the flattened pad, at least 3 m from it.
     actors: [
         (
-            id: "hero_lead",
-            name: "Sir Roland",
-            model_id: "hero_knight",
-            position: ((0.0, 2.5, 0.0)),
-            yaw_deg: 0.0,
+            id: "elder_maren",
+            name: "Elder Maren",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((-3.5, 2.5, 3.0)),
+            yaw_deg: 130.0,
+            snap_to_terrain: true,
+            initial_animation: Idle,
+        ),
+        (
+            id: "meadow_goblin",
+            name: "Goblin Raider",
+            kind: Monster,
+            model_id: "monster_goblin",
+            position: ((3.0, 2.5, 5.5)),
+            yaw_deg: -150.0,
             snap_to_terrain: true,
             initial_animation: Idle,
             equipment: {
@@ -238,4 +251,35 @@
             },
         ),
     ],
+    interactables: [
+        (
+            id: "shrine_door",
+            name: "Weathered Shrine Door",
+            kind: Door,
+            model_id: "oak_door",
+            position: ((6.0, 2.5, 0.0)),
+            yaw_deg: 90.0,
+            snap_to_terrain: true,
+        ),
+        (
+            id: "travelers_chest",
+            name: "Traveler's Chest",
+            kind: Container,
+            model_id: "iron_chest",
+            position: ((3.5, 2.5, -3.5)),
+            yaw_deg: -45.0,
+            snap_to_terrain: true,
+        ),
+        (
+            id: "dropped_helm",
+            name: "Dented Helm",
+            kind: GroundItem,
+            model_id: "steel_helm",
+            position: ((-3.5, 2.5, -2.0)),
+            yaw_deg: 20.0,
+            snap_to_terrain: true,
+        ),
+    ],
+    music: Some("meadow_theme"),
+    ambience: Some("meadow_wind"),
 )

@@ -4,8 +4,10 @@
 //! Campaign content database loader for RON manifests, models, and area definitions.
 
 use acrux_domain::areas::{AreaDefinition, AreaError};
+use acrux_domain::audio::{AudioManifest, AudioManifestError};
 use acrux_domain::campaign::{CampaignConfigError, CampaignMetadata, GameConfig};
 use acrux_domain::models::{ModelDatabase, ModelDatabaseError};
+use acrux_domain::party::{PartyDefinition, PartyError};
 use acrux_domain::types::ContentId;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +25,12 @@ pub enum DatabaseError {
     /// Failed to load `data/models.ron`.
     #[error("Failed to load model database: {0}")]
     Models(#[source] Box<ModelDatabaseError>),
+    /// Failed to load `data/party.ron`.
+    #[error("Failed to load data/party.ron: {0}")]
+    Party(#[source] Box<PartyError>),
+    /// Failed to load `data/audio.ron`.
+    #[error("Failed to load data/audio.ron: {0}")]
+    Audio(#[source] Box<AudioManifestError>),
     /// Failed to enumerate `data/areas/`.
     #[error("Failed to read areas directory '{path}': {source}")]
     AreasDirIo {
@@ -62,13 +70,18 @@ pub struct ContentDatabase {
     pub models: ModelDatabase,
     /// All area definitions loaded from `data/areas/*.ron`, keyed by [`ContentId`].
     pub areas: BTreeMap<ContentId, AreaDefinition>,
+    /// Starting party from `data/party.ron`, if the campaign declares one.
+    pub party: Option<PartyDefinition>,
+    /// Audio clips from `data/audio.ron` (empty when absent).
+    pub audio: AudioManifest,
 }
 
 impl ContentDatabase {
     /// Loads a campaign directory into a [`ContentDatabase`].
     ///
     /// Reads `campaign.ron`, `config.ron` (falling back to [`GameConfig::default()`] when
-    /// absent), `data/models.ron`, and every `*.ron` file in `data/areas/` sorted
+    /// absent), `data/models.ron`, the optional `data/party.ron` and
+    /// `data/audio.ron`, and every `*.ron` file in `data/areas/` sorted
     /// deterministically by filename.
     ///
     /// # Errors
@@ -105,6 +118,24 @@ impl ContentDatabase {
         let models = ModelDatabase::load_from_file(&models_path)
             .map_err(|e| DatabaseError::Models(Box::new(e)))?;
 
+        let party_path = campaign_dir.join("data").join("party.ron");
+        let party = if party_path.exists() {
+            Some(
+                PartyDefinition::load_from_file(&party_path)
+                    .map_err(|e| DatabaseError::Party(Box::new(e)))?,
+            )
+        } else {
+            None
+        };
+
+        let audio_path = campaign_dir.join("data").join("audio.ron");
+        let audio = if audio_path.exists() {
+            AudioManifest::load_from_file(&audio_path)
+                .map_err(|e| DatabaseError::Audio(Box::new(e)))?
+        } else {
+            AudioManifest::default()
+        };
+
         let areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
 
         Ok(Self {
@@ -113,6 +144,8 @@ impl ContentDatabase {
             config,
             models,
             areas,
+            party,
+            audio,
         })
     }
 

@@ -1,6 +1,67 @@
+// Every knob is spelled out here; any omitted field keeps its default.
 (
+    // Unit shown in UI overlays: Meters or Feet.
     display_unit: Meters,
     terrain_stream_radius: 1,
     enable_grass_instancing: true,
     initial_hour: 10,
+    camera: (
+        // Mode active when an area loads: ThirdPerson or Isometric.
+        default_mode: ThirdPerson,
+        transition_secs: 0.6,
+        isometric: (
+            pan_speed: 12.0,
+            edge_pan_enabled: true,
+            edge_pan_margin_px: 12.0,
+            zoom_min_m: 6.0,
+            zoom_max_m: 35.0,
+            zoom_default_m: 18.0,
+            zoom_step_m: 2.0,
+            pitch_min_deg: 35.0,
+            pitch_max_deg: 70.0,
+            pitch_default_deg: 50.0,
+            yaw_default_deg: 45.0,
+            orbit_sensitivity: 0.35,
+            cutaway_radius_m: 1.5,
+            cutaway_alpha: 0.25,
+        ),
+        third_person: (
+            follow_distance_m: 5.5,
+            min_distance_m: 0.8,
+            eye_height_m: 1.6,
+            shoulder_offset_m: 0.45,
+            mouse_sensitivity: 0.15,
+            mouse_look_requires_button: true,
+            pitch_min_deg: -35.0,
+            pitch_max_deg: 65.0,
+            pitch_default_deg: 22.0,
+            collision_radius_m: 0.25,
+            follow_smoothing: 14.0,
+        ),
+    ),
+    controls: (
+        move_forward: W,
+        move_backward: S,
+        move_left: A,
+        move_right: D,
+        walk_modifier: ShiftLeft,
+        toggle_camera: V,
+        cycle_lead: Tab,
+        snap_to_lead: C,
+        cancel: Escape,
+        // One key per party slot 1..=6.
+        select_member: (F1, F2, F3, F4, F5, F6),
+        double_tap_secs: 0.35,
+        interaction_radius_m: 2.0,
+        walk_speed_mps: 2.0,
+        run_speed_mps: 4.5,
+    ),
+    // Mixer volumes in 0.0..=1.0.
+    audio: (
+        master_volume: 1.0,
+        music_volume: 0.5,
+        ambient_volume: 0.6,
+        sfx_volume: 0.8,
+        ui_volume: 0.7,
+    ),
 )

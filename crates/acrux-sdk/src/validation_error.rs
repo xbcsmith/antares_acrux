@@ -1,0 +1,304 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! Structured campaign validation findings and their severities.
+
+use acrux_domain::audio::AudioBus;
+use acrux_domain::models::AnimationAction;
+use acrux_domain::types::ContentId;
+use std::fmt;
+use thiserror::Error;
+
+/// Diagnostic severity level for campaign validation findings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    /// Informational diagnostic that does not block campaign loading.
+    Info,
+    /// Non-fatal issue that authors should review.
+    Warning,
+    /// Fatal structural, security, or asset integrity error.
+    Error,
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Info => f.write_str("INFO"),
+            Self::Warning => f.write_str("WARN"),
+            Self::Error => f.write_str("ERROR"),
+        }
+    }
+}
+
+/// Structured campaign validation error emitted by [`Validator`].
+#[derive(Error, Debug, Clone, PartialEq)]
+pub enum CampaignValidationError {
+    /// The `starting_area` declared in `campaign.ron` was not found in `data/areas/`.
+    #[error("Starting area '{area_id}' does not exist in data/areas/")]
+    MissingStartingArea {
+        /// Missing starting area identifier.
+        area_id: ContentId,
+    },
+    /// A model's `glb_path` failed campaign-relative path security checks.
+    #[error("Model '{model_id}' has unsafe glb_path '{path}': {reason}")]
+    UnsafeModelPath {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Offending path string.
+        path: String,
+        /// Path security failure reason.
+        reason: String,
+    },
+    /// A model's `.glb` file does not exist on disk inside the campaign root.
+    #[error("Model '{model_id}' references missing .glb file '{path}'")]
+    MissingGlbFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Missing campaign-relative path.
+        path: String,
+    },
+    /// A `.glb` file failed GLTF 2.0 parsing or semantic validation.
+    #[error("Model '{model_id}' has invalid .glb file '{path}': {reason}")]
+    InvalidGlbFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Campaign-relative path to the invalid `.glb`.
+        path: String,
+        /// Parser error details.
+        reason: String,
+    },
+    /// A model requested a `scene_index` outside the scenes present in its `.glb`.
+    #[error(
+        "Model '{model_id}' requests scene_index {scene_index}, but .glb has {available_scenes} scene(s)"
+    )]
+    InvalidGlbSceneIndex {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Requested scene index.
+        scene_index: usize,
+        /// Total scenes available in the `.glb`.
+        available_scenes: usize,
+    },
+    /// A declared equipment socket bone node was not found in the `.glb` node list.
+    #[error("Model '{model_id}' socket '{socket}' references missing GLTF node '{bone_name}'")]
+    MissingGlbSocketBone {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Logical socket key (e.g. `hand_r`).
+        socket: String,
+        /// Expected GLTF node name.
+        bone_name: String,
+    },
+    /// A declared skeletal animation clip was not found in the `.glb` animations list.
+    #[error(
+        "Model '{model_id}' action '{action:?}' references missing GLTF animation '{clip_name}'"
+    )]
+    MissingGlbAnimationClip {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Logical gameplay animation action.
+        action: AnimationAction,
+        /// Expected GLTF animation clip name.
+        clip_name: String,
+    },
+    /// An area referenced a `model_id` that is not registered in `models.ron`.
+    #[error("Area '{area_id}' ({context}) references unknown model_id '{model_id}'")]
+    UnknownModelReference {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Location within the area definition.
+        context: String,
+        /// Unknown model identifier.
+        model_id: ContentId,
+    },
+    /// An area contains invalid numeric or structural generator parameters.
+    #[error("Area '{area_id}' has invalid parameter: {reason}")]
+    InvalidAreaParameter {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A WFC pinned room cell is out of grid bounds, uses an unknown piece, or invalid rotation.
+    #[error("Area '{area_id}' WFC pinned room '{room}' is invalid: {reason}")]
+    InvalidWfcPinnedCell {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Authored pinned room name.
+        room: String,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// An outdoor biome splat layer texture path failed campaign-relative security checks.
+    #[error("Area '{area_id}' biome layer '{layer_id}' has unsafe texture path '{path}': {reason}")]
+    UnsafeAreaTexturePath {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Biome splat layer identifier.
+        layer_id: ContentId,
+        /// Offending texture path.
+        path: String,
+        /// Path security failure reason.
+        reason: String,
+    },
+    /// A `camera`, `controls`, or `audio` value in `config.ron` is out of range.
+    #[error("config.ron has invalid value '{field}': {reason}")]
+    InvalidConfigValue {
+        /// Dotted path of the offending field.
+        field: String,
+        /// Why the value was rejected.
+        reason: String,
+    },
+    /// The campaign has no `data/party.ron`, so there is nobody to control.
+    #[error("Campaign has no data/party.ron; no party can be spawned")]
+    MissingPartyFile,
+    /// The party size or member identifiers are invalid.
+    #[error("data/party.ron is invalid: {reason}")]
+    InvalidParty {
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A party member or its equipment references a model absent from `models.ron`.
+    #[error("Party member '{member_id}' ({context}) references unknown model_id '{model_id}'")]
+    UnknownPartyModel {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Which field held the reference.
+        context: String,
+        /// Unknown model identifier.
+        model_id: ContentId,
+    },
+    /// A party member equips a socket that its character model does not declare.
+    #[error(
+        "Party member '{member_id}' equips socket '{socket}', which model '{model_id}' does not declare"
+    )]
+    UnknownPartyEquipmentSocket {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Undeclared logical socket key.
+        socket: String,
+        /// Character model identifier.
+        model_id: ContentId,
+    },
+    /// A party member has an out-of-range value.
+    #[error("Party member '{member_id}' is invalid: {reason}")]
+    InvalidPartyMember {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A party member's model maps no clip for a locomotion action.
+    #[error(
+        "Party member '{member_id}' model '{model_id}' has no '{action:?}' animation clip mapped"
+    )]
+    MissingPartyLocomotionClip {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Character model identifier.
+        model_id: ContentId,
+        /// Unmapped action.
+        action: AnimationAction,
+    },
+    /// Two actors or interactables in one area share an identifier.
+    #[error("Area '{area_id}' uses id '{object_id}' for more than one actor or interactable")]
+    DuplicateAreaObjectId {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Repeated identifier.
+        object_id: ContentId,
+    },
+    /// An area references an audio ID absent from `data/audio.ron`.
+    #[error("Area '{area_id}' {context} references unknown audio id '{audio_id}'")]
+    UnknownAudioReference {
+        /// Area identifier.
+        area_id: ContentId,
+        /// `music` or `ambience`.
+        context: &'static str,
+        /// Unknown audio identifier.
+        audio_id: ContentId,
+    },
+    /// An area references a clip declared on the wrong mixer bus.
+    #[error(
+        "Area '{area_id}' {context} clip '{audio_id}' must be on bus {expected:?}, not {actual:?}"
+    )]
+    WrongAudioBus {
+        /// Area identifier.
+        area_id: ContentId,
+        /// `music` or `ambience`.
+        context: &'static str,
+        /// Referenced audio identifier.
+        audio_id: ContentId,
+        /// Bus required by the reference.
+        expected: AudioBus,
+        /// Bus declared by the clip.
+        actual: AudioBus,
+    },
+    /// An audio clip path failed campaign-relative path security checks.
+    #[error("Audio clip '{clip_id}' has unsafe path '{path}': {reason}")]
+    UnsafeAudioPath {
+        /// Clip identifier.
+        clip_id: ContentId,
+        /// Offending path string.
+        path: String,
+        /// Path security failure reason.
+        reason: String,
+    },
+    /// An audio clip file does not exist.
+    #[error("Audio clip '{clip_id}' references missing file '{path}'")]
+    MissingAudioFile {
+        /// Clip identifier.
+        clip_id: ContentId,
+        /// Missing campaign-relative path.
+        path: String,
+    },
+    /// An audio clip is neither `.wav` nor `.ogg`.
+    #[error("Audio clip '{clip_id}' file '{path}' must be .wav or .ogg")]
+    UnsupportedAudioFormat {
+        /// Clip identifier.
+        clip_id: ContentId,
+        /// Offending campaign-relative path.
+        path: String,
+    },
+    /// An audio clip volume lies outside `0..=1`.
+    #[error("Audio clip '{clip_id}' volume {volume} must be within 0..=1")]
+    InvalidAudioVolume {
+        /// Clip identifier.
+        clip_id: ContentId,
+        /// Rejected volume.
+        volume: f32,
+    },
+}
+
+impl CampaignValidationError {
+    /// Returns the [`Severity`] associated with this validation finding.
+    #[must_use]
+    pub const fn severity(&self) -> Severity {
+        match self {
+            Self::MissingPartyFile | Self::MissingPartyLocomotionClip { .. } => Severity::Warning,
+            Self::MissingStartingArea { .. }
+            | Self::UnsafeModelPath { .. }
+            | Self::MissingGlbFile { .. }
+            | Self::InvalidGlbFile { .. }
+            | Self::InvalidGlbSceneIndex { .. }
+            | Self::MissingGlbSocketBone { .. }
+            | Self::MissingGlbAnimationClip { .. }
+            | Self::UnknownModelReference { .. }
+            | Self::InvalidAreaParameter { .. }
+            | Self::InvalidWfcPinnedCell { .. }
+            | Self::UnsafeAreaTexturePath { .. }
+            | Self::InvalidConfigValue { .. }
+            | Self::InvalidParty { .. }
+            | Self::UnknownPartyModel { .. }
+            | Self::UnknownPartyEquipmentSocket { .. }
+            | Self::InvalidPartyMember { .. }
+            | Self::DuplicateAreaObjectId { .. }
+            | Self::UnknownAudioReference { .. }
+            | Self::WrongAudioBus { .. }
+            | Self::UnsafeAudioPath { .. }
+            | Self::MissingAudioFile { .. }
+            | Self::UnsupportedAudioFormat { .. }
+            | Self::InvalidAudioVolume { .. } => Severity::Error,
+        }
+    }
+}

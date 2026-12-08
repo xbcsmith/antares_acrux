@@ -7,7 +7,11 @@
 //! across simulation, terrain generation, SDK validation, CLI, and GUI tools.
 
 pub mod areas;
+pub mod audio;
 pub mod campaign;
+pub mod config;
+pub mod interaction;
 pub mod models;
+pub mod party;
 pub mod path_security;
 pub mod types;

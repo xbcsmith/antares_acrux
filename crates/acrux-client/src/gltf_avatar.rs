@@ -119,25 +119,54 @@ pub fn attach_glb_model(
     }
 }
 
-/// Converts a domain [`ColliderSpec`] into an [`avian3d::prelude::Collider`], if representable.
+/// Local half extents of a [`ColliderSpec`]'s bounds, if it has a primitive shape.
 ///
-/// Returns `None` for [`ColliderSpec::None`], [`ColliderSpec::Trimesh`], or invalid dimensions.
+/// # Examples
+///
+/// ```
+/// use acrux_client::gltf_avatar::spec_half_extents;
+/// use acrux_domain::models::ColliderSpec;
+/// use bevy::prelude::Vec3;
+///
+/// let spec = ColliderSpec::Capsule { radius: 0.35, height: 1.1 };
+/// assert_eq!(spec_half_extents(&spec), Some(Vec3::new(0.35, 0.9, 0.35)));
+/// ```
 #[must_use]
-pub fn collider_from_spec(spec: &ColliderSpec) -> Option<Collider> {
+pub fn spec_half_extents(spec: &ColliderSpec) -> Option<Vec3> {
     if !spec.has_valid_dimensions() {
         return None;
     }
     match *spec {
         ColliderSpec::None | ColliderSpec::Trimesh => None,
-        ColliderSpec::Capsule { radius, height } => Some(Collider::capsule(radius, height)),
-        ColliderSpec::Cuboid { half_extents } => Some(Collider::cuboid(
+        ColliderSpec::Capsule { radius, height } => {
+            Some(Vec3::new(radius, height * 0.5 + radius, radius))
+        }
+        ColliderSpec::Cuboid { half_extents } => Some(Vec3::from_array(half_extents)),
+        ColliderSpec::Cylinder { radius, height } => Some(Vec3::new(radius, height * 0.5, radius)),
+        ColliderSpec::Sphere { radius } => Some(Vec3::splat(radius)),
+    }
+}
+
+/// Converts a domain [`ColliderSpec`] into an [`avian3d::prelude::Collider`], if representable.
+///
+/// Models rest on their origin, so the shape is raised to span `0..height`.
+///
+/// Returns `None` for [`ColliderSpec::None`], [`ColliderSpec::Trimesh`], or invalid dimensions.
+#[must_use]
+pub fn collider_from_spec(spec: &ColliderSpec) -> Option<Collider> {
+    let center = Vec3::new(0.0, spec_half_extents(spec)?.y, 0.0);
+    let shape = match *spec {
+        ColliderSpec::None | ColliderSpec::Trimesh => return None,
+        ColliderSpec::Capsule { radius, height } => Collider::capsule(radius, height),
+        ColliderSpec::Cuboid { half_extents } => Collider::cuboid(
             half_extents[0] * 2.0,
             half_extents[1] * 2.0,
             half_extents[2] * 2.0,
-        )),
-        ColliderSpec::Cylinder { radius, height } => Some(Collider::cylinder(radius, height)),
-        ColliderSpec::Sphere { radius } => Some(Collider::sphere(radius)),
-    }
+        ),
+        ColliderSpec::Cylinder { radius, height } => Collider::cylinder(radius, height),
+        ColliderSpec::Sphere { radius } => Collider::sphere(radius),
+    };
+    Some(Collider::compound(vec![(center, Quat::IDENTITY, shape)]))
 }
 
 /// Skeletal animation and bone socket metadata attached to a spawned `.glb` character root.

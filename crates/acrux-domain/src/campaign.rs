@@ -3,6 +3,7 @@
 
 //! Campaign metadata (`campaign.ron`) and runtime configuration (`config.ron`).
 
+use crate::config::{AudioConfig, CameraConfig, ControlsConfig};
 use crate::types::{ContentId, DisplayUnit};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -40,6 +41,15 @@ pub struct GameConfig {
     /// Initial in-game hour (`0..24`) when loading an area.
     #[serde(default = "default_start_hour")]
     pub initial_hour: u8,
+    /// Third-Person and Isometric camera settings.
+    #[serde(default)]
+    pub camera: CameraConfig,
+    /// Key bindings, interaction radius, and movement speeds.
+    #[serde(default)]
+    pub controls: ControlsConfig,
+    /// Mixer volumes.
+    #[serde(default)]
+    pub audio: AudioConfig,
 }
 
 fn default_stream_radius() -> u32 {
@@ -61,6 +71,9 @@ impl Default for GameConfig {
             terrain_stream_radius: 1,
             enable_grass_instancing: true,
             initial_hour: 10,
+            camera: CameraConfig::default(),
+            controls: ControlsConfig::default(),
+            audio: AudioConfig::default(),
         }
     }
 }

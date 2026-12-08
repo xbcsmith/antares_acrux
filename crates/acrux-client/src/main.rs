@@ -4,21 +4,29 @@
 //! Acrux Bevy `0.20` 3D client executable.
 //!
 //! Loads a campaign directory (defaulting to `data/test_campaign`), validates
-//! models and areas through `acrux-sdk`, and renders either an outdoor
-//! heightmap area or a Wave Function Collapse `.glb` dungeon with animated
-//! `.glb` characters.
+//! models and areas through `acrux-sdk`, and plays either an outdoor heightmap
+//! area or a Wave Function Collapse `.glb` dungeon with a controllable party,
+//! Third-Person and Isometric cameras, and the exploration HUD.
 
-use acrux_client::AcruxPhase1Plugin;
 use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity, WfcPieceEntity};
-use acrux_client::terrain_render::{TerrainChunkEntity, TerrainFocus, TerrainScatterProp};
+use acrux_client::session::{InteractableEntity, PartyAvatar};
+use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
+use acrux_client::{AcruxPhase1Plugin, AcruxPhase2Plugin};
 use acrux_domain::types::ContentId;
 use acrux_sdk::{ContentDatabase, Validator};
 use avian3d::prelude::{Collider, PhysicsPlugins};
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, TaskPoolBuilder};
+use bevy::time::TimeUpdateStrategy;
+use bevy::world_serialization::WorldAsset;
 use clap::Parser;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
+
+/// Frames simulated by `--headless-verify`, enough for physics and the party.
+const HEADLESS_VERIFY_FRAMES: u32 = 60;
 
 /// Command-line options for the Acrux 3D client.
 #[derive(Parser, Debug)]
@@ -38,24 +46,30 @@ struct CliArgs {
     headless_verify: bool,
 }
 
-fn spawn_overview_camera(mut commands: Commands) {
-    commands.spawn((
-        Camera3d::default(),
-        TerrainFocus,
-        Transform::from_xyz(12.0, 14.0, 18.0).looking_at(Vec3::new(0.0, 2.0, 0.0), Vec3::Y),
-    ));
-}
-
 fn run_headless_verify(active_campaign: ActiveCampaign) -> ExitCode {
     let area_id = active_campaign.active_area_id.clone();
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins);
+    app.add_plugins((
+        MinimalPlugins,
+        TransformPlugin,
+        bevy::input::InputPlugin,
+        AssetPlugin::default(),
+        bevy::mesh::MeshPlugin,
+        PhysicsPlugins::default(),
+    ));
+    // Handles are requested but nothing is decoded without the GLTF loader.
+    app.init_asset::<WorldAsset>().init_asset::<Gltf>();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        16,
+    )));
     app.insert_resource(active_campaign);
-    app.add_plugins(AcruxPhase1Plugin);
-    app.add_systems(Startup, spawn_overview_camera);
+    app.add_plugins((AcruxPhase1Plugin, AcruxPhase2Plugin));
+    app.finish();
+    app.cleanup();
 
-    app.update();
-    app.update();
+    for _ in 0..HEADLESS_VERIFY_FRAMES {
+        app.update();
+    }
 
     let chunks = app
         .world_mut()
@@ -77,10 +91,25 @@ fn run_headless_verify(active_campaign: ActiveCampaign) -> ExitCode {
         .query::<&AreaActorEntity>()
         .iter(app.world())
         .count();
+    let party = app
+        .world_mut()
+        .query::<&PartyAvatar>()
+        .iter(app.world())
+        .count();
+    let interactables = app
+        .world_mut()
+        .query::<&InteractableEntity>()
+        .iter(app.world())
+        .count();
 
+    if party == 0 {
+        eprintln!("Headless verification failed for area '{area_id}': no party spawned.");
+        return ExitCode::FAILURE;
+    }
     println!(
         "Headless verification succeeded for area '{area_id}': {chunks} terrain chunks, \
-         {scatter} scatter props, {wfc_pieces} WFC pieces, {actors} animated actors."
+         {scatter} scatter props, {wfc_pieces} WFC pieces, {actors} animated actors, \
+         {party} party members, {interactables} interactables."
     );
     ExitCode::SUCCESS
 }
@@ -154,8 +183,7 @@ fn main() -> ExitCode {
     }));
     app.add_plugins(PhysicsPlugins::default());
     app.insert_resource(active_campaign);
-    app.add_plugins(AcruxPhase1Plugin);
-    app.add_systems(Startup, spawn_overview_camera);
+    app.add_plugins((AcruxPhase1Plugin, AcruxPhase2Plugin));
     app.run();
 
     ExitCode::SUCCESS
