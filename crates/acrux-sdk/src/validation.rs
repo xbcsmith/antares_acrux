@@ -5,166 +5,11 @@
 
 use crate::database::ContentDatabase;
 use crate::validation_areas::validate_single_area;
-use acrux_domain::models::AnimationAction;
+use crate::validation_session::{validate_audio_manifest, validate_config, validate_party};
 use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::types::ContentId;
 use std::collections::BTreeSet;
-use std::fmt;
-use thiserror::Error;
 
-/// Diagnostic severity level for campaign validation findings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Severity {
-    /// Informational diagnostic that does not block campaign loading.
-    Info,
-    /// Non-fatal issue that authors should review.
-    Warning,
-    /// Fatal structural, security, or asset integrity error.
-    Error,
-}
-
-impl fmt::Display for Severity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Info => f.write_str("INFO"),
-            Self::Warning => f.write_str("WARN"),
-            Self::Error => f.write_str("ERROR"),
-        }
-    }
-}
-
-/// Structured campaign validation error emitted by [`Validator`].
-#[derive(Error, Debug, Clone, PartialEq)]
-pub enum CampaignValidationError {
-    /// The `starting_area` declared in `campaign.ron` was not found in `data/areas/`.
-    #[error("Starting area '{area_id}' does not exist in data/areas/")]
-    MissingStartingArea {
-        /// Missing starting area identifier.
-        area_id: ContentId,
-    },
-    /// A model's `glb_path` failed campaign-relative path security checks.
-    #[error("Model '{model_id}' has unsafe glb_path '{path}': {reason}")]
-    UnsafeModelPath {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Offending path string.
-        path: String,
-        /// Path security failure reason.
-        reason: String,
-    },
-    /// A model's `.glb` file does not exist on disk inside the campaign root.
-    #[error("Model '{model_id}' references missing .glb file '{path}'")]
-    MissingGlbFile {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Missing campaign-relative path.
-        path: String,
-    },
-    /// A `.glb` file failed GLTF 2.0 parsing or semantic validation.
-    #[error("Model '{model_id}' has invalid .glb file '{path}': {reason}")]
-    InvalidGlbFile {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Campaign-relative path to the invalid `.glb`.
-        path: String,
-        /// Parser error details.
-        reason: String,
-    },
-    /// A model requested a `scene_index` outside the scenes present in its `.glb`.
-    #[error(
-        "Model '{model_id}' requests scene_index {scene_index}, but .glb has {available_scenes} scene(s)"
-    )]
-    InvalidGlbSceneIndex {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Requested scene index.
-        scene_index: usize,
-        /// Total scenes available in the `.glb`.
-        available_scenes: usize,
-    },
-    /// A declared equipment socket bone node was not found in the `.glb` node list.
-    #[error("Model '{model_id}' socket '{socket}' references missing GLTF node '{bone_name}'")]
-    MissingGlbSocketBone {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Logical socket key (e.g. `hand_r`).
-        socket: String,
-        /// Expected GLTF node name.
-        bone_name: String,
-    },
-    /// A declared skeletal animation clip was not found in the `.glb` animations list.
-    #[error(
-        "Model '{model_id}' action '{action:?}' references missing GLTF animation '{clip_name}'"
-    )]
-    MissingGlbAnimationClip {
-        /// Model identifier.
-        model_id: ContentId,
-        /// Logical gameplay animation action.
-        action: AnimationAction,
-        /// Expected GLTF animation clip name.
-        clip_name: String,
-    },
-    /// An area referenced a `model_id` that is not registered in `models.ron`.
-    #[error("Area '{area_id}' ({context}) references unknown model_id '{model_id}'")]
-    UnknownModelReference {
-        /// Area identifier.
-        area_id: ContentId,
-        /// Location within the area definition.
-        context: String,
-        /// Unknown model identifier.
-        model_id: ContentId,
-    },
-    /// An area contains invalid numeric or structural generator parameters.
-    #[error("Area '{area_id}' has invalid parameter: {reason}")]
-    InvalidAreaParameter {
-        /// Area identifier.
-        area_id: ContentId,
-        /// Validation failure explanation.
-        reason: String,
-    },
-    /// A WFC pinned room cell is out of grid bounds, uses an unknown piece, or invalid rotation.
-    #[error("Area '{area_id}' WFC pinned room '{room}' is invalid: {reason}")]
-    InvalidWfcPinnedCell {
-        /// Area identifier.
-        area_id: ContentId,
-        /// Authored pinned room name.
-        room: String,
-        /// Validation failure explanation.
-        reason: String,
-    },
-    /// An outdoor biome splat layer texture path failed campaign-relative security checks.
-    #[error("Area '{area_id}' biome layer '{layer_id}' has unsafe texture path '{path}': {reason}")]
-    UnsafeAreaTexturePath {
-        /// Area identifier.
-        area_id: ContentId,
-        /// Biome splat layer identifier.
-        layer_id: ContentId,
-        /// Offending texture path.
-        path: String,
-        /// Path security failure reason.
-        reason: String,
-    },
-}
-
-impl CampaignValidationError {
-    /// Returns the [`Severity`] associated with this validation finding.
-    #[must_use]
-    pub const fn severity(&self) -> Severity {
-        match self {
-            Self::MissingStartingArea { .. }
-            | Self::UnsafeModelPath { .. }
-            | Self::MissingGlbFile { .. }
-            | Self::InvalidGlbFile { .. }
-            | Self::InvalidGlbSceneIndex { .. }
-            | Self::MissingGlbSocketBone { .. }
-            | Self::MissingGlbAnimationClip { .. }
-            | Self::UnknownModelReference { .. }
-            | Self::InvalidAreaParameter { .. }
-            | Self::InvalidWfcPinnedCell { .. }
-            | Self::UnsafeAreaTexturePath { .. } => Severity::Error,
-        }
-    }
-}
+pub use crate::validation_error::{CampaignValidationError, Severity};
 
 /// Validates a loaded [`ContentDatabase`] for asset integrity and cross-references.
 pub struct Validator<'a> {
@@ -178,7 +23,7 @@ impl<'a> Validator<'a> {
         Self { db }
     }
 
-    /// Runs all campaign, model `.glb`, and area cross-reference validations.
+    /// Runs all campaign, config, model `.glb`, party, audio, and area validations.
     ///
     /// # Examples
     ///
@@ -201,9 +46,68 @@ impl<'a> Validator<'a> {
                 area_id: self.db.metadata.starting_area.clone(),
             });
         }
+        findings.extend(self.validate_config());
         findings.extend(self.validate_models());
+        findings.extend(self.validate_party());
+        findings.extend(self.validate_audio());
         findings.extend(self.validate_areas());
         findings
+    }
+
+    /// Validates the `camera`, `controls`, and `audio` sections of `config.ron`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let mut db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_config().is_empty());
+    /// db.config.audio.master_volume = 2.0;
+    /// assert_eq!(Validator::new(&db).validate_config().len(), 1);
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_config(&self) -> Vec<CampaignValidationError> {
+        validate_config(&self.db.config)
+    }
+
+    /// Validates `data/party.ron`: roster, model references, equipment sockets,
+    /// hit points, portrait colors, and locomotion clips.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Severity, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let mut db = ContentDatabase::load_campaign(&dir)?;
+    /// db.party = None;
+    /// let findings = Validator::new(&db).validate_party();
+    /// assert_eq!(findings[0].severity(), Severity::Warning);
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_party(&self) -> Vec<CampaignValidationError> {
+        validate_party(self.db)
+    }
+
+    /// Validates every `data/audio.ron` clip: path safety, existence, format, volume.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_audio().is_empty());
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_audio(&self) -> Vec<CampaignValidationError> {
+        validate_audio_manifest(self.db)
     }
 
     /// Validates all entries in `models.ron`, verifying path safety, file existence,
@@ -284,7 +188,8 @@ impl<'a> Validator<'a> {
     }
 
     /// Validates every loaded area's parameters, texture path security, WFC pinned cells,
-    /// and model cross-references across scatter tables, WFC kits, structures, and actors.
+    /// model cross-references across scatter tables, WFC kits, structures, actors, and
+    /// interactables, unique actor/interactable IDs, and music/ambience references.
     #[must_use]
     pub fn validate_areas(&self) -> Vec<CampaignValidationError> {
         let mut findings = Vec::new();

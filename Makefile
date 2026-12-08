@@ -42,6 +42,9 @@ run-outdoor: ; $(info $(M) launching acrux-client (outdoor_meadow)...) @ ## Run 
 run-dungeon: ; $(info $(M) launching acrux-client (dungeon_crypt)...) @ ## Run acrux-client in the WFC dungeon test area
 	$Q $(CARGO) run -p acrux-client -- --campaign data/test_campaign --area dungeon_crypt
 
+run-sdk: ; $(info $(M) launching acrux-sdk...) @ ## Run the Acrux SDK campaign editor
+	$Q $(CARGO) run -p acrux-sdk
+
 verify-headless: ; $(info $(M) running headless client verification...) @ ## Verify loading outdoor and dungeon test areas headlessly
 	$Q $(CARGO) run -p acrux-client -- --campaign data/test_campaign --area outdoor_meadow --headless-verify
 	$Q $(CARGO) run -p acrux-client -- --campaign data/test_campaign --area dungeon_crypt --headless-verify
@@ -51,6 +54,9 @@ validate: ; $(info $(M) validating campaign $(CAMPAIGN)...) @ ## Validate a camp
 
 gen-test-glbs: ; $(info $(M) generating test campaign .glb fixtures...) @ ## Regenerate .glb fixtures in data/test_campaign
 	$Q $(CARGO) run -p acrux-cli -- campaign generate-test-glbs data/test_campaign
+
+gen-test-audio: ; $(info $(M) generating test campaign .wav fixtures...) @ ## Regenerate .wav fixtures in data/test_campaign
+	$Q $(CARGO) run -p acrux-cli -- campaign generate-test-audio data/test_campaign
 
 format: ; $(info $(M) formatting Rust code...) @ ## Format all Rust crates with cargo fmt
 	$Q $(CARGO) fmt --all
@@ -97,5 +103,5 @@ help: ## Show available Make targets
 		awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: all build build-release build-linux build-aarch64 build-windows build-macos \
-	run run-outdoor run-dungeon verify-headless validate gen-test-glbs \
+	run run-outdoor run-dungeon run-sdk verify-headless validate gen-test-glbs gen-test-audio \
 	format format-check check lint test doctest audit md-lint megalint doc clean help

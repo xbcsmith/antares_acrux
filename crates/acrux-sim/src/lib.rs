@@ -2,48 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Authoritative simulation core for Acrux.
+//!
+//! The simulation owns the party, interactables, and game clock. It has no
+//! engine dependency: collision and ground height come from a [`MovementWorld`]
+//! supplied by the host.
 
-use acrux_domain::types::GameTime;
-use acrux_protocol::{GameCommand, GameEvent};
-use rand::SeedableRng;
-use rand_chacha::ChaCha8Rng;
+mod movement;
+mod simulation;
 
-/// Deterministic authoritative simulation host.
-#[derive(Debug)]
-pub struct Simulation {
-    /// Current in-game clock.
-    pub time: GameTime,
-    rng: ChaCha8Rng,
-}
-
-impl Simulation {
-    /// Creates a new simulation instance seeded with the provided 64-bit seed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use acrux_sim::Simulation;
-    ///
-    /// let sim = Simulation::new(42);
-    /// assert_eq!(sim.time.day, 1);
-    /// ```
-    #[must_use]
-    pub fn new(seed: u64) -> Self {
-        Self {
-            time: GameTime::default(),
-            rng: ChaCha8Rng::seed_from_u64(seed),
-        }
-    }
-
-    /// Processes a single command and returns emitted simulation events.
-    pub fn step(&mut self, command: GameCommand) -> Vec<GameEvent> {
-        let _ = &mut self.rng;
-        match command {
-            GameCommand::LoadArea { area_id } => vec![GameEvent::AreaLoaded { area_id }],
-            GameCommand::MoveEntity { entity_uid, target } => vec![GameEvent::EntityMoved {
-                entity_uid,
-                position: target,
-            }],
-        }
-    }
-}
+pub use movement::{FlatGround, MovementWorld};
+pub use simulation::{
+    COMPANION_FOLLOW_DISTANCE_M, MAX_ADVANCE_SECS, STUCK_TIMEOUT_SECS, SimInteractable, Simulation,
+};

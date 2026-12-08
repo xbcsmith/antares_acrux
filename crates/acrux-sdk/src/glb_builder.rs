@@ -295,7 +295,35 @@ pub fn build_rigged_avatar_glb(name: &str, base_color: [f32; 4]) -> Vec<u8> {
     pack_glb(root, bin.bytes)
 }
 
-const TEST_STATIC_MODELS: [StaticModelSpec; 12] = [
+/// Rigged fixture models as `(name, base_color)`: party members, NPCs, monsters.
+const TEST_RIGGED_MODELS: [(&str, [f32; 4]); 10] = [
+    ("hero_knight", [0.24, 0.34, 0.54, 1.0]),
+    ("hero_ranger", [0.20, 0.45, 0.22, 1.0]),
+    ("hero_cleric", [0.86, 0.80, 0.55, 1.0]),
+    ("hero_mage", [0.46, 0.24, 0.66, 1.0]),
+    ("hero_rogue", [0.22, 0.20, 0.24, 1.0]),
+    ("hero_warden", [0.66, 0.30, 0.16, 1.0]),
+    ("npc_elder", [0.62, 0.52, 0.40, 1.0]),
+    ("npc_crypt_keeper", [0.30, 0.50, 0.55, 1.0]),
+    ("monster_goblin", [0.45, 0.62, 0.18, 1.0]),
+    ("monster_wight", [0.62, 0.70, 0.72, 1.0]),
+];
+
+const TEST_STATIC_MODELS: [StaticModelSpec; 14] = [
+    StaticModelSpec {
+        name: "oak_door",
+        half_extents: [1.00, 1.25, 0.15],
+        color: [0.40, 0.26, 0.13, 1.0],
+        roughness: 0.8,
+        metallic: 0.05,
+    },
+    StaticModelSpec {
+        name: "iron_chest",
+        half_extents: [0.50, 0.35, 0.35],
+        color: [0.50, 0.36, 0.16, 1.0],
+        roughness: 0.55,
+        metallic: 0.45,
+    },
     StaticModelSpec {
         name: "iron_longsword",
         half_extents: [0.04, 0.55, 0.04],
@@ -382,24 +410,37 @@ const TEST_STATIC_MODELS: [StaticModelSpec; 12] = [
     },
 ];
 
-/// Generates all 13 `.glb` model files required by the `data/test_campaign/` fixture suite.
+/// Generates all 24 `.glb` model files required by the `data/test_campaign/` fixture suite.
 ///
-/// Writes files into `<campaign_dir>/assets/models/` and returns the written paths
-/// in deterministic order.
+/// Writes the rigged avatars followed by the static meshes into
+/// `<campaign_dir>/assets/models/` and returns the written paths in deterministic
+/// order.
 ///
 /// # Errors
 ///
 /// Returns [`std::io::Error`] if directory creation or writing any `.glb` file fails.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_sdk::glb_builder::write_test_campaign_glbs;
+///
+/// let dir = std::env::temp_dir().join("acrux_doctest_glbs");
+/// let written = write_test_campaign_glbs(&dir)?;
+/// assert!(written.iter().all(|path| path.is_file()));
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn write_test_campaign_glbs(campaign_dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
     let models_dir = campaign_dir.join("assets").join("models");
     std::fs::create_dir_all(&models_dir)?;
 
-    let mut written = Vec::with_capacity(1 + TEST_STATIC_MODELS.len());
+    let mut written = Vec::with_capacity(TEST_RIGGED_MODELS.len() + TEST_STATIC_MODELS.len());
 
-    let hero_path = models_dir.join("hero_knight.glb");
-    let hero_bytes = build_rigged_avatar_glb("hero_knight", [0.24, 0.34, 0.54, 1.0]);
-    std::fs::write(&hero_path, hero_bytes)?;
-    written.push(hero_path);
+    for (name, color) in TEST_RIGGED_MODELS {
+        let path = models_dir.join(format!("{name}.glb"));
+        std::fs::write(&path, build_rigged_avatar_glb(name, color))?;
+        written.push(path);
+    }
 
     for spec in &TEST_STATIC_MODELS {
         let path = models_dir.join(format!("{}.glb", spec.name));

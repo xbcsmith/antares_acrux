@@ -1,0 +1,501 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! Party members (`data/party.ron`) and the runtime party with its Lead Character.
+//!
+//! This is the subset of the Phase 0 character model that spatial play needs.
+//! Attributes, classes, and inventory are added by the later domain port.
+
+use crate::types::{ContentId, EntityUid, WorldPos};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use thiserror::Error;
+
+/// Maximum number of active party members.
+pub const MAX_PARTY_SIZE: usize = 6;
+
+fn default_hit_points() -> u32 {
+    20
+}
+
+fn default_portrait_color() -> [f32; 3] {
+    [0.45, 0.5, 0.6]
+}
+
+/// Authored definition of one starting party member.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartyMemberDef {
+    /// Unique identifier within the party.
+    pub id: ContentId,
+    /// Display name.
+    pub name: String,
+    /// Rigged `.glb` model identifier in `models.ron`.
+    pub model_id: ContentId,
+    /// Maximum hit points.
+    #[serde(default = "default_hit_points")]
+    pub max_hp: u32,
+    /// Portrait strip tint `[r, g, b]` in `[0.0, 1.0]`.
+    #[serde(default = "default_portrait_color")]
+    pub portrait_color: [f32; 3],
+    /// Equipped model IDs keyed by socket (`hand_r`, `hand_l`, `head`, ...).
+    #[serde(default)]
+    pub equipment: BTreeMap<String, ContentId>,
+}
+
+/// Starting party loaded from `data/party.ron`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartyDefinition {
+    /// Shared party gold.
+    #[serde(default)]
+    pub starting_gold: u64,
+    /// `1..=6` members; the first is the initial Lead Character.
+    pub members: Vec<PartyMemberDef>,
+}
+
+/// Errors produced when loading or manipulating a party.
+#[derive(Error, Debug)]
+pub enum PartyError {
+    /// Party size was outside `1..=6`.
+    #[error("A party needs 1 to {MAX_PARTY_SIZE} members, got {0}")]
+    InvalidSize(usize),
+    /// Two members share an identifier.
+    #[error("Duplicate party member id '{0}'")]
+    DuplicateMember(ContentId),
+    /// The referenced runtime member is not in the party.
+    #[error("Entity '{0}' is not a party member")]
+    UnknownMember(EntityUid),
+    /// The referenced party slot is empty.
+    #[error("Party slot {0} is empty")]
+    EmptySlot(usize),
+    /// Failed to read the party file.
+    #[error("Failed to read party file '{path}': {source}")]
+    Io {
+        /// File path.
+        path: String,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+    /// Failed to parse the party file.
+    #[error("Failed to parse party RON: {0}")]
+    Parse(#[from] ron::error::SpannedError),
+}
+
+impl PartyDefinition {
+    /// Checks the party size and member ID uniqueness.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::InvalidSize`] or [`PartyError::DuplicateMember`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::{PartyDefinition, PartyError};
+    ///
+    /// let empty = PartyDefinition { starting_gold: 0, members: Vec::new() };
+    /// assert!(matches!(empty.validate(), Err(PartyError::InvalidSize(0))));
+    /// ```
+    pub fn validate(&self) -> Result<(), PartyError> {
+        if self.members.is_empty() || self.members.len() > MAX_PARTY_SIZE {
+            return Err(PartyError::InvalidSize(self.members.len()));
+        }
+        let mut seen = BTreeSet::new();
+        for member in &self.members {
+            if !seen.insert(&member.id) {
+                return Err(PartyError::DuplicateMember(member.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads and validates a [`PartyDefinition`] from a RON file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError`] on I/O, parse, or validation failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::{PartyDefinition, PartyError};
+    ///
+    /// let missing = std::env::temp_dir().join("acrux_no_such_dir/party.ron");
+    /// let result = PartyDefinition::load_from_file(&missing);
+    /// assert!(matches!(result, Err(PartyError::Io { .. })));
+    /// ```
+    pub fn load_from_file(path: &Path) -> Result<Self, PartyError> {
+        let text = std::fs::read_to_string(path).map_err(|source| PartyError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let party: Self = ron::from_str(&text)?;
+        party.validate()?;
+        Ok(party)
+    }
+}
+
+/// One spawned party member with its own world transform.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Character {
+    /// Runtime UUIDv7 identifier.
+    pub uid: EntityUid,
+    /// Authored identifier from `party.ron`.
+    pub id: ContentId,
+    /// Display name.
+    pub name: String,
+    /// Model identifier in `models.ron`.
+    pub model_id: ContentId,
+    /// Current hit points.
+    pub hp: u32,
+    /// Maximum hit points.
+    pub max_hp: u32,
+    /// Portrait strip tint.
+    pub portrait_color: [f32; 3],
+    /// Equipped model IDs keyed by socket.
+    pub equipment: BTreeMap<String, ContentId>,
+    /// Feet position in meters.
+    pub position: WorldPos,
+    /// Facing yaw in radians around `+Y` (`0` faces `+Z`).
+    pub yaw_rad: f32,
+}
+
+/// The active party and which member is currently led by the player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Party {
+    members: Vec<Character>,
+    lead_member_uid: EntityUid,
+    /// Shared party gold.
+    pub gold: u64,
+}
+
+impl Party {
+    /// Spawns every member of `definition` at `spawn`, with the first as lead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError`] if the definition is invalid.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::{Party, PartyDefinition};
+    /// use acrux_domain::types::WorldPos;
+    ///
+    /// let def: PartyDefinition = ron::from_str(
+    ///     r#"(members: [(id: "a", name: "Ada", model_id: "hero_knight")])"#,
+    /// )
+    /// .expect("valid RON");
+    /// let party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// assert_eq!(party.lead().name, "Ada");
+    /// ```
+    pub fn spawn(
+        definition: &PartyDefinition,
+        spawn: WorldPos,
+        yaw_rad: f32,
+    ) -> Result<Self, PartyError> {
+        definition.validate()?;
+        let members: Vec<Character> = definition
+            .members
+            .iter()
+            .map(|def| Character {
+                uid: EntityUid::new(),
+                id: def.id.clone(),
+                name: def.name.clone(),
+                model_id: def.model_id.clone(),
+                hp: def.max_hp,
+                max_hp: def.max_hp,
+                portrait_color: def.portrait_color,
+                equipment: def.equipment.clone(),
+                position: spawn,
+                yaw_rad,
+            })
+            .collect();
+        let lead_member_uid = members
+            .first()
+            .map(|m| m.uid)
+            .ok_or(PartyError::InvalidSize(0))?;
+        Ok(Self {
+            members,
+            lead_member_uid,
+            gold: definition.starting_gold,
+        })
+    }
+
+    /// All members in slot order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let names: Vec<&str> = party.members().iter().map(|m| m.name.as_str()).collect();
+    /// assert_eq!(names, ["Ada", "Bo"]);
+    /// ```
+    #[must_use]
+    pub fn members(&self) -> &[Character] {
+        &self.members
+    }
+
+    /// Mutable access to members for movement. The roster size cannot change.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(
+    /// #     r#"(members: [(id: "a", name: "Ada", model_id: "hero")])"#,
+    /// # ).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// party.members_mut()[0].position = WorldPos::from_xyz(1.0, 0.0, 2.0);
+    /// assert_eq!(party.lead().position, WorldPos::from_xyz(1.0, 0.0, 2.0));
+    /// ```
+    pub fn members_mut(&mut self) -> &mut [Character] {
+        &mut self.members
+    }
+
+    /// Looks up a member by runtime identifier.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::{EntityUid, WorldPos};
+    /// # let def: PartyDefinition = ron::from_str(
+    /// #     r#"(members: [(id: "a", name: "Ada", model_id: "hero")])"#,
+    /// # ).expect("valid RON");
+    /// let party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let uid = party.members()[0].uid;
+    /// assert_eq!(party.member(uid).map(|m| m.name.as_str()), Some("Ada"));
+    /// assert!(party.member(EntityUid::new()).is_none());
+    /// ```
+    #[must_use]
+    pub fn member(&self, uid: EntityUid) -> Option<&Character> {
+        self.members.iter().find(|m| m.uid == uid)
+    }
+
+    /// Runtime identifier of the Lead Character.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// assert_eq!(party.lead_member_uid(), party.members()[0].uid);
+    /// ```
+    #[must_use]
+    pub const fn lead_member_uid(&self) -> EntityUid {
+        self.lead_member_uid
+    }
+
+    /// Slot index (`0..6`) of the Lead Character.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// assert_eq!(party.lead_slot(), 0);
+    /// party.cycle_lead();
+    /// assert_eq!(party.lead_slot(), 1);
+    /// ```
+    #[must_use]
+    pub fn lead_slot(&self) -> usize {
+        self.members
+            .iter()
+            .position(|m| m.uid == self.lead_member_uid)
+            .unwrap_or(0)
+    }
+
+    /// The Lead Character.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// assert_eq!(party.lead().name, "Ada");
+    /// party.set_lead_slot(1).expect("slot is occupied");
+    /// assert_eq!(party.lead().name, "Bo");
+    /// ```
+    #[must_use]
+    pub fn lead(&self) -> &Character {
+        &self.members[self.lead_slot()]
+    }
+
+    /// Makes `uid` the Lead Character. Returns `true` if the lead changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::UnknownMember`] if `uid` is not in the party.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition, PartyError};
+    /// # use acrux_domain::types::{EntityUid, WorldPos};
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let bo = party.members()[1].uid;
+    /// assert!(matches!(party.set_lead(bo), Ok(true)));
+    /// assert!(matches!(party.set_lead(bo), Ok(false)));
+    /// assert!(matches!(
+    ///     party.set_lead(EntityUid::new()),
+    ///     Err(PartyError::UnknownMember(_))
+    /// ));
+    /// ```
+    pub fn set_lead(&mut self, uid: EntityUid) -> Result<bool, PartyError> {
+        if self.member(uid).is_none() {
+            return Err(PartyError::UnknownMember(uid));
+        }
+        let changed = self.lead_member_uid != uid;
+        self.lead_member_uid = uid;
+        Ok(changed)
+    }
+
+    /// Makes the member in `slot` (`0..6`) the Lead Character.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::EmptySlot`] if no member occupies `slot`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition, PartyError};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// assert!(matches!(party.set_lead_slot(1), Ok(true)));
+    /// assert!(matches!(party.set_lead_slot(5), Err(PartyError::EmptySlot(5))));
+    /// assert_eq!(party.lead_slot(), 1);
+    /// ```
+    pub fn set_lead_slot(&mut self, slot: usize) -> Result<bool, PartyError> {
+        let uid = self
+            .members
+            .get(slot)
+            .map(|m| m.uid)
+            .ok_or(PartyError::EmptySlot(slot))?;
+        self.set_lead(uid)
+    }
+
+    /// Advances the lead to the next slot, wrapping, and returns the new lead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let (ada, bo) = (party.members()[0].uid, party.members()[1].uid);
+    /// assert_eq!(party.cycle_lead(), bo);
+    /// assert_eq!(party.cycle_lead(), ada);
+    /// ```
+    pub fn cycle_lead(&mut self) -> EntityUid {
+        let next = (self.lead_slot() + 1) % self.members.len();
+        self.lead_member_uid = self.members[next].uid;
+        self.lead_member_uid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(count: usize) -> PartyDefinition {
+        let members = (0..count)
+            .filter_map(|i| {
+                let id = ContentId::new(format!("member_{i}")).ok()?;
+                Some(PartyMemberDef {
+                    id: id.clone(),
+                    name: format!("Member {i}"),
+                    model_id: id,
+                    max_hp: 10,
+                    portrait_color: [0.0; 3],
+                    equipment: BTreeMap::new(),
+                })
+            })
+            .collect();
+        PartyDefinition {
+            starting_gold: 50,
+            members,
+        }
+    }
+
+    #[test]
+    fn test_party_spawn_size_bounds() {
+        for bad in [0, 7] {
+            assert!(matches!(
+                Party::spawn(&definition(bad), WorldPos::ZERO, 0.0),
+                Err(PartyError::InvalidSize(n)) if n == bad
+            ));
+        }
+        for good in [1, 6] {
+            let party = Party::spawn(&definition(good), WorldPos::ZERO, 0.0);
+            assert_eq!(party.map(|p| p.members().len()).ok(), Some(good));
+        }
+    }
+
+    #[test]
+    fn test_party_rejects_duplicate_ids() {
+        let mut def = definition(2);
+        let first = def.members[0].id.clone();
+        def.members[1].id = first;
+        assert!(matches!(
+            def.validate(),
+            Err(PartyError::DuplicateMember(_))
+        ));
+    }
+
+    #[test]
+    fn test_party_lead_switching_by_uid_slot_and_cycle() {
+        let Ok(mut party) = Party::spawn(&definition(3), WorldPos::ZERO, 0.0) else {
+            panic!("valid party");
+        };
+        assert_eq!(party.lead_slot(), 0);
+        assert!(matches!(party.set_lead_slot(2), Ok(true)));
+        assert!(matches!(party.set_lead_slot(2), Ok(false)));
+        assert!(matches!(
+            party.set_lead_slot(5),
+            Err(PartyError::EmptySlot(5))
+        ));
+        assert!(matches!(
+            party.set_lead(EntityUid::new()),
+            Err(PartyError::UnknownMember(_))
+        ));
+        party.cycle_lead();
+        assert_eq!(party.lead_slot(), 0, "cycling wraps past the last slot");
+        assert_eq!(party.gold, 50);
+    }
+}

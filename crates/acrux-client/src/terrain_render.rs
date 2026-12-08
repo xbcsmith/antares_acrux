@@ -5,12 +5,13 @@
 //! biome `.glb` scatter spawning, and GPU grass batch generation.
 
 use crate::gltf_avatar::{
-    GlbHandleCache, ModelDatabaseResource, attach_glb_model, collider_from_spec,
+    GlbHandleCache, ModelDatabaseResource, attach_glb_model, collider_from_spec, spec_half_extents,
 };
 use crate::grass::{
     GrassInstanceBatch, GrassInstanceGpu, GrassInstancingPlugin, GrassWindSettings,
     build_grass_blade_mesh,
 };
+use crate::session::Occluder;
 use crate::sky::SkyPlugin;
 use crate::terrain_material::{
     TerrainMaterialPlugin, TerrainSplatMaterial, build_terrain_splat_material,
@@ -386,6 +387,9 @@ pub fn stream_terrain_chunks(
             ));
             if let Some(col) = collider_from_spec(&model_def.collider) {
                 prop_cmd.insert(col);
+            }
+            if let Some(half_extents) = spec_half_extents(&model_def.collider) {
+                prop_cmd.insert(Occluder { half_extents });
             }
             let prop_entity = prop_cmd.id();
             if let Some(ref server) = asset_server {

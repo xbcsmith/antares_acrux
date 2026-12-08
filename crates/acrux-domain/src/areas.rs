@@ -4,6 +4,7 @@
 //! Area definitions (`data/areas/*.ron`) supporting deterministic outdoor
 //! chunked heightmap terrain and Wave Function Collapse (WFC) `.glb` dungeons.
 
+use crate::interaction::{ActorKind, InteractableDef};
 use crate::models::AnimationAction;
 use crate::types::{ContentId, WorldPos};
 use serde::{Deserialize, Serialize};
@@ -512,6 +513,9 @@ pub struct AreaActorSpawn {
     pub id: ContentId,
     /// Display name of the character/creature.
     pub name: String,
+    /// Whether the actor is an NPC or a monster.
+    #[serde(default)]
+    pub kind: ActorKind,
     /// Character `.glb` model identifier in `models.ron`.
     pub model_id: ContentId,
     /// World spawn position in meters.
@@ -560,6 +564,15 @@ pub struct AreaDefinition {
     /// Authored animated `.glb` characters/creatures.
     #[serde(default)]
     pub actors: Vec<AreaActorSpawn>,
+    /// Doors, containers, and ground items.
+    #[serde(default)]
+    pub interactables: Vec<InteractableDef>,
+    /// Logical audio ID of the looping area music.
+    #[serde(default)]
+    pub music: Option<ContentId>,
+    /// Logical audio ID of the looping ambient bed.
+    #[serde(default)]
+    pub ambience: Option<ContentId>,
 }
 
 /// Errors produced when loading an [`AreaDefinition`].

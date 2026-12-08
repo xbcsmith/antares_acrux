@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! Direct ground-clamped steering (Phase 3 replaces this with NavMesh paths).
+
+use acrux_domain::types::WorldPos;
+
+/// Host-provided collision and ground queries.
+pub trait MovementWorld {
+    /// Attempts one short horizontal step from `from` toward `(to_x, to_z)`.
+    ///
+    /// Returns the ground-clamped destination, or `None` when the step is
+    /// blocked by an obstacle or leads off walkable ground.
+    fn resolve_step(&self, from: WorldPos, to_x: f32, to_z: f32) -> Option<WorldPos>;
+}
+
+/// A [`MovementWorld`] with no obstacles that keeps the current height.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FlatGround;
+
+impl MovementWorld for FlatGround {
+    fn resolve_step(&self, from: WorldPos, to_x: f32, to_z: f32) -> Option<WorldPos> {
+        Some(WorldPos::from_xyz(to_x, from.y(), to_z))
+    }
+}
+
+/// Moves up to `max_distance` toward `(x, z)`, sliding along one axis when the
+/// direct step is blocked. Returns `None` if no progress is possible.
+pub(crate) fn step_toward(
+    world: &dyn MovementWorld,
+    from: WorldPos,
+    x: f32,
+    z: f32,
+    max_distance: f32,
+) -> Option<WorldPos> {
+    let (dx, dz) = (x - from.x(), z - from.z());
+    let length = dx.hypot(dz);
+    if length <= f32::EPSILON || max_distance <= 0.0 {
+        return None;
+    }
+    let scale = max_distance.min(length) / length;
+    let (sx, sz) = (dx * scale, dz * scale);
+
+    world
+        .resolve_step(from, from.x() + sx, from.z() + sz)
+        .or_else(|| {
+            (sx.abs() > 1e-4)
+                .then(|| world.resolve_step(from, from.x() + sx, from.z()))
+                .flatten()
+        })
+        .or_else(|| {
+            (sz.abs() > 1e-4)
+                .then(|| world.resolve_step(from, from.x(), from.z() + sz))
+                .flatten()
+        })
+}
+
+const MOVEMENT_SUBSTEP_M: f32 = 0.2;
+
+/// Offsets `(right, back)` in meters of each companion slot relative to the lead.
+const COMPANION_SLOTS: [(f32, f32); 5] =
+    [(-1.0, 1.4), (1.0, 1.4), (-1.0, 2.8), (1.0, 2.8), (0.0, 3.8)];
+
+/// World `(x, z)` of companion slot `index` behind `origin` facing `yaw_rad`.
+pub(crate) fn slot_position(origin: WorldPos, yaw_rad: f32, index: usize) -> (f32, f32) {
+    let (right, back) = COMPANION_SLOTS[index % COMPANION_SLOTS.len()];
+    let (sin, cos) = yaw_rad.sin_cos();
+    // Forward is (sin, cos); the character's right is (-cos, sin).
+    (
+        origin.x() - cos * right - sin * back,
+        origin.z() + sin * right - cos * back,
+    )
+}
+
+/// Moves up to `distance` in short sub-steps so thin walls cannot be skipped.
+pub(crate) fn walk(
+    world: &dyn MovementWorld,
+    from: WorldPos,
+    x: f32,
+    z: f32,
+    distance: f32,
+) -> Option<WorldPos> {
+    let mut position = from;
+    let mut remaining = distance;
+    while remaining > 1e-5 {
+        let step = remaining.min(MOVEMENT_SUBSTEP_M);
+        let Some(next) = step_toward(world, position, x, z, step) else {
+            break;
+        };
+        position = next;
+        remaining -= step;
+    }
+    (position != from).then_some(position)
+}
+
+/// Yaw in radians (`0` faces `+Z`) pointing from `from` toward `to`.
+pub(crate) fn yaw_toward(from: WorldPos, to: WorldPos) -> Option<f32> {
+    let (dx, dz) = (to.x() - from.x(), to.z() - from.z());
+    (dx.hypot(dz) > 1e-4).then(|| dx.atan2(dz))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct WallAtX(f32);
+
+    impl MovementWorld for WallAtX {
+        fn resolve_step(&self, from: WorldPos, to_x: f32, to_z: f32) -> Option<WorldPos> {
+            (to_x <= self.0).then(|| WorldPos::from_xyz(to_x, from.y(), to_z))
+        }
+    }
+
+    #[test]
+    fn test_step_toward_does_not_overshoot() {
+        let next = step_toward(&FlatGround, WorldPos::ZERO, 1.0, 0.0, 5.0);
+        assert_eq!(next, Some(WorldPos::from_xyz(1.0, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn test_step_toward_slides_along_wall() {
+        let next = step_toward(&WallAtX(0.0), WorldPos::ZERO, 3.0, 3.0, 1.0);
+        assert!(next.is_some_and(|p| p.x() == 0.0 && p.z() > 0.0));
+    }
+
+    #[test]
+    fn test_step_toward_blocked_head_on_returns_none() {
+        assert_eq!(
+            step_toward(&WallAtX(0.0), WorldPos::ZERO, 3.0, 0.0, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn test_yaw_toward_cardinal_directions() {
+        let east = yaw_toward(WorldPos::ZERO, WorldPos::from_xyz(1.0, 0.0, 0.0));
+        assert!(east.is_some_and(|y| (y - std::f32::consts::FRAC_PI_2).abs() < 1e-5));
+        assert_eq!(yaw_toward(WorldPos::ZERO, WorldPos::ZERO), None);
+    }
+}

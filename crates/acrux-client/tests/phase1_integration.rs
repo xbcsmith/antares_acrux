@@ -6,8 +6,8 @@
 
 use acrux_client::AcruxPhase1Plugin;
 use acrux_client::area_loader::{
-    ActiveCampaign, AreaActorEntity, AreaStructureEntity, AreaTriggerEntity, AreaWaterPlane,
-    AreaWaypointEntity, WfcPieceEntity,
+    ActiveCampaign, AreaActorEntity, AreaInteractableEntity, AreaStructureEntity,
+    AreaTriggerEntity, AreaWaterPlane, AreaWaypointEntity, WfcPieceEntity,
 };
 use acrux_client::gltf_avatar::{AvatarAnimationState, AvatarEquipment, AvatarRig};
 use acrux_client::sky::SkyClock;
@@ -124,7 +124,8 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
     assert!(triggers >= 1);
     assert!(waypoints >= 1);
 
-    // Verify animated hero actor with rig, animation state, and socketed equipment.
+    // Verify the animated NPC and monster actors with rigs, animation state, and
+    // socketed equipment. The party replaces the old static hero actor.
     let mut actor_query = app.world_mut().query::<(
         &AreaActorEntity,
         &AvatarRig,
@@ -132,12 +133,16 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
         &AvatarEquipment,
         &Collider,
     )>();
-    let actors: Vec<_> = actor_query.iter(app.world()).collect();
-    assert_eq!(actors.len(), 1);
-    assert_eq!(actors[0].2.desired, AnimationAction::Idle);
-    assert!(actors[0].3.equipped.contains_key(&EquipmentSocket::HandR));
-    assert!(actors[0].3.equipped.contains_key(&EquipmentSocket::HandL));
-    assert!(actors[0].3.equipped.contains_key(&EquipmentSocket::Head));
+    let mut actors: Vec<_> = actor_query.iter(app.world()).collect();
+    actors.sort_by(|a, b| a.0.actor_id.cmp(&b.0.actor_id));
+    let ids: Vec<&str> = actors.iter().map(|a| a.0.actor_id.as_str()).collect();
+    assert_eq!(ids, ["elder_maren", "meadow_goblin"]);
+    assert!(actors.iter().all(|a| a.2.desired == AnimationAction::Idle));
+    let goblin = actors[1].3;
+    assert!(goblin.equipped.contains_key(&EquipmentSocket::HandR));
+    assert!(goblin.equipped.contains_key(&EquipmentSocket::HandL));
+    assert!(goblin.equipped.contains_key(&EquipmentSocket::Head));
+    assert_eq!(interactable_ids(&mut app).len(), 3);
     assert!(app.world().resource::<SkyClock>().is_outdoor);
 
     // Switch live to WFC dungeon area `dungeon_crypt`.
@@ -179,13 +184,89 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
         "pinned entrance_foyer cell at (2, 0, 2) must remain crypt_floor"
     );
 
-    let dungeon_actors: Vec<AnimationAction> = app
+    let mut dungeon_actors: Vec<(String, AnimationAction)> = app
         .world_mut()
         .query::<(&AreaActorEntity, &AvatarAnimationState)>()
         .iter(app.world())
-        .map(|(_, s)| s.desired)
+        .map(|(a, s)| (a.actor_id.to_string(), s.desired))
         .collect();
-    assert_eq!(dungeon_actors, vec![AnimationAction::CombatIdle]);
+    dungeon_actors.sort();
+    assert_eq!(
+        dungeon_actors,
+        [
+            ("crypt_keeper".to_string(), AnimationAction::Idle),
+            ("crypt_wight".to_string(), AnimationAction::CombatIdle),
+        ]
+    );
+    assert_eq!(
+        interactable_ids(&mut app),
+        ["lost_blade", "offering_chest", "sealed_door"]
+    );
+}
+
+fn interactable_ids(app: &mut App) -> Vec<String> {
+    let mut ids: Vec<String> = app
+        .world_mut()
+        .query::<&AreaInteractableEntity>()
+        .iter(app.world())
+        .map(|i| i.def_id.to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn test_campaign_dungeon_objects_are_walkable_in_a_straight_line_from_spawn() {
+    let Ok(db) = ContentDatabase::load_campaign(&test_campaign_path()) else {
+        panic!("data/test_campaign must load");
+    };
+    let Ok(dungeon_id) = ContentId::new("dungeon_crypt") else {
+        panic!("valid id");
+    };
+    let Some(area) = db.area(&dungeon_id) else {
+        panic!("dungeon_crypt missing");
+    };
+    let AreaGenerator::DungeonWfc(ref cfg) = area.generator else {
+        panic!("dungeon_crypt must use DungeonWfc generator");
+    };
+    let Ok(layout) = generate_wfc_dungeon(cfg) else {
+        panic!("WFC must succeed");
+    };
+    let Some(spawn) = area
+        .waypoints
+        .iter()
+        .find(|w| w.tags.iter().any(|t| t == "party_spawn"))
+    else {
+        panic!("party_spawn waypoint missing");
+    };
+
+    // Only `crypt_floor` tiles have a floor collider.
+    let on_floor = |x: f32, z: f32| {
+        layout.pieces.iter().any(|p| {
+            p.piece_id.as_str() == "crypt_floor"
+                && (x - p.world_pos[0]).abs() <= cfg.tile_size_m / 2.0
+                && (z - p.world_pos[2]).abs() <= cfg.tile_size_m / 2.0
+        })
+    };
+    let targets = area
+        .actors
+        .iter()
+        .map(|a| a.position)
+        .chain(area.interactables.iter().map(|i| i.position));
+    let [sx, sy, sz] = spawn.position.to_array();
+    for target in targets {
+        let [tx, ty, tz] = target.to_array();
+        assert!((ty - sy).abs() < 1e-3, "{target:?} is not at floor height");
+        assert!(
+            (tx - sx).hypot(tz - sz) >= 3.0,
+            "{target:?} crowds the spawn"
+        );
+        for step in 0..=100u8 {
+            let t = f32::from(step) / 100.0;
+            let (x, z) = (sx + (tx - sx) * t, sz + (tz - sz) * t);
+            assert!(on_floor(x, z), "no floor at ({x}, {z}) toward {target:?}");
+        }
+    }
 }
 
 #[test]

@@ -24,7 +24,10 @@ edition, resolver `3`, and workspace-wide lint gates denying `unsafe_code`,
     (`config.ron`).
 - **Workspace crate graph**: Created `acrux-domain`, `acrux-protocol`,
   `acrux-script`, `acrux-sim`, `acrux-terrain`, `acrux-nav`, `acrux-sdk`,
-  `acrux-client`, `acrux-cli`, and `acrux-builder`.
+  `acrux-client`, and `acrux-cli`.
+- **Campaign editor location**: The planned `acrux-builder` crate was renamed
+  into `acrux-sdk`, which holds both the SDK library and the editor binary
+  (`make run-sdk`). The editor GUI is not yet implemented.
 
 ---
 
@@ -136,3 +139,122 @@ Created self-contained fixtures under **`data/test_campaign/`**:
   `hero_knight`.
 - `assets/models/*.glb`: All 13 spec-compliant binary GLTF 2.0 files verified by
   `gltf` and `acrux-cli campaign validate data/test_campaign`.
+
+Phase 2 extended these fixtures; see below.
+
+---
+
+## Phase 2: Dual Cameras and Party Avatars
+
+### 1. Foundations Pulled Forward From Phase 0
+
+Phase 2 needs a party and an authoritative simulation, which Phase 0 had not yet
+delivered. Only the parts Phase 2 depends on were built. Attributes, classes,
+inventory, items, magic, quests, dialogue, save/load, and `CampaignPackager`
+remain outstanding.
+
+- **`acrux-domain`**:
+  - `party.rs`: [`PartyDefinition`] (`data/party.ron`), [`Character`], and
+    [`Party`] (1 to 6 members with `lead_member_uid` and shared gold).
+  - `interaction.rs`: interactable kinds, [`InteractableDef`], and
+    `is_within_interaction_range` (horizontal radius with a 2.5 m height cap).
+  - `config.rs`: [`CameraConfig`], [`ControlsConfig`], and [`AudioConfig`] with
+    range validation, all optional in `config.ron`.
+  - `audio.rs`: logical-ID [`AudioManifest`] (`data/audio.ron`).
+  - `areas.rs`: actors gained `kind` (`Npc` or `Monster`); areas gained
+    `interactables`, `music`, and `ambience`.
+- **`acrux-protocol`**: split into `command.rs` and `event.rs`, adding lead
+  selection, `MovePartyTo`, `SteerLead`, `Interact`, `CancelOrders`, and
+  `Advance`.
+- **`acrux-sim`**: [`Simulation`] owns the party, interactables, and game clock.
+  It has no engine dependency; the host supplies a [`MovementWorld`] for ground
+  height and collision. Movement is direct ground-clamped steering with wall
+  sliding, a 2 s stuck timeout, and companions trailing the lead. Phase 3
+  replaces this with NavMesh paths and formations.
+
+### 2. Client Architecture
+
+Input and UI never mutate domain state. They write `SimCommand` messages,
+`PartyPlugin` applies them to the simulation, and the resulting `SimEvent`
+messages drive animation, the game log, and audio. `session.rs` holds this
+shared contract and orders `Update` as `Input`, `Simulate`, `Sync`, `Camera`,
+then `Present`. `AcruxPhase2Plugin` bundles the five plugins below.
+
+- **`party.rs` and `movement_world.rs`**: spawns the party at the `party_spawn`
+  waypoint, registers interactables, and syncs transforms and animations.
+  Outdoor ground comes from the terrain sampler; indoor ground comes from a ray
+  against floor colliders, and obstacles from a sphere cast.
+- **`camera/`** ([`DualCameraPlugin`]): Third-Person follow/orbit with an
+  `avian3d` spring-arm shapecast; Isometric Tactical pan, edge pan, zoom (6 to
+  35 m), orbit, and snap-to-lead; an interpolated reversible transition; and
+  occlusion cutaway that swaps in cached translucent material clones.
+- **`input/`** ([`GameInputPlugin`]): lead switching with double-tap snap,
+  camera-relative `WASD`, mesh ray-cast picking, hover outlines, cursor icons
+  and tooltips, click-to-move, and approach-then-interact.
+- **`hud/`** ([`HudPlugin`]): portrait strip with lead highlight and click
+  selection, gold and time bar, north-up (`-Z`) minimap, scrollable game log,
+  and UI pointer blocking. Built with native `bevy_ui`.
+- **`audio.rs`** ([`AudioPlugin`]): cross-faded area music and ambience, event
+  cues, footsteps, and per-bus volume mixing. The Bevy `wav` feature is enabled.
+
+### 3. Controls
+
+| Action                     | Default                    |
+| -------------------------- | -------------------------- |
+| Select party member        | `F1` to `F6`, portrait     |
+| Next party member          | `Tab`                      |
+| Toggle camera              | `V`                        |
+| Move (Third-Person)        | `WASD`, `Left Shift` walks |
+| Pan (Isometric)            | `WASD`, screen edges       |
+| Look (Third-Person)        | Hold right mouse button    |
+| Orbit and zoom (Isometric) | Middle drag, scroll wheel  |
+| Snap camera to lead        | `C`, or double-tap a slot  |
+| Move party (Isometric)     | Left click ground          |
+| Interact                   | Left click target          |
+| Cancel orders              | `Escape`                   |
+
+Bindings are configurable in the `controls` section of `config.ron`.
+
+### 4. Corrections to Phase 1 Behavior
+
+- Primitive colliders were centered on each model's origin although the meshes
+  rest on it, leaving half of every collider underground. `collider_from_spec`
+  now raises them to match.
+- The crypt torches (1,600 lumens or less) rendered almost black at the default
+  exposure and were raised.
+- Static structures, WFC pieces, scatter props, and doors now carry an
+  `Occluder` box for the cutaway.
+
+### 5. Test Campaign and Validation
+
+- `data/party.ron` (6 members), `data/audio.ron` (14 clips with generated `.wav`
+  files), 24 models, and a fully spelled-out `config.ron`.
+- Both areas have an NPC, a monster, a door, a chest, and a ground item. The old
+  static `hero_lead` actor was removed. The crypt gained a pinned floor room so
+  every object is reachable.
+- `acrux-sdk` validates configuration ranges, party and interactable model
+  references, and audio paths, buses, and volumes. `wav_builder.rs` and
+  `acrux-cli campaign generate-test-audio` regenerate the audio fixtures.
+
+### 6. Verification
+
+- Unit tests cover spring-arm clamping, transition interpolation,
+  camera-relative movement projection, lead switching, and interaction range.
+- `crates/acrux-client/tests/phase2_integration.rs` runs the full plugin stack
+  with real colliders over both areas: grounded spawning, reaching every
+  interactable, dungeon walls, camera toggling, and area switching.
+- A windowed run confirmed rendering, hover and click picking through a
+  simulated cursor, and the cutaway.
+- Not yet checked by a person: mouse drag look and orbit, scroll zoom, edge pan,
+  portrait clicks with a real mouse, and audible audio.
+
+### 7. Known Limitations
+
+- `crypt_wall` and `crypt_pillar` tiles have no floor slab, and `crypt_corner`
+  and `crypt_corridor` are solid blocks, so much of the generated dungeon cannot
+  be walked.
+- Companions stand between the Third-Person camera and the lead until Phase 3
+  formations arrive.
+- Walls are not collision-checked on the Isometric end of a camera transition.
+- Bevy's audio decoder panics on a corrupt audio file; validation checks the
+  path and extension, not the file contents.

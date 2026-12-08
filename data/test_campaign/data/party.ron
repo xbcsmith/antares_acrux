@@ -1,0 +1,70 @@
+// Starting party. The first member is the initial Lead Character.
+(
+    starting_gold: 120,
+    members: [
+        (
+            id: "roland",
+            name: "Sir Roland",
+            model_id: "hero_knight",
+            max_hp: 34,
+            portrait_color: (0.24, 0.34, 0.54),
+            equipment: {
+                "hand_r": "iron_longsword",
+                "hand_l": "kite_shield",
+                "head": "steel_helm",
+            },
+        ),
+        (
+            id: "wren",
+            name: "Wren Ashgrove",
+            model_id: "hero_ranger",
+            max_hp: 26,
+            portrait_color: (0.20, 0.45, 0.22),
+            equipment: {
+                "hand_r": "iron_longsword",
+            },
+        ),
+        (
+            id: "seraphine",
+            name: "Sister Seraphine",
+            model_id: "hero_cleric",
+            max_hp: 28,
+            portrait_color: (0.86, 0.80, 0.55),
+            equipment: {
+                "hand_l": "kite_shield",
+            },
+        ),
+        (
+            id: "ilvara",
+            name: "Ilvara Quill",
+            model_id: "hero_mage",
+            max_hp: 18,
+            portrait_color: (0.46, 0.24, 0.66),
+            equipment: {
+                "back": "iron_longsword",
+            },
+        ),
+        (
+            id: "corvin",
+            name: "Corvin Slate",
+            model_id: "hero_rogue",
+            max_hp: 22,
+            portrait_color: (0.22, 0.20, 0.24),
+            equipment: {
+                "hand_r": "iron_longsword",
+                "hand_l": "iron_longsword",
+            },
+        ),
+        (
+            id: "brannoc",
+            name: "Brannoc Vale",
+            model_id: "hero_warden",
+            max_hp: 40,
+            portrait_color: (0.66, 0.30, 0.16),
+            equipment: {
+                "head": "steel_helm",
+                "back": "kite_shield",
+            },
+        ),
+    ],
+)

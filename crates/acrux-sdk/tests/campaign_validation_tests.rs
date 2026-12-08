@@ -85,7 +85,9 @@ fn test_validate_real_test_campaign_passes_with_zero_errors() {
     };
 
     assert_eq!(db.metadata.id.as_str(), "test_campaign");
-    assert_eq!(db.models.len(), 13);
+    assert_eq!(db.models.len(), 24);
+    assert_eq!(db.audio.clips.len(), 14);
+    assert_eq!(db.party.as_ref().map(|p| p.members.len()), Some(6));
     assert_eq!(db.areas.len(), 2);
     assert!(db.starting_area().is_some());
 

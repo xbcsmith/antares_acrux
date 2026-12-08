@@ -6,20 +6,22 @@
 
 use crate::gltf_avatar::{
     AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
-    attach_glb_model, collider_from_spec,
+    attach_glb_model, collider_from_spec, spec_half_extents,
 };
 use crate::grass::GrassWindSettings;
+use crate::session::{Occluder, WorldLayer};
 use crate::sky::SkyClock;
 use crate::terrain_render::{ActiveTerrainState, TerrainChunkEntity};
 use acrux_domain::areas::{
     AreaActorSpawn, AreaDefinition, AreaGenerator, AreaLightDef, AreaLightKind, AreaTriggerDef,
     AreaWaypointDef, PlacedStructure, TerrainStamp, TriggerShape,
 };
+use acrux_domain::interaction::{InteractableDef, PropKind};
 use acrux_domain::models::EquipmentSocket;
 use acrux_domain::types::{ContentId, GameTime};
 use acrux_sdk::ContentDatabase;
 use acrux_terrain::{TerrainError, WfcError, generate_wfc_dungeon};
-use avian3d::prelude::RigidBody;
+use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -126,6 +128,13 @@ pub struct AreaActorEntity {
     pub name: String,
 }
 
+/// Component attached to authored doors, containers, and ground items.
+#[derive(Component, Debug, Clone)]
+pub struct AreaInteractableEntity {
+    /// [`InteractableDef::id`] within the area.
+    pub def_id: ContentId,
+}
+
 /// Component representing a spatial trigger volume defined in `AreaDefinition`.
 #[derive(Component, Debug, Clone)]
 pub struct AreaTriggerEntity {
@@ -191,6 +200,9 @@ fn spawn_placed_structure(
     };
     if let Some(col) = collider_from_spec(&model_def.collider) {
         entity_cmd.insert(col);
+    }
+    if let Some(half_extents) = spec_half_extents(&model_def.collider) {
+        entity_cmd.insert(Occluder { half_extents });
     }
     let root = entity_cmd.id();
     if let Some(server) = asset_server {
@@ -321,7 +333,7 @@ fn spawn_area_actor(
         return;
     };
     if let Some(col) = collider_from_spec(&model_def.collider) {
-        cmd.insert(col);
+        cmd.insert((col, CollisionLayers::new(WorldLayer::Actor, LayerMask::ALL)));
     }
     let root = cmd.id();
 
@@ -336,6 +348,55 @@ fn spawn_area_actor(
         commands
             .entity(root)
             .insert(AvatarRig::from_def(model_def, Handle::default()));
+    }
+}
+
+fn spawn_area_interactable(
+    commands: &mut Commands,
+    area_id: &ContentId,
+    def: &InteractableDef,
+    terrain: &ActiveTerrainState,
+    model_db: &ModelDatabaseResource,
+    asset_server: Option<&AssetServer>,
+    glb_cache: &mut GlbHandleCache,
+) {
+    let mut pos = Vec3::from_array(def.position.to_array());
+    if def.snap_to_terrain
+        && let Some(ref sampler) = terrain.sampler
+    {
+        pos.y = sampler.sample_height(pos.x, pos.z);
+    }
+
+    let mut cmd = commands.spawn((
+        AreaEntity {
+            area_id: area_id.clone(),
+        },
+        AreaInteractableEntity {
+            def_id: def.id.clone(),
+        },
+        Name::new(def.name.clone()),
+        Transform::from_translation(pos)
+            .with_rotation(Quat::from_rotation_y(def.yaw_deg.to_radians())),
+        Visibility::default(),
+        RigidBody::Static,
+    ));
+
+    let Some(model_def) = model_db.0.get(&def.model_id) else {
+        return;
+    };
+    if let Some(col) = collider_from_spec(&model_def.collider) {
+        cmd.insert(col);
+    }
+    // Doors are wall-sized, so the tactical camera must be able to cut them away.
+    if def.kind == PropKind::Door
+        && let Some(half_extents) = spec_half_extents(&model_def.collider)
+    {
+        cmd.insert(Occluder { half_extents });
+    }
+    let root = cmd.id();
+    if let Some(server) = asset_server {
+        let scene = glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
+        attach_glb_model(commands, root, model_def, scene);
     }
 }
 
@@ -499,6 +560,9 @@ pub fn sync_active_area(
                     if let Some(col) = collider_from_spec(&model_def.collider) {
                         cmd.insert(col);
                     }
+                    if let Some(half_extents) = spec_half_extents(&model_def.collider) {
+                        cmd.insert(Occluder { half_extents });
+                    }
                     let root = cmd.id();
                     if let Some(ref server) = asset_server {
                         let scene = glb_cache.load_scene(
@@ -552,6 +616,17 @@ fn spawn_common_area_content(
     }
     for waypoint in &area.waypoints {
         spawn_area_waypoint(commands, &area.id, waypoint);
+    }
+    for interactable in &area.interactables {
+        spawn_area_interactable(
+            commands,
+            &area.id,
+            interactable,
+            terrain,
+            model_db,
+            asset_server,
+            glb_cache,
+        );
     }
     for actor in &area.actors {
         spawn_area_actor(

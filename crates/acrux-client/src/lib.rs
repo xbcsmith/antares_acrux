@@ -11,13 +11,34 @@
 //!   skeletal `AnimationGraph` clip transitions, and bone-socket equipment attachments.
 //! - [`area_loader::AreaLoaderPlugin`]: loads outdoor heightmap and WFC `.glb` dungeon
 //!   areas from validated campaign directories.
+//!
+//! Phase 2 adds party play on top ([`AcruxPhase2Plugin`]):
+//! - [`party::PartyPlugin`]: party avatars and the authoritative simulation bridge.
+//! - [`camera::DualCameraPlugin`]: Third-Person and Isometric Tactical cameras.
+//! - [`input::GameInputPlugin`]: lead switching, movement, and 3D picking.
+//! - [`hud::HudPlugin`]: portraits, gold/time bar, minimap, and game log.
+//! - [`audio::AudioPlugin`]: logical-ID music, ambience, and cues.
 
 /// Campaign area loading for outdoor heightmap and WFC `.glb` dungeon zones.
 pub mod area_loader;
+/// Logical-ID audio playback.
+pub mod audio;
+/// Third-Person and Isometric Tactical cameras.
+pub mod camera;
 /// GLTF 2.0 scene caching, normalization nodes, skeletal animations, and equipment sockets.
 pub mod gltf_avatar;
 /// GPU-instanced wind-swaying grass pipeline and blade mesh builder.
 pub mod grass;
+/// Exploration HUD, minimap, and game log.
+pub mod hud;
+/// Keyboard, mouse, and 3D picking input.
+pub mod input;
+/// Terrain and physics backed movement queries for the simulation.
+pub mod movement_world;
+/// Party avatar spawning, simulation bridge, and animation sync.
+pub mod party;
+/// Shared gameplay resources, messages, components, and system ordering.
+pub mod session;
 /// Day/night sky gradient, sun lighting, and procedural celestial meshes.
 pub mod sky;
 /// WGSL triplanar PBR terrain splatmap material extension.
@@ -36,6 +57,21 @@ impl Plugin for AcruxPhase1Plugin {
             gltf_avatar::GltfAvatarPlugin,
             terrain_render::TerrainRenderPlugin,
             area_loader::AreaLoaderPlugin,
+        ));
+    }
+}
+
+/// Plugin group for Phase 2 party play. Add after [`AcruxPhase1Plugin`].
+pub struct AcruxPhase2Plugin;
+
+impl Plugin for AcruxPhase2Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            party::PartyPlugin,
+            camera::DualCameraPlugin,
+            input::GameInputPlugin,
+            hud::HudPlugin,
+            audio::AudioPlugin,
         ));
     }
 }

@@ -82,15 +82,25 @@
             ),
         ],
         socket_connections: [],
+        // A 3x4 walkable foyer (x: 2..14 m, z: -2..14 m). Only `crypt_floor`
+        // tiles have a floor collider, so every spawn point and object must
+        // stand inside this room.
         pinned_rooms: [
             (
                 name: "entrance_foyer",
                 cells: [
-                    (
-                        grid_pos: (2, 0, 2),
-                        piece_id: "crypt_floor",
-                        rotation_steps: 0,
-                    ),
+                    (grid_pos: (1, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
                 ],
             ),
         ],
@@ -102,7 +112,7 @@
             position: ((9.5, 2.4, 8.0)),
             color: (1.0, 0.58, 0.22),
             kind: Point(
-                intensity: 1600.0,
+                intensity: 250000.0,
                 range: 12.0,
             ),
             shadows_enabled: true,
@@ -112,7 +122,17 @@
             position: ((6.5, 2.4, 8.0)),
             color: (1.0, 0.58, 0.22),
             kind: Point(
-                intensity: 1600.0,
+                intensity: 250000.0,
+                range: 12.0,
+            ),
+            shadows_enabled: false,
+        ),
+        (
+            id: "north_wall_torch",
+            position: ((8.0, 2.4, 0.0)),
+            color: (0.55, 0.70, 1.0),
+            kind: Point(
+                intensity: 180000.0,
                 range: 12.0,
             ),
             shadows_enabled: false,
@@ -134,20 +154,59 @@
             tags: ["party_spawn", "entrance_foyer"],
         ),
     ],
+    // The party spawns on the foyer tile facing north (-Z). All objects stand on
+    // the pinned floor room, reachable in a straight line from the spawn point.
     actors: [
         (
-            id: "hero_lead",
-            name: "Sir Roland",
-            model_id: "hero_knight",
-            position: ((8.0, 0.3, 8.0)),
-            yaw_deg: 180.0,
+            id: "crypt_keeper",
+            name: "Brother Aldous",
+            kind: Npc,
+            model_id: "npc_crypt_keeper",
+            position: ((4.5, 0.3, 4.0)),
+            yaw_deg: 40.0,
+            snap_to_terrain: false,
+            initial_animation: Idle,
+        ),
+        (
+            id: "crypt_wight",
+            name: "Crypt Wight",
+            kind: Monster,
+            model_id: "monster_wight",
+            position: ((11.0, 0.3, 1.0)),
+            yaw_deg: -23.0,
             snap_to_terrain: false,
             initial_animation: CombatIdle,
             equipment: {
                 "hand_r": "iron_longsword",
-                "hand_l": "kite_shield",
-                "head": "steel_helm",
             },
         ),
     ],
+    interactables: [
+        (
+            id: "sealed_door",
+            name: "Sealed Crypt Door",
+            kind: Door,
+            model_id: "oak_door",
+            position: ((8.0, 0.3, -1.6)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "offering_chest",
+            name: "Offering Chest",
+            kind: Container,
+            model_id: "iron_chest",
+            position: ((12.8, 0.3, 6.0)),
+            yaw_deg: -90.0,
+        ),
+        (
+            id: "lost_blade",
+            name: "Lost Longsword",
+            kind: GroundItem,
+            model_id: "iron_longsword",
+            position: ((4.0, 0.3, 9.0)),
+            yaw_deg: 0.0,
+        ),
+    ],
+    music: Some("crypt_theme"),
+    ambience: Some("crypt_drips"),
 )

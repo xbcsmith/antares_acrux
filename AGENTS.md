@@ -147,27 +147,35 @@ pub fn function(param: Type) -> Result<ReturnType, Error> {
 
 ### Testing Standards
 
-- Write tests for ALL public functions
-- Test success, failure, and edge cases
-- Achieve >80% code coverage
-- Use descriptive names: `test_<function>_<condition>_<expected>`
+Write the smallest set of tests that would fail if the logic were wrong.
 
-#### Test Isolation Rule: Never use `AcpRuntime::new()` in tests
+**Test:**
 
-Always use `AcpRuntime::new_in_memory()` inside unit tests. `AcpRuntime::new()`
-opens the shared on-disk `history.db` (the user's production database). When
-multiple tests run in parallel they race for write locks and produce
-`Storage("Failed to save ACP session")` failures or hangs.
+- Logic that parses, validates, filters, maps, or decides (including error
+  classification and state transitions)
+- Branches that change behavior
+- Public wire formats and schemas (YAML, JSON, SARIF, CycloneDX)
+- One focused regression test per bug fix
 
-```rust
-// WRONG -- writes to ~/Library/Application Support/.../history.db
-let runtime = AcpRuntime::new(crate::Config::default());
+**Do not test:**
 
-// CORRECT -- isolated, in-memory, no disk I/O
-let runtime = AcpRuntime::new_in_memory(crate::Config::default());
-```
+- Pass-through or orchestration code, constructors, wiring, or config plumbing
+- That a mock was called, or that a constructor returned a value
+- Test helpers, fakes, or mocks
+- Code that restates the implementation (exact prompt text, rule file contents)
 
-The `executor.rs` tests already follow this pattern. Never regress.
+**Rules:**
+
+- One table-driven test per behavior. Add new variants, languages, or aliases as
+  table rows, never as new `#[test]` functions.
+- Prefer real code, `tempfile` dirs, and in-memory fakes over mocks. No network
+  calls in tests.
+- Put tests next to the code (`mod tests` or the existing test file). Do not
+  create `*_coverage.rs` or `*_additional.rs` files.
+- If test code is more than about 2x the size of the code under test, prune
+  before adding more.
+- When asked to add tests, add only the few that cover the new logic.
+- Name tests `test_{function}_{condition}_{expected}`.
 
 ```rust
 #[cfg(test)]
@@ -175,28 +183,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_config_with_valid_yaml() {
-        let result = parse_config("key: value");
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap().key, "value");
-    }
-
-    #[test]
-    fn test_parse_config_with_invalid_yaml() {
-        let result = parse_config("invalid: : yaml");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_parse_config_with_empty_string() {
-        let result = parse_config("");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_parse_config_propagates_validation_error() {
-        let result = parse_config("invalid_field: value");
-        assert!(matches!(result, Err(ConfigError::ValidationError(_))));
+    fn test_parse_config_with_various_inputs_returns_expected() {
+        let cases = [
+            ("key: value", true),
+            ("invalid: : yaml", false),
+            ("", false),
+        ];
+        for (input, expect_ok) in cases {
+            assert_eq!(parse_config(input).is_ok(), expect_ok, "input: {input:?}");
+        }
     }
 }
 ```
