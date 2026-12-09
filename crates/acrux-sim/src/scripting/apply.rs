@@ -74,7 +74,7 @@ impl Simulation {
             .ok_or_else(|| format!("unknown waypoint '{name}'"))
     }
 
-    fn lead_level(&self) -> u32 {
+    pub(crate) fn lead_level(&self) -> u32 {
         self.party
             .as_ref()
             .and_then(|p| p.lead().sheet.as_ref())
@@ -459,10 +459,17 @@ impl Simulation {
                 condition_id,
             } => self.apply_condition_to(&target, &condition_id, events),
             ScriptCommand::ModifyCompanionApproval { companion, delta } => {
+                let id = self
+                    .resolve_companion(&companion)
+                    .ok_or_else(|| format!("unknown companion '{companion}'"))?;
                 events.push(notice(ScriptNotice::CompanionApprovalChanged {
                     companion,
                     delta,
                 }));
+                let delta = i16::try_from(delta.clamp(i32::from(i16::MIN), i32::from(i16::MAX)))
+                    .unwrap_or_default();
+                let changes = self.modify_companion_approval(&id, delta);
+                events.extend(changes);
                 Ok(())
             }
             ScriptCommand::StartCombat { hostiles } => self.start_combat(&hostiles, world, events),
@@ -501,6 +508,13 @@ impl Simulation {
             }
             DialogueAction::ChangeReputation { faction, change } => {
                 self.economy.reputation.change(faction, *change);
+                Ok(())
+            }
+            DialogueAction::ModifyApproval {
+                companion_id,
+                delta,
+            } => {
+                events.extend(self.modify_companion_approval(companion_id, *delta));
                 Ok(())
             }
             DialogueAction::Script { .. }

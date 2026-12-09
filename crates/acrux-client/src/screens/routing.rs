@@ -78,6 +78,10 @@ pub enum Screen {
     Rest,
     /// Pause menu with save and load.
     Pause,
+    /// Character creation wizard.
+    Creation,
+    /// Multiclass level-up wizard.
+    LevelUp,
     /// An NPC's merchant, inn, temple, or training screen.
     Npc {
         /// NPC definition in `npcs.ron`.
@@ -260,6 +264,10 @@ pub enum Hotkey {
     SpellBook,
     /// Rest key.
     Rest,
+    /// Character creation key.
+    Creation,
+    /// Level-up key.
+    LevelUp,
 }
 
 impl Hotkey {
@@ -270,6 +278,8 @@ impl Hotkey {
             Self::Inventory => Screen::Inventory,
             Self::SpellBook => Screen::SpellBook,
             Self::Rest => Screen::Rest,
+            Self::Creation => Screen::Creation,
+            Self::LevelUp => Screen::LevelUp,
         }
     }
 }

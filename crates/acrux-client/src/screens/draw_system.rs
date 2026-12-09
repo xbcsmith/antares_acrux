@@ -216,6 +216,19 @@ pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) 
     }
     ui.separator();
     ui.horizontal(|ui| {
+        let gate = if ctx.in_combat {
+            Err("Not during combat")
+        } else {
+            Ok(())
+        };
+        if gated_button(ui, "Create character", gate) {
+            ctx.act(ScreenAction::Open(super::routing::Screen::Creation));
+        }
+        if gated_button(ui, "Level up", gate) {
+            ctx.act(ScreenAction::Open(super::routing::Screen::LevelUp));
+        }
+    });
+    ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {
             ctx.act(ScreenAction::RefreshSlots);
         }

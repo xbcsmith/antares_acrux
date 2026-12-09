@@ -252,6 +252,13 @@ pub struct ControlsConfig {
     pub open_spellbook: InputKey,
     /// Make camp (rest) outside combat.
     pub rest: InputKey,
+    /// Open the character creation wizard outside combat.
+    pub character_creation: InputKey,
+    /// Open the multiclass level-up wizard outside combat.
+    pub level_up: InputKey,
+    /// Keys using hotbar maneuvers `1..=5` during a party turn in combat.
+    /// They take priority over `select_member` while a fight is under way.
+    pub maneuver_hotbar: [InputKey; 5],
     /// Keys selecting party slots `1..=6`.
     pub select_member: [InputKey; 6],
     /// Two presses of a slot key within this window snap the camera to that member.
@@ -282,6 +289,15 @@ impl Default for ControlsConfig {
             open_inventory: InputKey::I,
             open_spellbook: InputKey::B,
             rest: InputKey::R,
+            character_creation: InputKey::N,
+            level_up: InputKey::U,
+            maneuver_hotbar: [
+                InputKey::F1,
+                InputKey::F2,
+                InputKey::F3,
+                InputKey::F4,
+                InputKey::F5,
+            ],
             select_member: [
                 InputKey::F1,
                 InputKey::F2,

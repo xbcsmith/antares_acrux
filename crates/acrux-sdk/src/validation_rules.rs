@@ -6,7 +6,7 @@
 use crate::database::ContentDatabase;
 use crate::validation_error::CampaignValidationError;
 use acrux_domain::areas::AreaDefinition;
-use acrux_domain::dialogue::{DialogueAction, DialogueCondition};
+use acrux_domain::dialogue::{CheckKind, DialogueAction, DialogueCondition};
 use acrux_domain::interaction::ActorKind;
 use acrux_domain::items::types::{ConsumableEffect, ItemType};
 use acrux_domain::magic::SpellEffect;
@@ -65,6 +65,24 @@ impl Refs<'_> {
     fn skill(&mut self, field: &'static str, id: &ContentId) {
         if self.rules.skills.get(id).is_none() {
             self.push(field, "skill", id);
+        }
+    }
+
+    fn class(&mut self, field: &'static str, id: &ContentId) {
+        if self.rules.classes.get(id).is_none() {
+            self.push(field, "class", id);
+        }
+    }
+
+    fn race(&mut self, field: &'static str, id: &ContentId) {
+        if self.rules.races.get(id).is_none() {
+            self.push(field, "race", id);
+        }
+    }
+
+    fn companion(&mut self, field: &'static str, id: &ContentId) {
+        if self.rules.companions.get(id).is_none() {
+            self.push(field, "companion", id);
         }
     }
 
@@ -159,6 +177,11 @@ fn check_condition(refs: &mut Refs<'_>, condition: &DialogueCondition) {
         | DialogueCondition::QuestStage { quest_id: q, .. } => refs.quest("conditions", q),
         DialogueCondition::HasItem { item_id, .. } => refs.item("conditions", item_id),
         DialogueCondition::SkillCheck { skill_id, .. } => refs.skill("conditions", skill_id),
+        DialogueCondition::Class(c) => refs.class("conditions", c),
+        DialogueCondition::Race(r) => refs.race("conditions", r),
+        DialogueCondition::CompanionApproval { companion_id, .. } => {
+            refs.companion("conditions", companion_id);
+        }
         DialogueCondition::All(list) | DialogueCondition::Any(list) => {
             for c in list {
                 check_condition(refs, c);
@@ -178,6 +201,9 @@ fn check_action(refs: &mut Refs<'_>, action: &DialogueAction) {
             refs.item("actions", item_id);
         }
         DialogueAction::LearnSpell(s) => refs.spell("actions", s),
+        DialogueAction::ModifyApproval { companion_id, .. } => {
+            refs.companion("actions", companion_id);
+        }
         DialogueAction::OpenInn(n)
         | DialogueAction::OpenMerchant(n)
         | DialogueAction::OpenTemple(n)
@@ -484,6 +510,16 @@ fn validate_story(db: &ContentDatabase, rules: &RulesContent, out: &mut Findings
                     .actions
                     .iter()
                     .for_each(|a| check_action(&mut refs, a));
+                if let Some(check) = &choice.check {
+                    if let CheckKind::Skill { skill_id } = &check.kind {
+                        refs.skill("check", skill_id);
+                    }
+                    check
+                        .success_actions
+                        .iter()
+                        .chain(&check.failure_actions)
+                        .for_each(|a| check_action(&mut refs, a));
+                }
             }
         }
     }
@@ -519,6 +555,8 @@ pub(crate) fn validate_rules(db: &ContentDatabase) -> Findings {
     validate_spells_and_monsters(db, rules, &mut out);
     validate_economy(db, rules, &mut out);
     validate_story(db, rules, &mut out);
+    crate::validation_builds::validate_feats(db, &mut out);
+    crate::validation_companions::validate_companions(db, &mut out);
     for area in db.areas.values() {
         validate_actor_definitions(rules, area, &mut out);
     }

@@ -10,7 +10,10 @@
 
 mod actors;
 mod ai;
+mod builds;
 mod combat;
+mod companions;
+mod dialogue;
 mod economy;
 mod interact;
 mod movement;
@@ -26,6 +29,8 @@ pub use ai::{
     PERCEPTION_INTERVAL_SECS, SUSPICION_SECS,
 };
 pub use combat::{FLEE_GRACE_SECS, MovePreview};
+pub use companions::BANTER_CHECK_INTERVAL_SECS;
+pub use dialogue::SPEAKER_SWITCH_RANGE_M;
 pub use economy::EconomyState;
 pub use interact::{DOORWAY_CLEARANCE_M, DoorState, SimInteractable};
 pub use movement::{FlatGround, MovementWorld, PathOutcome};

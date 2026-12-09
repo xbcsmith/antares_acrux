@@ -1,0 +1,31 @@
+// Companion arcs for two party members.
+[
+    (
+        id: "roland_arc",
+        character_id: "roland",
+        starting_approval: 10,
+        personal_quests: [(quest_id: "roland_oath", min_tier: Warm)],
+        camp_scenes: [
+            (
+                id: "roland_fireside",
+                min_tier: Neutral,
+                lines: [
+                    (speaker: "roland", text: "A knight's oath is only as good as the one who keeps it."),
+                    (speaker: "seraphine", text: "Then rest easy; you keep yours."),
+                ],
+                once: true,
+            ),
+        ],
+        likes: ["honor"],
+        dislikes: ["cruelty"],
+    ),
+    (
+        id: "seraphine_arc",
+        character_id: "seraphine",
+        starting_approval: 5,
+        personal_quests: [(quest_id: "seraphine_vigil", min_tier: Warm)],
+        camp_scenes: [(id: "seraphine_confession", min_tier: Warm, dialogue_id: Some("seraphine_confession"))],
+        likes: ["mercy"],
+        dislikes: ["desecration"],
+    ),
+]

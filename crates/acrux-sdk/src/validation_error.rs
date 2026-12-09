@@ -410,6 +410,22 @@ pub enum CampaignValidationError {
         /// Missing function name.
         function: String,
     },
+    /// A feat prerequisite value is outside a sane range.
+    #[error("Feat '{feat_id}' has a suspicious value: {reason}")]
+    InvalidFeatValue {
+        /// Feat identifier.
+        feat_id: ContentId,
+        /// What is out of range.
+        reason: String,
+    },
+    /// Two companions describe the same party member.
+    #[error("Companions [{companion_ids}] all describe character '{character_id}'")]
+    DuplicateCompanionCharacter {
+        /// Shared `party.ron` member identifier.
+        character_id: ContentId,
+        /// Comma-separated companion identifiers.
+        companion_ids: String,
+    },
     /// A script exists but nothing binds or calls it.
     #[error("Script '{script_id}' is not referenced by any content")]
     UnreferencedScript {
@@ -429,6 +445,7 @@ impl CampaignValidationError {
             | Self::OffNavMesh { .. }
             | Self::NavMeshDisconnected { .. }
             | Self::NavMeshCheckSkipped { .. }
+            | Self::InvalidFeatValue { .. }
             | Self::UnreferencedScript { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
@@ -461,7 +478,8 @@ impl CampaignValidationError {
             | Self::UnknownScriptReference { .. }
             | Self::MissingHookFunction { .. }
             | Self::UnknownDialogueScript { .. }
-            | Self::MissingDialogueFunction { .. } => Severity::Error,
+            | Self::MissingDialogueFunction { .. }
+            | Self::DuplicateCompanionCharacter { .. } => Severity::Error,
         }
     }
 }

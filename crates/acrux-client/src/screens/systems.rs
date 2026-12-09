@@ -46,12 +46,18 @@ pub fn handle_hotkeys(
     let Some(party) = session.0.party() else {
         return;
     };
+    // A conversation owns the keyboard: Escape leaves it instead of pausing.
+    if session.0.dialogue_active() {
+        return;
+    }
     let controls = &settings.0.controls;
     let in_combat = session.0.combat_active();
     for (key, hotkey) in [
         (controls.open_inventory, Hotkey::Inventory),
         (controls.open_spellbook, Hotkey::SpellBook),
         (controls.rest, Hotkey::Rest),
+        (controls.character_creation, Hotkey::Creation),
+        (controls.level_up, Hotkey::LevelUp),
     ] {
         if keys.just_pressed(key_code(key)) && press_hotkey(&mut state.stack, hotkey, in_combat) {
             state.notice = None;
@@ -121,9 +127,13 @@ pub fn observe_events(
     session: Res<GameSession>,
     mut state: ResMut<ScreenState>,
     mut log: ResMut<GameLog>,
+    mut commands_out: MessageWriter<SimCommand>,
 ) {
     for SimEvent(event) in events.read() {
         state.observe(event);
+        for command in state.observe_build(event) {
+            commands_out.write(SimCommand(command));
+        }
         let name_of = |uid: EntityUid| {
             session
                 .0

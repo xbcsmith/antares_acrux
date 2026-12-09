@@ -6,6 +6,8 @@
 //! The runtime never mutates game state. It reads it through
 //! [`DialogueContext`] and returns [`DialogueAction`]s for the caller to apply.
 
+use crate::items::types::Alignment;
+use crate::stats::Attribute;
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +33,17 @@ pub enum DialogueError {
     /// The choice index is not currently offered.
     #[error("Dialogue choice {0} is not available")]
     Unavailable(usize),
+    /// A reply's check is malformed.
+    #[error("Dialogue '{tree}' has an invalid check: {reason}")]
+    InvalidCheck {
+        /// Tree.
+        tree: ContentId,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The reply carries a check, so the caller must roll it.
+    #[error("Dialogue choice {0} requires a check roll")]
+    CheckRequired(usize),
     /// The root node's conditions are unmet.
     #[error("Dialogue '{0}' is not available")]
     Locked(ContentId),
@@ -76,6 +89,26 @@ pub enum DialogueCondition {
     },
     /// The party holds at least this much gold.
     HasGold(u64),
+    /// The speaking character holds a level in this class.
+    Class(ContentId),
+    /// The speaking character is of this race.
+    Race(ContentId),
+    /// The speaking character has this alignment.
+    Alignment(Alignment),
+    /// The speaking character's attribute is at least a value.
+    StatAtLeast {
+        /// Attribute.
+        attribute: Attribute,
+        /// Minimum current value.
+        value: u8,
+    },
+    /// A companion's approval is at least a threshold.
+    CompanionApproval {
+        /// Companion.
+        companion_id: ContentId,
+        /// Minimum approval.
+        at_least: i16,
+    },
     /// The Lead Character is at least this level.
     MinLevel(u32),
     /// A story flag has a value.
@@ -143,6 +176,28 @@ pub trait DialogueContext {
     fn script_condition(&self, _script_id: &ContentId, _function: &str) -> bool {
         false
     }
+    /// Whether the speaking character holds a level in `class`. Defaults to
+    /// `false`.
+    fn has_class(&self, _class: &ContentId) -> bool {
+        false
+    }
+    /// Whether the speaking character is of `race`. Defaults to `false`.
+    fn is_race(&self, _race: &ContentId) -> bool {
+        false
+    }
+    /// Whether the speaking character has `alignment`. Defaults to `false`.
+    fn is_alignment(&self, _alignment: Alignment) -> bool {
+        false
+    }
+    /// The speaking character's current attribute value. Defaults to `0`.
+    fn stat_value(&self, _attribute: Attribute) -> u8 {
+        0
+    }
+    /// A companion's approval. Defaults to `i16::MIN` so that every approval
+    /// condition fails closed.
+    fn companion_approval(&self, _companion: &ContentId) -> i16 {
+        i16::MIN
+    }
 }
 
 impl DialogueCondition {
@@ -154,6 +209,14 @@ impl DialogueCondition {
             Self::QuestStage { quest_id, stage } => context.quest_stage(quest_id) == Some(*stage),
             Self::HasItem { item_id, quantity } => context.item_count(item_id) >= *quantity,
             Self::HasGold(amount) => context.gold() >= *amount,
+            Self::Class(class) => context.has_class(class),
+            Self::Race(race) => context.is_race(race),
+            Self::Alignment(alignment) => context.is_alignment(*alignment),
+            Self::StatAtLeast { attribute, value } => context.stat_value(*attribute) >= *value,
+            Self::CompanionApproval {
+                companion_id,
+                at_least,
+            } => context.companion_approval(companion_id) >= *at_least,
             Self::MinLevel(level) => context.level() >= *level,
             Self::Flag { flag, value } => context.flag(flag) == *value,
             Self::Reputation { faction, at_least } => context.reputation(faction) >= *at_least,
@@ -217,6 +280,13 @@ pub enum DialogueAction {
         /// Signed change.
         change: i16,
     },
+    /// Change a companion's approval.
+    ModifyApproval {
+        /// Companion.
+        companion_id: ContentId,
+        /// Signed change.
+        delta: i16,
+    },
     /// Grant experience.
     GrantExperience(u32),
     /// Teach a spell to the Lead Character.
@@ -265,6 +335,163 @@ pub struct DialogueChoice {
     /// Effects of taking the reply.
     #[serde(default)]
     pub actions: Vec<DialogueAction>,
+    /// A d20 check rolled when the reply is taken. When set, `target` must be
+    /// `None` and the outcome nodes below decide where the conversation goes.
+    #[serde(default)]
+    pub check: Option<ChoiceCheck>,
+}
+
+/// What a [`ChoiceCheck`] adds to the d20.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckKind {
+    /// An effective skill value.
+    Skill {
+        /// Skill in `skills.ron`.
+        skill_id: ContentId,
+    },
+    /// An attribute modifier.
+    Stat {
+        /// Attribute.
+        attribute: Attribute,
+    },
+}
+
+/// A d20 + bonus versus difficulty class check attached to a reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChoiceCheck {
+    /// What is added to the roll.
+    pub kind: CheckKind,
+    /// Difficulty class (`1..=50`).
+    pub dc: i32,
+    /// Who may roll. `ActiveLeader` means the speaking character alone.
+    #[serde(default)]
+    pub scope: SkillCheckScope,
+    /// Node after a success; `None` ends the conversation.
+    #[serde(default)]
+    pub on_success: Option<NodeId>,
+    /// Node after a failure; `None` ends the conversation.
+    #[serde(default)]
+    pub on_failure: Option<NodeId>,
+    /// Effects applied on success, after the reply's own actions.
+    #[serde(default)]
+    pub success_actions: Vec<DialogueAction>,
+    /// Effects applied on failure, after the reply's own actions.
+    #[serde(default)]
+    pub failure_actions: Vec<DialogueAction>,
+}
+
+/// A visible tag on a reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChoiceTag {
+    /// A skill check.
+    Skill {
+        /// Skill.
+        skill_id: ContentId,
+        /// Difficulty class.
+        dc: i32,
+    },
+    /// An attribute check.
+    Stat {
+        /// Attribute.
+        attribute: Attribute,
+        /// Difficulty class.
+        dc: i32,
+    },
+    /// Requires a class.
+    Class(ContentId),
+    /// Requires a race.
+    Race(ContentId),
+    /// Requires an alignment.
+    Alignment(Alignment),
+}
+
+fn title_case(slug: &str) -> String {
+    slug.split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl ChoiceTag {
+    /// The bracketed text shown before the reply, such as `[Persuasion DC 14]`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::dialogue::ChoiceTag;
+    /// use acrux_domain::types::ContentId;
+    ///
+    /// let tag = ChoiceTag::Class(ContentId::new("knight").expect("valid slug"));
+    /// assert_eq!(tag.label(), "[Class: Knight]");
+    /// ```
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Skill { skill_id, dc } => format!("[{} DC {dc}]", title_case(skill_id.as_str())),
+            Self::Stat { attribute, dc } => format!("[{attribute:?} DC {dc}]"),
+            Self::Class(id) => format!("[Class: {}]", title_case(id.as_str())),
+            Self::Race(id) => format!("[Race: {}]", title_case(id.as_str())),
+            Self::Alignment(a) => format!("[Alignment: {a:?}]"),
+        }
+    }
+}
+
+fn condition_tags(condition: &DialogueCondition, out: &mut Vec<ChoiceTag>) {
+    match condition {
+        DialogueCondition::Class(id) => out.push(ChoiceTag::Class(id.clone())),
+        DialogueCondition::Race(id) => out.push(ChoiceTag::Race(id.clone())),
+        DialogueCondition::Alignment(a) => out.push(ChoiceTag::Alignment(*a)),
+        DialogueCondition::All(list) => list.iter().for_each(|c| condition_tags(c, out)),
+        _ => {}
+    }
+}
+
+impl DialogueChoice {
+    /// Tags to show: the check first, then class, race, and alignment
+    /// requirements (looking inside `All`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::dialogue::{ChoiceTag, DialogueChoice, DialogueCondition};
+    /// use acrux_domain::types::ContentId;
+    ///
+    /// let race = ContentId::new("elf").expect("valid slug");
+    /// let choice = DialogueChoice {
+    ///     text: "Speak the old tongue".to_string(),
+    ///     target: None,
+    ///     conditions: vec![DialogueCondition::Race(race.clone())],
+    ///     actions: Vec::new(),
+    ///     check: None,
+    /// };
+    /// assert_eq!(choice.tags(), vec![ChoiceTag::Race(race)]);
+    /// ```
+    #[must_use]
+    pub fn tags(&self) -> Vec<ChoiceTag> {
+        let mut tags = Vec::new();
+        if let Some(check) = &self.check {
+            tags.push(match &check.kind {
+                CheckKind::Skill { skill_id } => ChoiceTag::Skill {
+                    skill_id: skill_id.clone(),
+                    dc: check.dc,
+                },
+                CheckKind::Stat { attribute } => ChoiceTag::Stat {
+                    attribute: *attribute,
+                    dc: check.dc,
+                },
+            });
+        }
+        self.conditions
+            .iter()
+            .for_each(|c| condition_tags(c, &mut tags));
+        tags
+    }
 }
 
 /// One line of speech and its replies. A node without replies is terminal.
@@ -313,16 +540,39 @@ impl DialogueTree {
     ///
     /// # Errors
     ///
-    /// Returns [`DialogueError::MissingNode`].
+    /// Returns [`DialogueError::MissingNode`], or
+    /// [`DialogueError::InvalidCheck`] when a check has a `target`, or a DC
+    /// outside `1..=50`.
     pub fn validate(&self) -> Result<(), DialogueError> {
-        let targets = self
-            .nodes
-            .values()
-            .flat_map(|n| n.choices.iter().filter_map(|c| c.target));
-        for node in std::iter::once(self.root).chain(targets) {
+        let invalid = |reason| DialogueError::InvalidCheck {
+            tree: self.id.clone(),
+            reason,
+        };
+        let mut nodes = vec![self.root];
+        for choice in self.nodes.values().flat_map(|n| n.choices.iter()) {
+            nodes.extend(choice.target);
+            if let Some(check) = &choice.check {
+                if choice.target.is_some() {
+                    return Err(invalid("a checked reply must not set `target`"));
+                }
+                if !(1..=50).contains(&check.dc) {
+                    return Err(invalid("dc must be within 1..=50"));
+                }
+                nodes.extend(check.on_success);
+                nodes.extend(check.on_failure);
+            }
+        }
+        for node in nodes {
             self.node(node)?;
         }
         Ok(())
+    }
+
+    /// The node actions for entering `node`, or nothing when it is missing.
+    #[must_use]
+    pub fn entry_actions(&self, node: Option<NodeId>) -> Vec<DialogueAction> {
+        node.and_then(|n| self.nodes.get(&n))
+            .map_or_else(Vec::new, |n| n.actions.clone())
     }
 
     /// Looks up a node.
@@ -398,6 +648,9 @@ impl DialogueTree {
             .into_iter()
             .find(|(i, _)| *i == index)
             .ok_or(DialogueError::Unavailable(index))?;
+        if choice.check.is_some() {
+            return Err(DialogueError::CheckRequired(index));
+        }
         let mut actions = choice.actions.clone();
         if let Some(target) = choice.target {
             actions.extend(self.node(target)?.actions.iter().cloned());
@@ -513,5 +766,212 @@ mod tests {
         assert_eq!(step.actions.len(), 2, "choice then node actions");
         assert_eq!(tree.choose(tree.root, 2, &Gold(0))?.node, None);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)] // test slugs are literals
+mod check_tests {
+    use super::*;
+
+    fn id(s: &str) -> ContentId {
+        ContentId::new(s).expect("valid slug in test")
+    }
+
+    fn choice(check: Option<ChoiceCheck>, conditions: Vec<DialogueCondition>) -> DialogueChoice {
+        DialogueChoice {
+            text: "x".to_string(),
+            target: None,
+            conditions,
+            actions: Vec::new(),
+            check,
+        }
+    }
+
+    fn check(kind: CheckKind, dc: i32) -> ChoiceCheck {
+        ChoiceCheck {
+            kind,
+            dc,
+            scope: SkillCheckScope::default(),
+            on_success: Some(1),
+            on_failure: None,
+            success_actions: Vec::new(),
+            failure_actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_tags_label_with_checks_and_requirements_returns_expected() {
+        let skill = CheckKind::Skill {
+            skill_id: id("persuasion"),
+        };
+        let stat = CheckKind::Stat {
+            attribute: Attribute::Might,
+        };
+        let cases = [
+            (
+                choice(Some(check(skill, 14)), vec![]),
+                vec!["[Persuasion DC 14]"],
+            ),
+            (choice(Some(check(stat, 12)), vec![]), vec!["[Might DC 12]"]),
+            (
+                choice(
+                    None,
+                    vec![
+                        DialogueCondition::Class(id("knight")),
+                        DialogueCondition::All(vec![
+                            DialogueCondition::Race(id("half_elf")),
+                            DialogueCondition::Alignment(Alignment::Good),
+                            DialogueCondition::HasGold(1),
+                        ]),
+                    ],
+                ),
+                vec!["[Class: Knight]", "[Race: Half Elf]", "[Alignment: Good]"],
+            ),
+            (choice(None, vec![DialogueCondition::HasGold(1)]), vec![]),
+        ];
+        for (c, expected) in cases {
+            let labels: Vec<_> = c.tags().iter().map(ChoiceTag::label).collect();
+            assert_eq!(labels, expected);
+        }
+    }
+
+    struct Speaker;
+
+    impl DialogueContext for Speaker {
+        fn quest_active(&self, _: &ContentId) -> bool {
+            false
+        }
+        fn quest_completed(&self, _: &ContentId) -> bool {
+            false
+        }
+        fn quest_stage(&self, _: &ContentId) -> Option<usize> {
+            None
+        }
+        fn item_count(&self, _: &ContentId) -> u32 {
+            0
+        }
+        fn gold(&self) -> u64 {
+            0
+        }
+        fn level(&self) -> u32 {
+            1
+        }
+        fn flag(&self, _: &str) -> bool {
+            false
+        }
+        fn reputation(&self, _: &ContentId) -> i16 {
+            0
+        }
+        fn skill_check(&self, _: &ContentId, _: u8, _: SkillCheckScope) -> bool {
+            false
+        }
+        fn has_class(&self, class: &ContentId) -> bool {
+            class.as_str() == "knight"
+        }
+        fn is_race(&self, race: &ContentId) -> bool {
+            race.as_str() == "elf"
+        }
+        fn is_alignment(&self, a: Alignment) -> bool {
+            a == Alignment::Good
+        }
+        fn stat_value(&self, _: Attribute) -> u8 {
+            14
+        }
+        fn companion_approval(&self, _: &ContentId) -> i16 {
+            20
+        }
+    }
+
+    #[test]
+    fn test_evaluate_new_conditions_matches_speaker() {
+        use DialogueCondition as C;
+        let cases = [
+            (C::Class(id("knight")), true),
+            (C::Class(id("mage")), false),
+            (C::Race(id("elf")), true),
+            (C::Race(id("orc")), false),
+            (C::Alignment(Alignment::Good), true),
+            (C::Alignment(Alignment::Evil), false),
+            (
+                C::StatAtLeast {
+                    attribute: Attribute::Might,
+                    value: 14,
+                },
+                true,
+            ),
+            (
+                C::StatAtLeast {
+                    attribute: Attribute::Might,
+                    value: 15,
+                },
+                false,
+            ),
+            (
+                C::CompanionApproval {
+                    companion_id: id("mira"),
+                    at_least: 20,
+                },
+                true,
+            ),
+            (
+                C::CompanionApproval {
+                    companion_id: id("mira"),
+                    at_least: 21,
+                },
+                false,
+            ),
+        ];
+        for (condition, expected) in cases {
+            assert_eq!(condition.evaluate(&Speaker), expected, "{condition:?}");
+        }
+    }
+
+    #[test]
+    fn test_validate_checked_choices_rejects_bad_checks() {
+        let tree = |c: DialogueChoice| DialogueTree {
+            id: id("t"),
+            speaker: "Npc".to_string(),
+            root: 0,
+            nodes: BTreeMap::from([
+                (
+                    0,
+                    DialogueNode {
+                        text: String::new(),
+                        speaker: None,
+                        conditions: vec![],
+                        actions: vec![],
+                        choices: vec![c],
+                    },
+                ),
+                (
+                    1,
+                    DialogueNode {
+                        text: String::new(),
+                        speaker: None,
+                        conditions: vec![],
+                        actions: vec![],
+                        choices: vec![],
+                    },
+                ),
+            ]),
+        };
+        let stat = || CheckKind::Stat {
+            attribute: Attribute::Luck,
+        };
+        let mut with_target = choice(Some(check(stat(), 10)), vec![]);
+        with_target.target = Some(1);
+        let mut missing = check(stat(), 10);
+        missing.on_failure = Some(9);
+        let cases = [
+            (choice(Some(check(stat(), 10)), vec![]), true),
+            (with_target, false),
+            (choice(Some(check(stat(), 0)), vec![]), false),
+            (choice(Some(check(stat(), 51)), vec![]), false),
+            (choice(Some(missing), vec![]), false),
+        ];
+        for (c, ok) in cases {
+            assert_eq!(tree(c).validate().is_ok(), ok);
+        }
     }
 }

@@ -1,0 +1,28 @@
+// Exploration banter.
+[
+    (
+        id: "meadow_breeze",
+        lines: [
+            (speaker: "wren", text: "The meadow is quiet. Too quiet."),
+            (speaker: "roland", text: "Quiet is fine by me."),
+        ],
+        trigger: (areas: ["outdoor_meadow"]),
+        cooldown_minutes: 120,
+    ),
+    (
+        id: "knight_and_cleric",
+        lines: [
+            (speaker: "seraphine", text: "Do you ever tire of the road, Sir Roland?"),
+            (speaker: "roland", text: "Only when the company is poor."),
+        ],
+        trigger: (requires_members: ["roland", "seraphine"]),
+        cooldown_minutes: 240,
+        priority: 1,
+    ),
+    (
+        id: "roland_devoted_night",
+        lines: [(speaker: "roland", text: "I would follow this party anywhere.")],
+        trigger: (time_of_day: Some(Night), min_tier: Some(("roland_arc", Warm))),
+        once: true,
+    ),
+]

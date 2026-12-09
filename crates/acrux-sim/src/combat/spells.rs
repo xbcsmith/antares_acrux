@@ -9,6 +9,7 @@ use super::combatant::SimDice;
 use crate::ai::EYE_HEIGHT_M;
 use crate::movement::MovementWorld;
 use acrux_domain::combat::aoe::{Body, intersects};
+use acrux_domain::feats::Metamagic;
 use acrux_domain::items::consumable_usage::{ConsumableOutcome, ConsumableTarget, use_item};
 use acrux_domain::items::types::ItemType;
 use acrux_domain::magic::{
@@ -16,9 +17,73 @@ use acrux_domain::magic::{
     resolve_spell, save_difficulty, validate_cast, validate_leap,
 };
 use acrux_domain::stats::{Attribute, DamageType};
-use acrux_domain::tactics::STANDARD_REACH_M;
+use acrux_domain::tactics::{AoeShape, STANDARD_REACH_M};
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::combat::{CombatEvent, EffectResult, SpellAim};
+
+/// `value` times `percent` percent, rounded down.
+fn percent_of(value: u32, percent: u32) -> u32 {
+    u32::try_from(u64::from(value) * u64::from(percent) / 100).unwrap_or(u32::MAX)
+}
+
+/// Scales every linear dimension of a template by `sqrt(percent / 100)`, so
+/// its footprint grows by exactly `percent`.
+fn scale_shape(shape: AoeShape, percent: u32) -> AoeShape {
+    let k = (percent as f32 / 100.0).sqrt();
+    match shape {
+        AoeShape::Sphere { radius_m } => AoeShape::Sphere {
+            radius_m: radius_m * k,
+        },
+        AoeShape::Cone {
+            length_m,
+            angle_deg,
+        } => AoeShape::Cone {
+            length_m: length_m * k,
+            angle_deg,
+        },
+        AoeShape::Line { length_m, width_m } => AoeShape::Line {
+            length_m: length_m * k,
+            width_m: width_m * k,
+        },
+        AoeShape::Cylinder { radius_m, height_m } => AoeShape::Cylinder {
+            radius_m: radius_m * k,
+            height_m,
+        },
+    }
+}
+
+/// Applies metamagic to a spell: extra spell points, a changed action cost,
+/// longer condition and buff durations, and a larger area. Returns the changed
+/// copy and the damage and healing percentage to apply to rolled results.
+/// Multipliers of several metamagics compose.
+fn apply_metamagic(spell: &Spell, chosen: &[Metamagic]) -> (Spell, u32) {
+    let mut out = spell.clone();
+    let (mut duration, mut effect, mut area) = (100u32, 100u32, 100u32);
+    for meta in chosen {
+        let profile = meta.profile();
+        out.sp_cost = meta.total_cost(out.sp_cost);
+        duration = duration * u32::from(profile.duration_pct) / 100;
+        effect = effect * u32::from(profile.effect_pct) / 100;
+        area = area * u32::from(profile.area_pct) / 100;
+        if let Some(cost) = profile.action_cost {
+            out.action_cost = cost;
+        }
+    }
+    for effect in &mut out.effects {
+        match effect {
+            SpellEffect::ApplyCondition { rounds, .. } => {
+                *rounds =
+                    u16::try_from(percent_of(u32::from(*rounds), duration)).unwrap_or(u16::MAX);
+            }
+            SpellEffect::Buff { minutes, .. } => *minutes = percent_of(*minutes, duration),
+            _ => {}
+        }
+    }
+    if let Some(shape) = out.aoe_shape {
+        out.aoe_shape = Some(scale_shape(shape, area));
+    }
+    (out, effect)
+}
 
 impl Simulation {
     /// Attribute modifier of a party member or monster.
@@ -43,6 +108,7 @@ impl Simulation {
         actor: EntityUid,
         spell_id: &ContentId,
         aim: SpellAim,
+        metamagic: &[Metamagic],
         out: &mut Vec<CombatEvent>,
     ) -> Result<(), String> {
         let rules = self.rules.clone();
@@ -63,6 +129,18 @@ impl Simulation {
         if !sheet.known_spells.contains(spell_id) {
             return Err(format!("{} does not know {}", sheet.name, spell.name));
         }
+        let known = rules.feats.metamagic_known(sheet);
+        let mut chosen: Vec<Metamagic> = Vec::new();
+        for meta in metamagic {
+            if !known.contains(meta) {
+                return Err(format!("{} does not know {meta:?}", sheet.name));
+            }
+            if !chosen.contains(meta) {
+                chosen.push(*meta);
+            }
+        }
+        let (priced, effect_pct) = apply_metamagic(spell, &chosen);
+        let spell = &priced;
         let profile = rules
             .classes
             .get(&sheet.class_id)
@@ -91,7 +169,7 @@ impl Simulation {
         if !self.turn_mut(actor)?.can_spend(spell.action_cost) {
             return Err("that turn resource is already spent".to_string());
         }
-        self.cast_spell_resolved(world, actor, spell, aim, out)?;
+        self.cast_spell_scaled(world, actor, spell, aim, effect_pct, out)?;
         if let Some(party) = &mut self.party
             && let Some(sheet) = party
                 .members_mut()
@@ -117,6 +195,20 @@ impl Simulation {
         caster: EntityUid,
         spell: &Spell,
         aim: SpellAim,
+        out: &mut Vec<CombatEvent>,
+    ) -> Result<(), String> {
+        self.cast_spell_scaled(world, caster, spell, aim, 100, out)
+    }
+
+    /// As [`Self::cast_spell_resolved`], with damage and healing multiplied by
+    /// `effect_pct` percent after saves and resistances (metamagic).
+    fn cast_spell_scaled(
+        &mut self,
+        world: &dyn MovementWorld,
+        caster: EntityUid,
+        spell: &Spell,
+        aim: SpellAim,
+        effect_pct: u32,
         out: &mut Vec<CombatEvent>,
     ) -> Result<(), String> {
         let c = self.combatant(caster).ok_or("unknown caster")?;
@@ -201,7 +293,7 @@ impl Simulation {
                 &mut damage_roll,
                 &mut SimDice(&mut self.rng),
             );
-            let applied = self.apply_outcomes(uid, outcomes, &mut inner);
+            let applied = self.apply_outcomes(uid, outcomes, effect_pct, &mut inner);
             results.push((uid, applied));
         }
         out.push(CombatEvent::SpellCast {
@@ -315,6 +407,7 @@ impl Simulation {
         &mut self,
         uid: EntityUid,
         outcomes: Vec<EffectOutcome>,
+        effect_pct: u32,
         out: &mut Vec<CombatEvent>,
     ) -> Vec<EffectResult> {
         let mut results = Vec::new();
@@ -322,10 +415,12 @@ impl Simulation {
             match outcome {
                 EffectOutcome::Resisted => results.push(EffectResult::Resisted),
                 EffectOutcome::Damage(n) => {
+                    let n = percent_of(n, effect_pct);
                     self.damage(uid, n, out);
                     results.push(EffectResult::Damage(n));
                 }
                 EffectOutcome::Heal(n) => {
+                    let n = percent_of(n, effect_pct);
                     self.heal(uid, n, out);
                     results.push(EffectResult::Heal(n));
                 }

@@ -27,4 +27,68 @@
             ),
         },
     ),
+    (
+        id: "wayfarer_challenge",
+        speaker: "Wary Wayfarer",
+        root: 1,
+        nodes: {
+            1: (
+                text: "Who goes there? State your business.",
+                choices: [
+                    (
+                        text: "[Persuasion DC 12] We mean no harm.",
+                        check: Some((
+                            kind: Skill(skill_id: "persuasion"),
+                            dc: 12,
+                            on_success: Some(2),
+                            on_failure: Some(3),
+                            success_actions: [ModifyApproval(companion_id: "roland_arc", delta: 2)],
+                            failure_actions: [ModifyApproval(companion_id: "seraphine_arc", delta: -1)],
+                        )),
+                    ),
+                    (
+                        text: "[Perception DC 15] You are hiding a blade.",
+                        check: Some((
+                            kind: Skill(skill_id: "perception"),
+                            dc: 15,
+                            on_success: Some(2),
+                            on_failure: Some(3),
+                        )),
+                    ),
+                    (
+                        text: "[Knight] By my oath, stand aside.",
+                        target: Some(2),
+                        conditions: [Class("knight")],
+                    ),
+                    (
+                        text: "[Elf] The old tongue speaks for me.",
+                        target: Some(2),
+                        conditions: [Race("elf")],
+                    ),
+                    (text: "Never mind."),
+                ],
+            ),
+            2: (text: "Very well. The road is yours."),
+            3: (text: "I do not believe you. Move along."),
+        },
+    ),
+    (
+        id: "seraphine_confession",
+        speaker: "Seraphine",
+        root: 1,
+        nodes: {
+            1: (
+                text: "I have never told anyone why I keep the vigil.",
+                choices: [
+                    (
+                        text: "I am listening.",
+                        target: Some(2),
+                        actions: [ModifyApproval(companion_id: "seraphine_arc", delta: 5)],
+                    ),
+                    (text: "Perhaps another time."),
+                ],
+            ),
+            2: (text: "Thank you. That means more than you know."),
+        },
+    ),
 ]

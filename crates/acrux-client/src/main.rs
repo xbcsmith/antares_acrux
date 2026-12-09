@@ -184,6 +184,10 @@ fn main() -> ExitCode {
         AcruxPhase4Plugin,
     ));
     app.add_plugins(ScreensPlugin);
+    app.add_plugins((
+        acrux_client::dialogue::DialoguePlugin,
+        acrux_client::banter::BanterPlugin,
+    ));
     app.run();
 
     ExitCode::SUCCESS

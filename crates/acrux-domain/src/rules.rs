@@ -7,6 +7,7 @@ use crate::classes::ClassDatabase;
 use crate::combat::monster::MonsterDatabase;
 use crate::conditions::ConditionDatabase;
 use crate::dialogue::DialogueDatabase;
+use crate::feats::FeatDatabase;
 use crate::items::database::ItemDatabase;
 use crate::levels::LevelDatabase;
 use crate::magic::SpellDatabase;
@@ -58,6 +59,12 @@ pub struct RulesContent {
     pub quests: QuestDatabase,
     /// `dialogues.ron`.
     pub dialogues: DialogueDatabase,
+    /// `companions.ron`.
+    pub companions: crate::companion::CompanionDatabase,
+    /// `banter.ron`.
+    pub banter: crate::banter::BanterDatabase,
+    /// `feats.ron`.
+    pub feats: FeatDatabase,
 }
 
 fn load_optional<T: Default>(
@@ -135,6 +142,15 @@ impl RulesContent {
             })?,
             dialogues: load_optional(data_dir, "dialogues.ron", |t| {
                 DialogueDatabase::from_ron_str(t).map_err(|x| e(&x))
+            })?,
+            companions: load_optional(data_dir, "companions.ron", |t| {
+                crate::companion::CompanionDatabase::from_ron(t).map_err(|x| e(&x))
+            })?,
+            banter: load_optional(data_dir, "banter.ron", |t| {
+                crate::banter::BanterDatabase::from_ron(t).map_err(|x| e(&x))
+            })?,
+            feats: load_optional(data_dir, "feats.ron", |t| {
+                FeatDatabase::from_ron(t).map_err(|x| e(&x))
             })?,
         })
     }

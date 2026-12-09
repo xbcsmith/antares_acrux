@@ -650,3 +650,139 @@ saved; flags and quests that scripts set persist through the economy state.
   state. `OnCombatRoundEnd` misses a combatant already removed from the fight.
 - The sim combat hook test reads `data/test_campaign/data`, so changing the
   goblin or party there can break it.
+
+---
+
+## Phase 6: Classic CRPG Depth (Character Builds, Skill-Check Dialogues, and Companion Arcs)
+
+### 1. Character builds (`crates/acrux-domain`, `acrux-sim`, `acrux-protocol`)
+
+- `feats.rs`: `FeatDatabase` (`feats.ron`). A feat has prerequisites (minimum
+  attribute, character level, class held, minimum skill, prior feat, race),
+  passive modifiers (attack, armor class, damage, initiative, movement in
+  meters, skill bonus, max hit points per level, spell points), an optional
+  `ManeuverKind` (`PowerAttack`, `Knockdown`, `Cleave`, `SneakAttack`,
+  `DefensiveStance`), and an optional `Metamagic` (`Extend`, `Empower`, `Widen`,
+  `Quicken`). Loading rejects duplicate ids, unknown or self prior-feat
+  references, and cycles in the prerequisite graph. A character has
+  `1 + level / 3` feat slots.
+- `multiclass.rs`: up to three classes per character (`CharacterSheet`
+  `extra_classes`, the primary class holds the remaining levels).
+  `level_up_in_class` rolls the advanced class's hit die, recomputes spell
+  points by summing every caster class at its own level, and uses the primary
+  class's experience curve for character level. Classes can carry a
+  `multiclass_requirement`.
+- `point_buy.rs`: `PointBuyRules` (budget 27, scores 8 to 15, cost table
+  `0,1,2,3,4,5,7,9`) and `create_character`, which applies racial modifiers
+  after the allocation.
+- `CharacterSheet` gained `alignment`, `feats`, and `extra_classes`.
+  `skill_resolver::effective_skill_multi` evaluates class grants per class.
+- Sim (`builds.rs`): `GameCommand::Build` with `CreateCharacter`, `TakeFeat`,
+  and `LevelUpInClass`, all refused during combat. Rolls come from the
+  simulation RNG.
+- Combat (`combat/maneuvers.rs`): `CombatCommand::UseManeuver` and
+  `ToggleStance`. PowerAttack gives -2 attack and +4 damage; Knockdown gives -2
+  attack and applies the feat's condition on a hit (3 round cooldown); Cleave
+  also strikes a second adjacent enemy (2 round cooldown); SneakAttack adds 2d6
+  only when the target is flanked or has a condition; DefensiveStance is a
+  toggle worth +4 armor class and -4 attack. Metamagic is passed on `CastSpell`,
+  charges extra spell points, scales effect, duration, and area, and `Quicken`
+  makes the cast a Bonus Action. Passive feat bonuses apply to attack, damage,
+  armor class, movement, and initiative.
+
+### 2. Skill-check dialogue (`acrux-domain/src/dialogue.rs`, `acrux-sim/src/dialogue/`)
+
+- New conditions `Class`, `Race`, `Alignment`, `StatAtLeast`, and
+  `CompanionApproval`, a `ModifyApproval` action, and an optional `check` on a
+  choice (`ChoiceCheck`: skill or stat, DC, scope, success and failure nodes and
+  actions). `ChoiceTag::label()` renders tags such as `[Persuasion DC 14]` and
+  `[Class: Knight]`.
+- `DialogueCommand` (`Begin`, `Choose`, `SwitchSpeaker`, `End`) and
+  `DialogueEvent` (`Started`, `NodeShown` with per-choice tags and a DC preview,
+  `CheckRolled` with the d20 and bonus breakdown, `SpeakerChanged`, `Ended`).
+- Speaker switching lets a living party member within `SPEAKER_SWITCH_RANGE_M`
+  (8 m) take over; class, race, alignment, stat, and lead-scoped skill
+  conditions then read that member's sheet. Checks roll from the simulation RNG.
+  While a conversation is active the sim rejects movement, interaction, and
+  combat commands, freezes the clock, and refuses save and load. Interacting
+  with an NPC whose definition has a `dialogue_id` starts a session.
+
+### 3. Companion arcs (`companion.rs`, `banter.rs`, `acrux-sim/src/companions/`)
+
+- `CompanionDefinition` (`companions.ron`) with starting approval, optional tier
+  thresholds, an ordered personal quest chain with minimum tiers, and camp
+  scenes. `ApprovalTier` is `Hostile` (-100 to -61), `Cold` (-60 to -21),
+  `Neutral` (-20 to 20), `Warm` (21 to 60), `Devoted` (61 to 100); approval
+  clamps to -100..=100.
+- `BanterDefinition` (`banter.ron`) triggers by area, time of day, party
+  composition, companion tier, and flag, with a cooldown, a once flag, and a
+  priority. Selection is deterministic.
+- Sim: `modify_companion_approval` emits `ApprovalChanged` and `TierChanged` and
+  starts the next quest in a chain when its tier and predecessor allow. Banter
+  is checked every 30 s of exploration time (not in combat or dialogue). A field
+  rest can play one eligible camp scene. Approvals, banter cooldowns, and seen
+  scenes are saved in the snapshot. The Phase 5 script call
+  `modify_companion_approval` and the dialogue `ModifyApproval` action both
+  reach the real approval state.
+
+### 4. Client (`crates/acrux-client`)
+
+- `screens/creation.rs`, `levelup.rs`, `draw_build.rs`: a character creation
+  wizard (name, race, class, alignment, point-buy, feat, confirm) and a
+  multiclass level-up wizard with HP and spell point previews and requirement
+  text. Keys `N` and `U` (configurable) and Pause menu buttons.
+- `combat/hotbar.rs`: an ability hotbar of known maneuvers with cooldowns,
+  stance highlight, and metamagic toggles. Keys `F1` to `F5` (configurable),
+  taking priority over member selection during a party turn.
+- `dialogue/`: the conversation panel with tags, DC previews, and a speaker
+  strip; the d20 roll overlay (2.5 s); and a Third-Person shot and reverse-shot
+  camera that restores the previous mode afterwards.
+- `banter/`: overhead speech bubbles, queued one at a time and held during a
+  dialogue. Dialogue rolls and camp scenes also go to the game log.
+
+### 5. SDK and sample content
+
+- `Validator` checks feats (prerequisite class, race, skill, prior feat, passive
+  skills, maneuver condition, value ranges), companions (character, quests, camp
+  scene dialogues and speakers, duplicate characters), banter (areas, members,
+  tier companions, speakers), and the new dialogue conditions, actions, and
+  checks.
+- `data/test_campaign`: 7 feats, 2 companions with quest chains, 3 banter
+  entries, 2 new quests, and the dialogues `wayfarer_challenge` (persuasion and
+  perception checks, class and race tags) and `seraphine_confession`. The
+  existing `elder_greeting` tree is unchanged.
+
+### 6. Verification
+
+- Domain tests cover feat prerequisite graphs and slots, multiclass hit point
+  and spell point aggregation, the class cap, point-buy budget boundaries,
+  approval clamping and tier transitions, and banter cooldowns. Sim tests cover
+  speaker-switched checks, determinism, the maneuvers, metamagic, quest-chain
+  unlocking, and save round-trips. SDK tests cover each new validation finding.
+  Client tests cover the view models, the overlay, camera shots, the banter
+  queue, and headless integration for the wizards, the hotbar, and dialogue.
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` pass, and
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings.
+
+### 7. Known Limitations
+
+- **Nothing in the client was run in a window.** The wizards, hotbar, dialogue
+  panel, roll overlay, dialogue camera, and speech bubbles are covered only by
+  headless tests. Whether the hotbar blocks world clicks is unconfirmed.
+- Passive feat bonuses for max hit points per level, spell points, and skills
+  are data only. A plain `Attack` never gets sneak damage; only `UseManeuver`
+  does. Monsters do not use maneuvers.
+- Levels in a second class need an explicit `LevelUpInClass`; automatic leveling
+  advances only the primary class. `join_party: false` is rejected because the
+  sim has no reserve roster.
+- `LoadArea` during a conversation does not end it. The dialogue camera does not
+  avoid terrain or walls. A dialogue the NPC cannot reach by interaction (the
+  two sample trees) is reachable only through `DialogueCommand::Begin` or a camp
+  scene.
+- Companion quest completion is noticed on the next 30 s check, rest, or
+  approval change. Camp scenes need the companion in the active party.
+- The level-up screen is opened by `U` or the Pause menu; nothing prompts when a
+  character becomes eligible.

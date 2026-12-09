@@ -52,6 +52,7 @@ pub struct Simulation {
     pub(crate) economy: crate::economy::EconomyState,
     pub(crate) combat: crate::combat::CombatState,
     pub(crate) scripts: crate::scripting::ScriptState,
+    pub(crate) dialogue: crate::dialogue::DialogueState,
 }
 
 impl Simulation {
@@ -93,6 +94,7 @@ impl Simulation {
             economy: crate::economy::EconomyState::default(),
             combat: crate::combat::CombatState::default(),
             scripts: crate::scripting::ScriptState::default(),
+            dialogue: crate::dialogue::DialogueState::default(),
         }
     }
 
@@ -395,6 +397,18 @@ impl Simulation {
             events.push(rejected("not while a fight is under way"));
             return events;
         }
+        if self.dialogue_active()
+            && matches!(
+                command,
+                GameCommand::MovePartyTo { .. }
+                    | GameCommand::SteerLead { .. }
+                    | GameCommand::Interact { .. }
+                    | GameCommand::Combat(_)
+            )
+        {
+            events.push(rejected("not during a conversation"));
+            return events;
+        }
         match command {
             GameCommand::LoadArea { area_id } => {
                 if let Some(previous) = self.economy.area_id.clone() {
@@ -471,7 +485,10 @@ impl Simulation {
             GameCommand::Economy(command) => self.handle_economy(command, &mut events),
             GameCommand::Save(command) => self.handle_save(command, &mut events),
             GameCommand::Combat(command) => self.handle_combat(command, world, &mut events),
+            GameCommand::Dialogue(command) => self.handle_dialogue(command, &mut events),
+            GameCommand::Build(command) => self.handle_build(command, &mut events),
         }
+        self.start_dialogue_from_events(&mut events);
         self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
         events
     }
@@ -504,6 +521,10 @@ impl Simulation {
         if !delta_secs.is_finite() || delta_secs <= 0.0 {
             return;
         }
+        if self.dialogue_active() {
+            // The world holds still while the party talks.
+            return;
+        }
         let dt = delta_secs.min(MAX_ADVANCE_SECS);
         if self.combat_active() {
             self.advance_combat(dt, world, events);
@@ -517,6 +538,7 @@ impl Simulation {
             self.minutes_passed(whole as u32, events);
             self.clock_fraction -= whole;
         }
+        self.advance_companions(dt, events);
         self.advance_party(dt, world, events);
         self.update_triggers(events);
         self.advance_actors(dt, world, events);

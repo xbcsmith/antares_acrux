@@ -31,10 +31,14 @@ pub mod actors;
 pub mod area_loader;
 /// Logical-ID audio playback.
 pub mod audio;
+/// Exploration banter speech bubbles.
+pub mod banter;
 /// Third-Person and Isometric Tactical cameras.
 pub mod camera;
 /// Tactical combat visuals, HUD, and input.
 pub mod combat;
+/// Dialogue panel, d20 roll overlay, and shot / reverse-shot camera.
+pub mod dialogue;
 /// Door swinging, collision, and navigation mesh exclusion.
 pub mod doors;
 mod event_log;
@@ -115,5 +119,17 @@ pub struct AcruxPhase4Plugin;
 impl Plugin for AcruxPhase4Plugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(combat::CombatPlugin);
+    }
+}
+
+/// Plugin group for Phase 6 dialogue state and banter timing without any
+/// drawing. Add after [`AcruxPhase4Plugin`]; applications with a window add
+/// [`dialogue::DialoguePlugin`] and [`banter::BanterPlugin`] after the
+/// screens plugin instead, which include this logic.
+pub struct AcruxPhase6Plugin;
+
+impl Plugin for AcruxPhase6Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((dialogue::DialogueLogicPlugin, banter::BanterLogicPlugin));
     }
 }

@@ -81,4 +81,8 @@ pub enum GameCommand {
     Economy(crate::economy::EconomyCommand),
     /// A save or load command.
     Save(crate::save::SaveCommand),
+    /// A dialogue session command (Phase 6).
+    Dialogue(crate::dialogue::DialogueCommand),
+    /// A character creation, feat, or multiclass command (Phase 6).
+    Build(crate::build::BuildCommand),
 }

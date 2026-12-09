@@ -380,6 +380,40 @@ impl Party {
         &mut self.members
     }
 
+    /// Adds a member in the next free slot. The Lead Character is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::InvalidSize`] when the party already holds
+    /// [`MAX_PARTY_SIZE`] members and [`PartyError::DuplicateMember`] when the
+    /// authored identifier is taken.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let mut extra = party.lead().clone();
+    /// extra.id = acrux_domain::types::ContentId::new("b").expect("valid slug");
+    /// extra.uid = acrux_domain::types::EntityUid::new();
+    /// party.add_member(extra).expect("room for a second member");
+    /// assert_eq!(party.members().len(), 2);
+    /// ```
+    pub fn add_member(&mut self, member: Character) -> Result<(), PartyError> {
+        if self.members.len() >= MAX_PARTY_SIZE {
+            return Err(PartyError::InvalidSize(self.members.len() + 1));
+        }
+        if self.members.iter().any(|m| m.id == member.id) {
+            return Err(PartyError::DuplicateMember(member.id));
+        }
+        self.members.push(member);
+        Ok(())
+    }
+
     /// Looks up a member by runtime identifier.
     ///
     /// # Examples

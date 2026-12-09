@@ -309,6 +309,9 @@ impl Simulation {
         kind: ActorKind,
         definition_id: &ContentId,
     ) -> Vec<GameEvent> {
+        if kind == ActorKind::Npc {
+            self.note_npc_definition(uid, definition_id);
+        }
         let bindings = match kind {
             ActorKind::Monster => self
                 .rules

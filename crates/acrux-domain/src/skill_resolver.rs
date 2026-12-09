@@ -4,7 +4,7 @@
 //! Effective skill values from level scaling, class and race grants, and ranks.
 
 use crate::character::CharacterSheet;
-use crate::classes::ClassDefinition;
+use crate::classes::{ClassDatabase, ClassDefinition};
 use crate::races::RaceDefinition;
 use crate::skills::{SkillDefinition, SkillGrant};
 
@@ -40,6 +40,40 @@ pub fn effective_skill(
 ) -> SkillBreakdown {
     let scaling = skill.scaling.bonus_at(sheet.level);
     let class = grant_total(&class.skill_grants, skill, sheet.level);
+    let race = grant_total(&race.skill_grants, skill, sheet.level);
+    let trained = i32::from(sheet.trained_rank(&skill.id));
+    let total = scaling
+        .saturating_add(class)
+        .saturating_add(race)
+        .saturating_add(trained)
+        .clamp(0, i32::from(skill.max_rank));
+    SkillBreakdown {
+        scaling,
+        class,
+        race,
+        trained,
+        total,
+    }
+}
+
+/// Resolves a character's value in `skill` for a multiclass character: each
+/// held class contributes its grants evaluated at that class's own level (see
+/// [`crate::multiclass::class_levels`]); classes missing from `classes` are
+/// skipped. Scaling and race grants use the character level.
+#[must_use]
+pub fn effective_skill_multi(
+    skill: &SkillDefinition,
+    sheet: &CharacterSheet,
+    classes: &ClassDatabase,
+    race: &RaceDefinition,
+) -> SkillBreakdown {
+    let scaling = skill.scaling.bonus_at(sheet.level);
+    let class = crate::multiclass::class_levels(sheet)
+        .iter()
+        .filter_map(|(id, level)| classes.get(id).map(|c| (c, *level)))
+        .fold(0i32, |sum, (c, level)| {
+            sum.saturating_add(grant_total(&c.skill_grants, skill, level))
+        });
     let race = grant_total(&race.skill_grants, skill, sheet.level);
     let trained = i32::from(sheet.trained_rank(&skill.id));
     let total = scaling

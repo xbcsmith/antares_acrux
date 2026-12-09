@@ -22,4 +22,18 @@
         rewards: [Experience(100)],
         required_quests: ["goblin_trouble"],
     ),
+    (
+        id: "roland_oath",
+        name: "Roland's Oath",
+        description: "Sir Roland wishes to renew his knightly vow.",
+        stages: [(name: "Vigil", objectives: [CustomFlag(flag: "roland_oath_sworn", value: true)])],
+        rewards: [Experience(150)],
+    ),
+    (
+        id: "seraphine_vigil",
+        name: "Seraphine's Vigil",
+        description: "Seraphine keeps a vigil for the fallen.",
+        stages: [(name: "Pray", objectives: [CustomFlag(flag: "seraphine_vigil_kept", value: true)])],
+        rewards: [Experience(150)],
+    ),
 ]
