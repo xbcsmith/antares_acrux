@@ -6,6 +6,10 @@
 //! This is the subset of the Phase 0 character model that spatial play needs.
 //! Attributes, classes, and inventory are added by the later domain port.
 
+use crate::character::CharacterSheet;
+use crate::conditions::ActiveCondition;
+use crate::rules::RulesContent;
+use crate::stats::Stats;
 use crate::types::{ContentId, EntityUid, WorldPos};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +48,21 @@ pub struct PartyMemberDef {
     /// Bonus added to the d20 stealth roll against enemy perception.
     #[serde(default)]
     pub stealth_modifier: i32,
+    /// Class in `classes.ron`; with `race_id` it gives the member an RPG sheet.
+    #[serde(default)]
+    pub class_id: Option<ContentId>,
+    /// Race in `races.ron`.
+    #[serde(default)]
+    pub race_id: Option<ContentId>,
+    /// Starting attributes; defaults to all tens.
+    #[serde(default)]
+    pub stats: Option<Stats>,
+    /// Items placed in the backpack in addition to the class kit.
+    #[serde(default)]
+    pub starting_items: Vec<ContentId>,
+    /// Spells in `spells.ron` the member knows at the start.
+    #[serde(default)]
+    pub known_spells: Vec<ContentId>,
 }
 
 /// Starting party loaded from `data/party.ron`.
@@ -71,6 +90,22 @@ pub enum PartyError {
     /// The referenced party slot is empty.
     #[error("Party slot {0} is empty")]
     EmptySlot(usize),
+    /// A member names a class that is not defined.
+    #[error("Party member '{member}' uses unknown class '{class}'")]
+    UnknownClass {
+        /// Member id.
+        member: ContentId,
+        /// Missing class id.
+        class: ContentId,
+    },
+    /// A member names a race that is not defined.
+    #[error("Party member '{member}' uses unknown race '{race}'")]
+    UnknownRace {
+        /// Member id.
+        member: ContentId,
+        /// Missing race id.
+        race: ContentId,
+    },
     /// Failed to read the party file.
     #[error("Failed to read party file '{path}': {source}")]
     Io {
@@ -163,6 +198,12 @@ pub struct Character {
     pub yaw_rad: f32,
     /// Bonus added to the d20 stealth roll against enemy perception.
     pub stealth_modifier: i32,
+    /// RPG sheet, present once rules content has been attached.
+    #[serde(default)]
+    pub sheet: Option<CharacterSheet>,
+    /// Conditions currently affecting this member.
+    #[serde(default)]
+    pub conditions: Vec<ActiveCondition>,
 }
 
 /// The active party and which member is currently led by the player.
@@ -174,7 +215,78 @@ pub struct Party {
     pub gold: u64,
 }
 
+impl Character {
+    /// Sets hit points on both the character and its RPG sheet, clamped to
+    /// the maximum, so the two never disagree.
+    pub fn set_hp(&mut self, hp: u32) {
+        self.hp = hp.min(self.max_hp);
+        if let Some(sheet) = self.sheet.as_mut() {
+            sheet.hp.current = u16::try_from(self.hp).unwrap_or(u16::MAX);
+        }
+    }
+}
+
 impl Party {
+    /// Gives every member that names a class and race an RPG sheet built from
+    /// `rules`, and mirrors the sheet's hit points onto the member.
+    ///
+    /// Members without a class and race keep their authored `max_hp` and have
+    /// no sheet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::UnknownClass`] or [`PartyError::UnknownRace`] when
+    /// a definition names content that `rules` lacks.
+    pub fn attach_sheets(
+        &mut self,
+        definition: &PartyDefinition,
+        rules: &RulesContent,
+    ) -> Result<(), PartyError> {
+        for member in &mut self.members {
+            let Some(def) = definition.members.iter().find(|d| d.id == member.id) else {
+                continue;
+            };
+            let (Some(class_id), Some(race_id)) = (&def.class_id, &def.race_id) else {
+                continue;
+            };
+            let class = rules
+                .classes
+                .get(class_id)
+                .ok_or_else(|| PartyError::UnknownClass {
+                    member: def.id.clone(),
+                    class: class_id.clone(),
+                })?;
+            let race = rules
+                .races
+                .get(race_id)
+                .ok_or_else(|| PartyError::UnknownRace {
+                    member: def.id.clone(),
+                    race: race_id.clone(),
+                })?;
+            let mut sheet = CharacterSheet::create(
+                def.id.clone(),
+                def.name.clone(),
+                class,
+                race,
+                def.stats.unwrap_or_default(),
+            );
+            for item_id in class.starting_items.iter().chain(&def.starting_items) {
+                // A full backpack only drops the surplus starting kit.
+                if sheet.inventory.add(item_id.clone(), 0).is_err() {
+                    break;
+                }
+            }
+            sheet.known_spells.extend(def.known_spells.iter().cloned());
+            member.max_hp = u32::from(sheet.hp.base).max(def.max_hp);
+            sheet.hp = crate::stats::AttributePair16::new(
+                u16::try_from(member.max_hp).unwrap_or(u16::MAX),
+            );
+            member.hp = member.max_hp;
+            member.sheet = Some(sheet);
+        }
+        Ok(())
+    }
+
     /// Spawns every member of `definition` at `spawn`, with the first as lead.
     ///
     /// # Errors
@@ -215,6 +327,8 @@ impl Party {
                 position: spawn,
                 yaw_rad,
                 stealth_modifier: def.stealth_modifier,
+                sheet: None,
+                conditions: Vec::new(),
             })
             .collect();
         let lead_member_uid = members
@@ -451,6 +565,11 @@ mod tests {
                     portrait_color: [0.0; 3],
                     equipment: BTreeMap::new(),
                     stealth_modifier: 0,
+                    class_id: None,
+                    race_id: None,
+                    stats: None,
+                    starting_items: Vec::new(),
+                    known_spells: Vec::new(),
                 })
             })
             .collect();

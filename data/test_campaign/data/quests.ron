@@ -1,0 +1,25 @@
+[
+    (
+        id: "goblin_trouble",
+        name: "Goblin Trouble",
+        description: "Goblins are raiding the meadow road.",
+        stages: [
+            (name: "Cull", objectives: [KillMonsters(monster_id: "goblin", quantity: 2)]),
+            (
+                name: "Scout",
+                objectives: [
+                    ReachLocation(area_id: "outdoor_meadow", position: ((10.0, 0.0, 4.0)), radius_m: 3.0),
+                ],
+            ),
+        ],
+        rewards: [Experience(200), Gold(50), Reputation(faction: "town_guard", change: 10)],
+        main_quest: true,
+    ),
+    (
+        id: "crypt_secrets",
+        name: "Secrets of the Crypt",
+        stages: [(name: "Ask", objectives: [TalkToNpc(npc_id: "crypt_keeper")])],
+        rewards: [Experience(100)],
+        required_quests: ["goblin_trouble"],
+    ),
+]

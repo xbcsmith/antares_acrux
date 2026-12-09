@@ -1,0 +1,481 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! Screen state and the translation from interface intents to commands.
+//!
+//! Drawing code only records a [`ScreenAction`]; [`ScreenState::apply`] turns
+//! it into [`GameCommand`]s, so every button's effect is testable headlessly.
+
+use super::routing::{NpcRole, Screen, ScreenStack};
+use acrux_domain::inventory::EquipSlot;
+use acrux_domain::party::Party;
+use acrux_domain::resources::RestDuration;
+use acrux_domain::types::{ContentId, EntityUid};
+use acrux_protocol::combat::CombatCommand;
+use acrux_protocol::economy::EconomyCommand;
+use acrux_protocol::save::{SaveCommand, SaveEvent, SaveSlotInfo};
+use acrux_protocol::{GameCommand, GameEvent};
+use bevy::prelude::Resource;
+
+/// Which half of the merchant screen is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MerchantTab {
+    /// Goods for sale.
+    #[default]
+    Buy,
+    /// The buyer's backpack.
+    Sell,
+}
+
+/// Something the player did on a screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScreenAction {
+    /// Close a screen.
+    Close(Screen),
+    /// Choose whose backpack and sheet to show.
+    SelectMember(EntityUid),
+    /// Choose the merchant tab.
+    MerchantTab(MerchantTab),
+    /// Show another service of the same NPC.
+    SwitchRole {
+        /// NPC.
+        npc_id: ContentId,
+        /// Service to show.
+        role: NpcRole,
+    },
+    /// Wear or wield a backpack item.
+    Equip {
+        /// Backpack index.
+        index: usize,
+    },
+    /// Take an item off.
+    Unequip(EquipSlot),
+    /// Use a consumable on a member.
+    UseItem {
+        /// Backpack index.
+        index: usize,
+        /// Who it is used on.
+        target: EntityUid,
+    },
+    /// Drop an item on the ground.
+    Drop {
+        /// Backpack index.
+        index: usize,
+    },
+    /// Hand an item to another member.
+    Transfer {
+        /// Backpack index.
+        index: usize,
+        /// Receiving member.
+        to: EntityUid,
+    },
+    /// Take an item out of the open container.
+    TakeFromContainer {
+        /// Container.
+        container: EntityUid,
+        /// Index in the container.
+        index: usize,
+    },
+    /// Put a backpack item into the open container.
+    PutInContainer {
+        /// Container.
+        container: EntityUid,
+        /// Backpack index.
+        index: usize,
+    },
+    /// Buy one unit.
+    Buy {
+        /// Merchant.
+        npc_id: ContentId,
+        /// Item.
+        item_id: ContentId,
+    },
+    /// Sell a backpack item.
+    Sell {
+        /// Merchant.
+        npc_id: ContentId,
+        /// Backpack index.
+        index: usize,
+    },
+    /// Buy an inn or temple service.
+    Service {
+        /// Provider.
+        npc_id: ContentId,
+        /// Service.
+        service_id: ContentId,
+        /// Who it is for.
+        target: EntityUid,
+    },
+    /// Pay a trainer for the next level.
+    Train {
+        /// Trainer.
+        npc_id: ContentId,
+        /// Member.
+        member: EntityUid,
+    },
+    /// Pay a trainer to teach a spell.
+    LearnSpell {
+        /// Trainer.
+        npc_id: ContentId,
+        /// Spell.
+        spell_id: ContentId,
+    },
+    /// Make camp.
+    Rest(RestDuration),
+    /// Cast a known spell outside combat.
+    Cast {
+        /// Spell.
+        spell_id: ContentId,
+        /// Who it is cast on.
+        target: EntityUid,
+    },
+    /// Pick a spell to aim in combat.
+    SelectSpell(ContentId),
+    /// Write the current game to a slot.
+    Save(String),
+    /// Load a slot.
+    Load(String),
+    /// Delete a slot.
+    DeleteSlot(String),
+    /// Re-read the slot list.
+    RefreshSlots,
+    /// Ask before deleting a slot.
+    ConfirmDelete(String),
+    /// Choose who the next item or spell is used on.
+    SelectTarget(EntityUid),
+}
+
+/// A spell chosen in the spellbook during combat, for the tactical bar to aim.
+#[derive(bevy::prelude::Message, Debug, Clone, PartialEq, Eq)]
+pub struct SpellSelected {
+    /// Caster.
+    pub caster: EntityUid,
+    /// Spell.
+    pub spell_id: ContentId,
+}
+
+/// What applying an action produced.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ActionOutcome {
+    /// Commands for the simulation.
+    pub commands: Vec<GameCommand>,
+    /// A spell picked for aiming in combat.
+    pub spell_selected: Option<SpellSelected>,
+}
+
+/// Open screens and the choices made on them.
+#[derive(Resource, Debug, Default)]
+pub struct ScreenState {
+    /// Open screens.
+    pub stack: ScreenStack,
+    /// Whose backpack, sheet, and spellbook are showing.
+    pub selected: Option<EntityUid>,
+    /// Merchant tab.
+    pub merchant_tab: MerchantTab,
+    /// Slots from the last [`SaveEvent::Slots`].
+    pub slots: Vec<SaveSlotInfo>,
+    /// Text in the save-name box.
+    pub slot_name: String,
+    /// Last problem or confirmation to show on screen.
+    pub notice: Option<String>,
+    /// Target of the next spell or item use.
+    pub target: Option<EntityUid>,
+    /// Slot awaiting delete confirmation.
+    pub confirm_delete: Option<String>,
+    /// Area to reload after a successful load, until the host handles it.
+    pub reload_area: Option<Option<ContentId>>,
+}
+
+impl ScreenState {
+    /// The member the screens act on: the selected one if still in the party,
+    /// otherwise the Lead Character.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::screens::ScreenState;
+    /// use acrux_domain::party::{Party, PartyDefinition};
+    /// use acrux_domain::types::{EntityUid, WorldPos};
+    ///
+    /// let def: PartyDefinition = ron::from_str(
+    ///     r#"(members: [(id: "a", name: "Ada", model_id: "hero")])"#,
+    /// ).expect("valid RON");
+    /// let party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("party");
+    /// let mut state = ScreenState::default();
+    /// state.selected = Some(EntityUid::new()); // not in the party
+    /// assert_eq!(state.acting_member(&party), party.lead_member_uid());
+    /// ```
+    #[must_use]
+    pub fn acting_member(&self, party: &Party) -> EntityUid {
+        self.selected
+            .filter(|uid| party.member(*uid).is_some())
+            .unwrap_or_else(|| party.lead_member_uid())
+    }
+
+    /// Opens `screen` and returns the commands that prepare it: merchants are
+    /// restocked on opening and the pause menu lists the save slots.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::screens::{Screen, ScreenState};
+    /// use acrux_protocol::GameCommand;
+    /// use acrux_protocol::save::SaveCommand;
+    ///
+    /// let mut state = ScreenState::default();
+    /// let commands = state.open(Screen::Pause);
+    /// assert_eq!(commands, [GameCommand::Save(SaveCommand::ListSlots)]);
+    /// ```
+    pub fn open(&mut self, screen: Screen) -> Vec<GameCommand> {
+        let commands = Self::prepare(&screen);
+        self.notice = None;
+        self.stack.open(screen);
+        commands
+    }
+
+    /// Commands a screen needs when it becomes visible.
+    #[must_use]
+    pub fn prepare(screen: &Screen) -> Vec<GameCommand> {
+        match screen {
+            Screen::Npc {
+                npc_id,
+                role: NpcRole::Merchant,
+            } => vec![GameCommand::Economy(EconomyCommand::OpenShop {
+                npc_id: npc_id.clone(),
+            })],
+            Screen::Pause => vec![GameCommand::Save(SaveCommand::ListSlots)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Records what a simulation event means for the screens. Returns nothing:
+    /// the views read the simulation itself, so only slot lists, notices, and
+    /// the post-load reload need remembering.
+    pub fn observe(&mut self, event: &GameEvent) {
+        match event {
+            GameEvent::Save(SaveEvent::Slots { slots }) => self.slots.clone_from(slots),
+            GameEvent::Save(SaveEvent::Saved { info }) => {
+                self.notice = Some(format!("Saved to '{}'.", info.slot));
+                self.slots.retain(|s| s.slot != info.slot);
+                self.slots.push(info.clone());
+            }
+            GameEvent::Save(SaveEvent::Deleted { slot }) => {
+                self.slots.retain(|s| &s.slot != slot);
+                self.confirm_delete = None;
+            }
+            GameEvent::Save(SaveEvent::Loaded { area_id, .. }) => {
+                self.reload_area = Some(area_id.clone());
+                self.stack.clear();
+            }
+            GameEvent::Save(SaveEvent::Failed { reason, .. }) => {
+                self.notice = Some(reason.clone());
+            }
+            GameEvent::CommandRejected { reason } => self.notice = Some(reason.clone()),
+            _ => {}
+        }
+    }
+
+    /// Translates a player action into commands, updating screen choices.
+    ///
+    /// `in_combat` routes item use through the combat protocol, where it
+    /// costs the current combatant an action, and refuses actions that only
+    /// make sense in exploration.
+    pub fn apply(&mut self, action: ScreenAction, party: &Party, in_combat: bool) -> ActionOutcome {
+        let member = self.acting_member(party);
+        let mut out = ActionOutcome::default();
+        let economy = |command| GameCommand::Economy(command);
+        match action {
+            ScreenAction::Close(screen) => self.stack.close(&screen),
+            ScreenAction::SelectMember(uid) => self.selected = Some(uid),
+            ScreenAction::MerchantTab(tab) => self.merchant_tab = tab,
+            ScreenAction::SelectTarget(uid) => self.target = Some(uid),
+            ScreenAction::ConfirmDelete(slot) => self.confirm_delete = Some(slot),
+            ScreenAction::SwitchRole { npc_id, role } => {
+                out.commands = self.open(Screen::Npc { npc_id, role });
+            }
+            ScreenAction::SelectSpell(spell_id) => {
+                out.spell_selected = Some(SpellSelected {
+                    caster: member,
+                    spell_id,
+                });
+            }
+            ScreenAction::RefreshSlots => {
+                out.commands.push(GameCommand::Save(SaveCommand::ListSlots));
+            }
+            ScreenAction::UseItem { index, target } if in_combat => {
+                out.commands
+                    .push(GameCommand::Combat(CombatCommand::UseItem {
+                        inventory_index: index,
+                        target_uid: Some(target),
+                    }));
+            }
+            // Everything below changes the party outside a tactical turn.
+            _ if in_combat => {
+                self.notice = Some("Not during combat.".to_string());
+            }
+            ScreenAction::Equip { index } => out.commands.push(economy(EconomyCommand::Equip {
+                member,
+                inventory_index: index,
+            })),
+            ScreenAction::Unequip(slot) => {
+                out.commands
+                    .push(economy(EconomyCommand::Unequip { member, slot }));
+            }
+            ScreenAction::UseItem { index, target } => {
+                out.commands.push(economy(EconomyCommand::UseItem {
+                    member,
+                    inventory_index: index,
+                    target,
+                }));
+            }
+            ScreenAction::Drop { index } => out.commands.push(economy(EconomyCommand::DropItem {
+                member,
+                inventory_index: index,
+            })),
+            ScreenAction::Transfer { index, to } => {
+                out.commands.push(economy(EconomyCommand::TransferItem {
+                    from: member,
+                    to,
+                    inventory_index: index,
+                }));
+            }
+            ScreenAction::TakeFromContainer { container, index } => {
+                out.commands
+                    .push(economy(EconomyCommand::TakeFromContainer {
+                        container,
+                        member,
+                        container_index: index,
+                    }));
+            }
+            ScreenAction::PutInContainer { container, index } => {
+                out.commands.push(economy(EconomyCommand::PutInContainer {
+                    container,
+                    member,
+                    inventory_index: index,
+                }));
+            }
+            ScreenAction::Buy { npc_id, item_id } => {
+                out.commands.push(economy(EconomyCommand::Buy {
+                    npc_id,
+                    member,
+                    item_id,
+                }));
+            }
+            ScreenAction::Sell { npc_id, index } => {
+                out.commands.push(economy(EconomyCommand::Sell {
+                    npc_id,
+                    member,
+                    inventory_index: index,
+                }));
+            }
+            ScreenAction::Service {
+                npc_id,
+                service_id,
+                target,
+            } => out.commands.push(economy(EconomyCommand::PurchaseService {
+                npc_id,
+                service_id,
+                target,
+            })),
+            ScreenAction::Train { npc_id, member } => {
+                out.commands
+                    .push(economy(EconomyCommand::Train { npc_id, member }));
+            }
+            ScreenAction::LearnSpell { npc_id, spell_id } => {
+                out.commands.push(economy(EconomyCommand::LearnSpell {
+                    member,
+                    spell_id,
+                    npc_id,
+                }));
+            }
+            ScreenAction::Rest(duration) => {
+                out.commands
+                    .push(economy(EconomyCommand::Rest { duration }));
+            }
+            ScreenAction::Cast { spell_id, target } => {
+                out.commands.push(economy(EconomyCommand::CastSpell {
+                    caster: member,
+                    spell_id,
+                    target,
+                }));
+            }
+            ScreenAction::Save(slot) => out
+                .commands
+                .push(GameCommand::Save(SaveCommand::Save { slot })),
+            ScreenAction::Load(slot) => out
+                .commands
+                .push(GameCommand::Save(SaveCommand::Load { slot })),
+            ScreenAction::DeleteSlot(slot) => {
+                self.confirm_delete = None;
+                out.commands
+                    .push(GameCommand::Save(SaveCommand::Delete { slot }));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)] // Tests read checked-in fixtures; a failure is the assertion.
+mod tests {
+    use super::*;
+    use crate::screens::test_support::{rules, test_party};
+
+    #[test]
+    fn test_apply_with_exploration_and_combat_routes_item_use() {
+        let rules = rules();
+        let party = test_party(&rules);
+        let target = party.lead_member_uid();
+        let use_item = ScreenAction::UseItem { index: 2, target };
+        let mut state = ScreenState::default();
+        let explore = state.apply(use_item.clone(), &party, false);
+        assert!(matches!(
+            explore.commands.as_slice(),
+            [GameCommand::Economy(EconomyCommand::UseItem {
+                inventory_index: 2,
+                ..
+            })]
+        ));
+        let combat = state.apply(use_item, &party, true);
+        assert!(matches!(
+            combat.commands.as_slice(),
+            [GameCommand::Combat(CombatCommand::UseItem {
+                inventory_index: 2,
+                target_uid: Some(_)
+            })]
+        ));
+        // Equipping and buying are refused in combat with a notice.
+        let refused = state.apply(ScreenAction::Equip { index: 0 }, &party, true);
+        assert!(refused.commands.is_empty());
+        assert!(state.notice.is_some());
+    }
+
+    #[test]
+    fn test_observe_with_save_events_tracks_slots_and_reload() {
+        let info = |slot: &str| SaveSlotInfo {
+            slot: slot.to_string(),
+            saved_at: "2026-01-01T00:00:00Z".to_string(),
+            area_id: None,
+            day: 1,
+            party_size: 2,
+            version: acrux_protocol::snapshot::SAVE_VERSION,
+        };
+        let mut state = ScreenState::default();
+        state.observe(&GameEvent::Save(SaveEvent::Slots {
+            slots: vec![info("a")],
+        }));
+        state.observe(&GameEvent::Save(SaveEvent::Saved { info: info("b") }));
+        assert_eq!(state.slots.len(), 2);
+        state.observe(&GameEvent::Save(SaveEvent::Deleted {
+            slot: "a".to_string(),
+        }));
+        assert_eq!(state.slots.len(), 1);
+        state.stack.open(Screen::Pause);
+        state.observe(&GameEvent::Save(SaveEvent::Loaded {
+            slot: "b".to_string(),
+            area_id: None,
+        }));
+        assert_eq!(state.reload_area, Some(None));
+        assert!(state.stack.is_empty());
+    }
+}

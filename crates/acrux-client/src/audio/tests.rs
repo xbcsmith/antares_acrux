@@ -341,6 +341,11 @@ fn test_footsteps_sound_only_while_the_lead_moves() {
             portrait_color: [1.0; 3],
             equipment: BTreeMap::new(),
             stealth_modifier: 0,
+            class_id: None,
+            race_id: None,
+            stats: None,
+            starting_items: Vec::new(),
+            known_spells: Vec::new(),
         }],
     };
     let spawned = app

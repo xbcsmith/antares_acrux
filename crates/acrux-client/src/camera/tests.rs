@@ -71,11 +71,17 @@ fn spawn_lead(app: &mut App, at: Vec3) {
             portrait_color: [0.0; 3],
             equipment: Default::default(),
             stealth_modifier: 0,
+            class_id: None,
+            race_id: None,
+            stats: None,
+            starting_items: Vec::new(),
+            known_spells: Vec::new(),
         }],
     };
     let world = ClientMovementWorld {
         sampler: None,
         spatial: None,
+        nav: None,
     };
     let spawned = app
         .world_mut()

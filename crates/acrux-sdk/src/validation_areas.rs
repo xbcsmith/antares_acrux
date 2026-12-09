@@ -5,6 +5,7 @@
 
 use crate::database::ContentDatabase;
 use crate::validation::CampaignValidationError;
+use crate::validation_ai::validate_area_ai;
 use crate::validation_session::validate_area_session;
 use acrux_domain::areas::{
     AreaDefinition, AreaGenerator, DungeonWfcConfig, OutdoorGeneratorConfig, TerrainStamp,
@@ -35,6 +36,7 @@ pub(crate) fn validate_single_area(
     }
 
     validate_area_session(db, area_id, area, findings);
+    validate_area_ai(area_id, area, findings);
 
     for structure in &area.placed_structures {
         if !db.models.contains(&structure.model_id) {

@@ -3,14 +3,37 @@
 
 //! Authoritative simulation core for Acrux.
 //!
-//! The simulation owns the party, interactables, and game clock. It has no
-//! engine dependency: collision and ground height come from a [`MovementWorld`]
-//! supplied by the host.
+//! The simulation owns the party, interactables, ambient NPC and monster AI,
+//! and the game clock. It has no engine dependency: collision, ground height,
+//! navigation, sight, and crowd steering come from a [`MovementWorld`] supplied
+//! by the host.
 
+mod actors;
+mod ai;
+mod combat;
+mod economy;
+mod interact;
 mod movement;
+mod orders;
+mod route;
+mod save_game;
 mod simulation;
 
-pub use movement::{FlatGround, MovementWorld, PathOutcome};
-pub use simulation::{
-    COMPANION_FOLLOW_DISTANCE_M, MAX_ADVANCE_SECS, STUCK_TIMEOUT_SECS, SimInteractable, Simulation,
+pub use actors::{ActorSpawn, ActorState, CrowdIntent, SimTrigger, SimWaypoint};
+pub use ai::{
+    EYE_HEIGHT_M, HOSTILE_MEMORY_SECS, INTERACTION_PAUSE_SECS, MELEE_REACH_M,
+    PERCEPTION_INTERVAL_SECS, SUSPICION_SECS,
 };
+pub use combat::{FLEE_GRACE_SECS, MovePreview};
+pub use economy::EconomyState;
+pub use interact::{DOORWAY_CLEARANCE_M, DoorState, SimInteractable};
+pub use movement::{FlatGround, MovementWorld, PathOutcome};
+pub use orders::{CATCH_UP_DISTANCE_M, COMPANION_FOLLOW_DISTANCE_M};
+pub use route::{MAX_REPATHS, STUCK_TIMEOUT_SECS};
+pub use save_game::{SaveError, SaveGameManager};
+pub use simulation::{MAX_ADVANCE_SECS, Simulation};
+
+#[cfg(test)]
+mod economy_test_support {
+    pub(crate) use crate::economy::test_support::sim_with_party;
+}

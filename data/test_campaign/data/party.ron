@@ -4,6 +4,8 @@
     members: [
         (
             id: "roland",
+            class_id: Some("knight"),
+            race_id: Some("human"),
             name: "Sir Roland",
             model_id: "hero_knight",
             max_hp: 34,
@@ -13,9 +15,13 @@
                 "hand_l": "kite_shield",
                 "head": "steel_helm",
             },
+            starting_items: ["halberd", "healing_potion", "ration"],
         ),
         (
             id: "wren",
+            class_id: Some("ranger"),
+            race_id: Some("elf"),
+            starting_items: ["short_bow", "arrows", "healing_potion"],
             name: "Wren Ashgrove",
             model_id: "hero_ranger",
             max_hp: 26,
@@ -26,6 +32,10 @@
         ),
         (
             id: "seraphine",
+            class_id: Some("cleric"),
+            race_id: Some("human"),
+            starting_items: ["healing_potion", "ration"],
+            known_spells: ["heal_wounds", "cure_poison", "bless"],
             name: "Sister Seraphine",
             model_id: "hero_cleric",
             max_hp: 28,
@@ -36,6 +46,10 @@
         ),
         (
             id: "ilvara",
+            class_id: Some("mage"),
+            race_id: Some("elf"),
+            starting_items: ["mana_potion"],
+            known_spells: ["fire_bolt", "fireball", "frost_cone", "arcane_leap"],
             name: "Ilvara Quill",
             model_id: "hero_mage",
             max_hp: 18,
@@ -46,6 +60,9 @@
         ),
         (
             id: "corvin",
+            class_id: Some("rogue"),
+            race_id: Some("halfling"),
+            starting_items: ["healing_potion"],
             name: "Corvin Slate",
             model_id: "hero_rogue",
             max_hp: 22,
@@ -57,6 +74,9 @@
         ),
         (
             id: "brannoc",
+            class_id: Some("warden"),
+            race_id: Some("dwarf"),
+            starting_items: ["greatsword", "ration"],
             name: "Brannoc Vale",
             model_id: "hero_warden",
             max_hp: 40,

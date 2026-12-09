@@ -123,4 +123,10 @@ pub enum GameEvent {
         /// Human-readable reason.
         reason: String,
     },
+    /// A tactical combat event (Phase 4).
+    Combat(crate::combat::CombatEvent),
+    /// An inventory, merchant, service, training, or rest event.
+    Economy(crate::economy::EconomyEvent),
+    /// A save or load event.
+    Save(crate::save::SaveEvent),
 }

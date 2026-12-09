@@ -5,6 +5,7 @@
 
 use crate::database::ContentDatabase;
 use crate::validation_areas::validate_single_area;
+use crate::validation_navmesh::validate_area_navmesh;
 use crate::validation_session::{validate_audio_manifest, validate_config, validate_party};
 use acrux_domain::path_security::validate_campaign_relative_path;
 use std::collections::BTreeSet;
@@ -23,7 +24,8 @@ impl<'a> Validator<'a> {
         Self { db }
     }
 
-    /// Runs all campaign, config, model `.glb`, party, audio, and area validations.
+    /// Runs every validation: [`Self::validate_without_navmesh`] followed by
+    /// [`Self::validate_navmesh`].
     ///
     /// # Examples
     ///
@@ -40,6 +42,26 @@ impl<'a> Validator<'a> {
     /// ```
     #[must_use]
     pub fn validate_all(&self) -> Vec<CampaignValidationError> {
+        let mut findings = self.validate_without_navmesh();
+        findings.extend(self.validate_navmesh());
+        findings
+    }
+
+    /// Runs the campaign, config, model `.glb`, party, audio, and area checks,
+    /// skipping the slower NavMesh bake. None of what it skips is an error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_without_navmesh().is_empty());
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_without_navmesh(&self) -> Vec<CampaignValidationError> {
         let mut findings = Vec::new();
         if self.db.starting_area().is_none() {
             findings.push(CampaignValidationError::MissingStartingArea {
@@ -51,6 +73,7 @@ impl<'a> Validator<'a> {
         findings.extend(self.validate_party());
         findings.extend(self.validate_audio());
         findings.extend(self.validate_areas());
+        findings.extend(self.validate_rules());
         findings
     }
 
@@ -91,6 +114,26 @@ impl<'a> Validator<'a> {
     #[must_use]
     pub fn validate_party(&self) -> Vec<CampaignValidationError> {
         validate_party(self.db)
+    }
+
+    /// Validates the rules databases: cross-references between classes, races,
+    /// items, spells, monsters, NPCs, quests, dialogues, party members, and area
+    /// actors, plus the reach, range, and area-of-effect values of weapons,
+    /// spells, and monster attacks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_rules().is_empty());
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_rules(&self) -> Vec<CampaignValidationError> {
+        crate::validation_rules::validate_rules(self.db)
     }
 
     /// Validates every `data/audio.ron` clip: path safety, existence, format, volume.
@@ -195,6 +238,30 @@ impl<'a> Validator<'a> {
         let mut findings = Vec::new();
         for (area_id, area) in &self.db.areas {
             validate_single_area(self.db, area_id, area, &mut findings);
+        }
+        findings
+    }
+
+    /// Bakes each area's NavMesh headlessly and warns when patrol or schedule
+    /// waypoints, wander homes, or quest objectives (waypoints tagged
+    /// `quest_objective` or `quest_marker`) are off it or unreachable.
+    ///
+    /// Unlocked doors count as passable and locked doors as solid.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let db = ContentDatabase::load_campaign(std::path::Path::new("data/test_campaign"))?;
+    /// assert!(Validator::new(&db).validate_navmesh().is_empty());
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_navmesh(&self) -> Vec<CampaignValidationError> {
+        let mut findings = Vec::new();
+        for (area_id, area) in &self.db.areas {
+            validate_area_navmesh(self.db, area_id, area, &mut findings);
         }
         findings
     }

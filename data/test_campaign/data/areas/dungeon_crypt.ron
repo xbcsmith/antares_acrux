@@ -105,7 +105,30 @@
             ),
         ],
     )),
-    placed_structures: [],
+    // A walled reliquary in the southwest corner (x: 2..6 m, z: 11..18 m).
+    // Solid blocks close the west side and unfloored cells the southeast, so
+    // `chamber_door` in the 2 m gap of the north wall is the only way in.
+    placed_structures: [
+        (
+            id: "chamber_wall_northwest",
+            model_id: "crypt_wall",
+            position: ((2.5, 0.3, 11.0)),
+            scale: (0.25, 1.0, 1.0),
+        ),
+        (
+            id: "chamber_wall_northeast",
+            model_id: "crypt_wall",
+            position: ((5.65, 0.3, 11.0)),
+            scale: (0.325, 1.0, 1.0),
+        ),
+        (
+            id: "chamber_wall_east",
+            model_id: "crypt_wall",
+            position: ((6.0, 0.3, 12.65)),
+            yaw_deg: 90.0,
+            scale: (0.825, 1.0, 1.0),
+        ),
+    ],
     lights: [
         (
             id: "foyer_torch_east",
@@ -145,6 +168,11 @@
             shape: Box(half_extents: (1.5, 1.5, 1.5)),
             on_enter_script: Some("return_to_meadow"),
         ),
+        (
+            id: "crypt_north_alarm",
+            position: ((8.0, 0.3, -0.4)),
+            shape: Sphere(radius: 1.5),
+        ),
     ],
     waypoints: [
         (
@@ -153,12 +181,34 @@
             yaw_deg: 180.0,
             tags: ["party_spawn", "entrance_foyer"],
         ),
+        (
+            id: "keeper_lectern",
+            position: ((4.5, 0.3, 4.0)),
+            yaw_deg: 40.0,
+        ),
+        (
+            id: "keeper_candles",
+            position: ((5.0, 0.3, 1.0)),
+            yaw_deg: 180.0,
+        ),
+        (
+            id: "keeper_basin",
+            position: ((11.0, 0.3, 4.5)),
+            yaw_deg: 90.0,
+        ),
+        (
+            id: "reliquary",
+            position: ((4.0, 0.3, 13.0)),
+            yaw_deg: 180.0,
+            tags: ["quest_objective"],
+        ),
     ],
     // The party spawns on the foyer tile facing north (-Z). All objects stand on
     // the pinned floor room, reachable in a straight line from the spawn point.
     actors: [
         (
             id: "crypt_keeper",
+            definition_id: Some("crypt_keeper"),
             name: "Brother Aldous",
             kind: Npc,
             model_id: "npc_crypt_keeper",
@@ -166,9 +216,14 @@
             yaw_deg: 40.0,
             snap_to_terrain: false,
             initial_animation: Idle,
+            ai_profile: (
+                behavior: Patrol(route_mode: PingPong, pause_seconds: 2.0),
+            ),
+            waypoints: ["keeper_lectern", "keeper_candles", "keeper_basin"],
         ),
         (
             id: "crypt_wight",
+            definition_id: Some("wight"),
             name: "Crypt Wight",
             kind: Monster,
             model_id: "monster_wight",
@@ -179,6 +234,17 @@
             equipment: {
                 "hand_r": "iron_longsword",
             },
+            // Senses are short so nothing notices the party at its spawn.
+            ai_profile: (
+                behavior: Wander(radius_m: 1.5, pause_seconds: 2.5),
+                perception: Some((
+                    sight_range_m: 4.5,
+                    sight_fov_deg: 110.0,
+                    hearing_range_m: 2.5,
+                    perception_modifier: 1,
+                )),
+            ),
+            triggers: ["crypt_north_alarm"],
         ),
     ],
     interactables: [
@@ -188,6 +254,15 @@
             kind: Door,
             model_id: "oak_door",
             position: ((8.0, 0.3, -1.6)),
+            yaw_deg: 0.0,
+            locked: true,
+        ),
+        (
+            id: "chamber_door",
+            name: "Reliquary Door",
+            kind: Door,
+            model_id: "oak_door",
+            position: ((4.0, 0.3, 11.0)),
             yaw_deg: 0.0,
         ),
         (

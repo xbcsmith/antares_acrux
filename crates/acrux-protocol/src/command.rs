@@ -75,4 +75,10 @@ pub enum GameCommand {
         /// Real seconds elapsed.
         delta_secs: f32,
     },
+    /// A tactical combat command (Phase 4).
+    Combat(crate::combat::CombatCommand),
+    /// An inventory, merchant, service, training, or rest command.
+    Economy(crate::economy::EconomyCommand),
+    /// A save or load command.
+    Save(crate::save::SaveCommand),
 }

@@ -253,7 +253,11 @@ pub(crate) fn drive_camera(
     let spatial = spatial.as_ref();
 
     if state.mode == CameraMode::Isometric {
-        let ground = ClientMovementWorld { sampler, spatial };
+        let ground = ClientMovementWorld {
+            sampler,
+            spatial,
+            nav: None,
+        };
         let focus = rig.iso.focus;
         if let Some(height) = ground.ground_height(focus.x, focus.z, focus.y) {
             rig.iso.focus.y = height;

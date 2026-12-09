@@ -1,75 +1,56 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Party movement, lead switching, approach-to-interact, and the game clock.
+//! The simulation host: command dispatch, party spawning, lead switching, and
+//! the game clock.
 
-use crate::movement::{FlatGround, MovementWorld, slot_position, walk, yaw_toward};
+use crate::actors::{SimTrigger, SimWaypoint};
+use crate::ai::Actor;
+use crate::interact::{DoorState, Pending, SimInteractable};
+use crate::movement::{FlatGround, MovementWorld};
+use crate::orders::formation_targets;
+use crate::route::Route;
 use acrux_domain::config::ControlsConfig;
-use acrux_domain::interaction::{InteractableKind, is_within_interaction_range};
+use acrux_domain::formation::{FormationKind, PartyFollowMode};
 use acrux_domain::party::{Party, PartyDefinition, PartyError};
-use acrux_domain::types::{EntityUid, GameTime, WorldPos};
+use acrux_domain::types::{ContentId, EntityUid, GameTime, WorldPos};
 use acrux_protocol::{GameCommand, GameEvent};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Longest time slice a single [`GameCommand::Advance`] may simulate.
 pub const MAX_ADVANCE_SECS: f32 = 0.25;
-/// Seconds without progress after which an order is abandoned.
-pub const STUCK_TIMEOUT_SECS: f32 = 2.0;
-/// Companions start following once farther than this from their slot.
-pub const COMPANION_FOLLOW_DISTANCE_M: f32 = 1.2;
 
 const GAME_MINUTES_PER_SECOND: f32 = 1.0;
-const ARRIVAL_EPSILON_M: f32 = 0.1;
-
-/// An interactable registered with the simulation.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SimInteractable {
-    /// Display name.
-    pub name: String,
-    /// Category.
-    pub kind: InteractableKind,
-    /// Position of the object's base.
-    pub position: WorldPos,
-    /// Range at which it can be used.
-    pub radius_m: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct MoveOrder {
-    x: f32,
-    z: f32,
-    stuck_secs: f32,
-    best_distance: f32,
-}
-
-impl MoveOrder {
-    fn new(x: f32, z: f32) -> Self {
-        Self {
-            x,
-            z,
-            stuck_secs: 0.0,
-            best_distance: f32::INFINITY,
-        }
-    }
-}
 
 /// Deterministic authoritative simulation host.
 #[derive(Debug)]
 pub struct Simulation {
     /// Current in-game clock.
     pub time: GameTime,
-    #[allow(dead_code)] // Seeded now so save/replay stays stable once rules consume it.
-    rng: ChaCha8Rng,
-    controls: ControlsConfig,
-    party: Option<Party>,
-    interactables: BTreeMap<EntityUid, SimInteractable>,
-    orders: BTreeMap<EntityUid, MoveOrder>,
-    steer: [f32; 2],
+    pub(crate) rng: ChaCha8Rng,
+    pub(crate) controls: ControlsConfig,
+    pub(crate) party: Option<Party>,
+    pub(crate) interactables: BTreeMap<EntityUid, SimInteractable>,
+    pub(crate) doors: BTreeMap<EntityUid, DoorState>,
+    pub(crate) actors: Vec<Actor>,
+    pub(crate) waypoints: BTreeMap<ContentId, SimWaypoint>,
+    pub(crate) triggers: Vec<SimTrigger>,
+    pub(crate) occupied_triggers: BTreeSet<(ContentId, EntityUid)>,
+    pub(crate) orders: BTreeMap<EntityUid, Route>,
+    pub(crate) velocities: BTreeMap<EntityUid, [f32; 2]>,
+    pub(crate) follow_cooldowns: BTreeMap<EntityUid, f32>,
+    pub(crate) formation: FormationKind,
+    pub(crate) follow_mode: PartyFollowMode,
+    pub(crate) held: BTreeSet<EntityUid>,
+    pub(crate) steer: [f32; 2],
     steer_run: bool,
-    pending: Option<EntityUid>,
+    pub(crate) pending: Option<Pending>,
     clock_fraction: f32,
+    pub(crate) rules: std::sync::Arc<acrux_domain::rules::RulesContent>,
+    pub(crate) economy: crate::economy::EconomyState,
+    pub(crate) combat: crate::combat::CombatState,
 }
 
 impl Simulation {
@@ -92,12 +73,49 @@ impl Simulation {
             controls: ControlsConfig::default(),
             party: None,
             interactables: BTreeMap::new(),
+            doors: BTreeMap::new(),
+            actors: Vec::new(),
+            waypoints: BTreeMap::new(),
+            triggers: Vec::new(),
+            occupied_triggers: BTreeSet::new(),
             orders: BTreeMap::new(),
+            velocities: BTreeMap::new(),
+            follow_cooldowns: BTreeMap::new(),
+            formation: FormationKind::default(),
+            follow_mode: PartyFollowMode::default(),
+            held: BTreeSet::new(),
             steer: [0.0; 2],
             steer_run: false,
             pending: None,
             clock_fraction: 0.0,
+            rules: std::sync::Arc::default(),
+            economy: crate::economy::EconomyState::default(),
+            combat: crate::combat::CombatState::default(),
         }
+    }
+
+    /// Supplies the campaign rules content (classes, items, spells, monsters,
+    /// and so on). Call before [`Simulation::spawn_party`] so members get RPG
+    /// sheets.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::rules::RulesContent;
+    /// use acrux_sim::Simulation;
+    ///
+    /// let mut sim = Simulation::new(1);
+    /// sim.set_rules(RulesContent::default());
+    /// assert!(sim.rules().items.is_empty());
+    /// ```
+    pub fn set_rules(&mut self, rules: acrux_domain::rules::RulesContent) {
+        self.rules = std::sync::Arc::new(rules);
+    }
+
+    /// The campaign rules content.
+    #[must_use]
+    pub fn rules(&self) -> &acrux_domain::rules::RulesContent {
+        &self.rules
     }
 
     /// Applies movement speeds from `config.ron`.
@@ -149,60 +167,6 @@ impl Simulation {
         self.party.as_ref()
     }
 
-    /// A registered interactable.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use acrux_domain::interaction::InteractableKind;
-    /// # use acrux_domain::types::{EntityUid, WorldPos};
-    /// # use acrux_sim::{SimInteractable, Simulation};
-    /// let mut sim = Simulation::new(1);
-    /// let uid = sim.register_interactable(SimInteractable {
-    ///     name: "Chest".to_string(),
-    ///     kind: InteractableKind::Container,
-    ///     position: WorldPos::ZERO,
-    ///     radius_m: 2.0,
-    /// });
-    /// assert_eq!(sim.interactable(uid).map(|i| i.name.as_str()), Some("Chest"));
-    /// assert!(sim.interactable(EntityUid::new()).is_none());
-    /// ```
-    #[must_use]
-    pub fn interactable(&self, uid: EntityUid) -> Option<&SimInteractable> {
-        self.interactables.get(&uid)
-    }
-
-    /// Target of the queued approach-then-interact order.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use acrux_domain::interaction::InteractableKind;
-    /// # use acrux_domain::party::PartyDefinition;
-    /// # use acrux_domain::types::WorldPos;
-    /// # use acrux_protocol::GameCommand;
-    /// # use acrux_sim::{FlatGround, SimInteractable, Simulation};
-    /// # let def: PartyDefinition = ron::from_str(
-    /// #     r#"(members: [(id: "a", name: "Ada", model_id: "hero")])"#,
-    /// # ).expect("valid RON");
-    /// # let mut sim = Simulation::new(1);
-    /// # sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround).expect("valid party");
-    /// let far_door = sim.register_interactable(SimInteractable {
-    ///     name: "Door".to_string(),
-    ///     kind: InteractableKind::Door,
-    ///     position: WorldPos::from_xyz(0.0, 0.0, 10.0),
-    ///     radius_m: 2.0,
-    /// });
-    /// sim.step(GameCommand::Interact { target_uid: far_door });
-    /// assert_eq!(sim.pending_interaction(), Some(far_door));
-    /// sim.step(GameCommand::CancelOrders);
-    /// assert_eq!(sim.pending_interaction(), None);
-    /// ```
-    #[must_use]
-    pub const fn pending_interaction(&self) -> Option<EntityUid> {
-        self.pending
-    }
-
     /// Returns `true` while `uid` is walking.
     ///
     /// # Examples
@@ -225,6 +189,10 @@ impl Simulation {
     #[must_use]
     pub fn is_moving(&self, uid: EntityUid) -> bool {
         self.orders.contains_key(&uid)
+            || self
+                .actors
+                .iter()
+                .any(|a| a.uid == uid && a.route.is_some())
             || (self.steer != [0.0; 2]
                 && self
                     .party
@@ -292,10 +260,19 @@ impl Simulation {
         world: &dyn MovementWorld,
     ) -> Result<&Party, PartyError> {
         let mut party = Party::spawn(definition, spawn, yaw_rad)?;
-        for (index, member) in party.members_mut().iter_mut().enumerate().skip(1) {
-            let (x, z) = slot_position(spawn, yaw_rad, index - 1);
+        party.attach_sheets(definition, &self.rules)?;
+        let slots = formation_targets(
+            world,
+            self.formation,
+            spawn,
+            yaw_rad,
+            party.members().len() - 1,
+        );
+        for (member, slot) in party.members_mut().iter_mut().skip(1).zip(slots) {
             // Fall back to the spawn point when the slot is inside a wall.
-            member.position = world.resolve_step(spawn, x, z).unwrap_or(spawn);
+            member.position = world
+                .resolve_step(spawn, slot.x(), slot.z())
+                .unwrap_or(spawn);
         }
         if let Some(previous) = &self.party {
             party.gold = previous.gold;
@@ -306,43 +283,17 @@ impl Simulation {
                 .collect();
             for member in party.members_mut() {
                 if let Some(hp) = hit_points.get(&member.id) {
-                    member.hp = (*hp).min(member.max_hp);
+                    member.set_hp(*hp);
                 }
             }
         }
-        self.orders.clear();
-        self.steer = [0.0; 2];
-        self.pending = None;
+        self.reset_orders();
         Ok(&*self.party.insert(party))
     }
 
-    /// Registers an interactable and returns its runtime identifier.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use acrux_domain::interaction::InteractableKind;
-    /// # use acrux_domain::types::WorldPos;
-    /// # use acrux_sim::{SimInteractable, Simulation};
-    /// let mut sim = Simulation::new(1);
-    /// let coin = SimInteractable {
-    ///     name: "Coin".to_string(),
-    ///     kind: InteractableKind::GroundItem,
-    ///     position: WorldPos::ZERO,
-    ///     radius_m: 1.0,
-    /// };
-    /// let first = sim.register_interactable(coin.clone());
-    /// let second = sim.register_interactable(coin.clone());
-    /// assert_ne!(first, second);
-    /// assert_eq!(sim.interactable(second), Some(&coin));
-    /// ```
-    pub fn register_interactable(&mut self, interactable: SimInteractable) -> EntityUid {
-        let uid = EntityUid::new();
-        self.interactables.insert(uid, interactable);
-        uid
-    }
-
-    /// Removes all interactables and queued orders ahead of an area change.
+    /// Removes all area state ahead of an area change: interactables, doors,
+    /// actors, markers, orders, and holds. The player's formation and follow
+    /// mode carry over to the next area.
     ///
     /// # Examples
     ///
@@ -362,7 +313,19 @@ impl Simulation {
     /// ```
     pub fn clear_area(&mut self) {
         self.interactables.clear();
+        self.doors.clear();
+        self.actors.clear();
+        self.waypoints.clear();
+        self.triggers.clear();
+        self.reset_orders();
+    }
+
+    pub(crate) fn reset_orders(&mut self) {
         self.orders.clear();
+        self.velocities.clear();
+        self.follow_cooldowns.clear();
+        self.held.clear();
+        self.occupied_triggers.clear();
         self.steer = [0.0; 2];
         self.pending = None;
     }
@@ -415,8 +378,22 @@ impl Simulation {
         world: &dyn MovementWorld,
     ) -> Vec<GameEvent> {
         let mut events = Vec::new();
+        if self.combat_active()
+            && matches!(
+                command,
+                GameCommand::MovePartyTo { .. }
+                    | GameCommand::SteerLead { .. }
+                    | GameCommand::Interact { .. }
+            )
+        {
+            events.push(rejected("not while a fight is under way"));
+            return events;
+        }
         match command {
-            GameCommand::LoadArea { area_id } => events.push(GameEvent::AreaLoaded { area_id }),
+            GameCommand::LoadArea { area_id } => {
+                self.economy.area_id = Some(area_id.clone());
+                events.push(GameEvent::AreaLoaded { area_id });
+            }
             GameCommand::MoveEntity { entity_uid, target } => {
                 self.orders.remove(&entity_uid);
                 if let Some(party) = &mut self.party
@@ -424,6 +401,13 @@ impl Simulation {
                         party.members_mut().iter_mut().find(|m| m.uid == entity_uid)
                 {
                     member.position = target;
+                }
+                if let Some(actor) = self.actors.iter_mut().find(|a| a.uid == entity_uid) {
+                    actor.position = target;
+                    actor.route = None;
+                    if let Some(interactable) = self.interactables.get_mut(&entity_uid) {
+                        interactable.position = target;
+                    }
                 }
                 events.push(GameEvent::EntityMoved {
                     entity_uid,
@@ -443,7 +427,7 @@ impl Simulation {
                 },
                 &mut events,
             ),
-            GameCommand::MovePartyTo { target } => self.order_party(target, &mut events),
+            GameCommand::MovePartyTo { target } => self.order_party(target, world, &mut events),
             GameCommand::SteerLead { direction, run } => {
                 let length = direction[0].hypot(direction[1]);
                 self.steer = if length.is_finite() && length > 1e-4 {
@@ -459,16 +443,23 @@ impl Simulation {
                     self.cancel_pending(&mut events);
                 }
             }
-            GameCommand::Interact { target_uid } => self.interact(target_uid, &mut events),
-            GameCommand::SetFormation { .. }
-            | GameCommand::SetFollowMode { .. }
-            | GameCommand::SetMemberHold { .. } => events.push(rejected("not implemented")),
+            GameCommand::Interact { target_uid } => self.interact(target_uid, world, &mut events),
+            GameCommand::SetFormation { formation } => {
+                self.set_formation(formation, world, &mut events);
+            }
+            GameCommand::SetFollowMode { mode } => self.set_follow_mode(mode, world, &mut events),
+            GameCommand::SetMemberHold { entity_uid, hold } => {
+                self.set_member_hold(entity_uid, hold, &mut events);
+            }
             GameCommand::CancelOrders => {
                 self.orders.clear();
                 self.steer = [0.0; 2];
                 self.cancel_pending(&mut events);
             }
             GameCommand::Advance { delta_secs } => self.advance(delta_secs, world, &mut events),
+            GameCommand::Economy(command) => self.handle_economy(command, &mut events),
+            GameCommand::Save(command) => self.handle_save(command, &mut events),
+            GameCommand::Combat(command) => self.handle_combat(command, world, &mut events),
         }
         events
     }
@@ -497,218 +488,30 @@ impl Simulation {
         }
     }
 
-    fn cancel_pending(&mut self, events: &mut Vec<GameEvent>) {
-        if let Some(target_uid) = self.pending.take() {
-            events.push(GameEvent::InteractionCancelled { target_uid });
-        }
-    }
-
-    fn order_party(&mut self, target: WorldPos, events: &mut Vec<GameEvent>) {
-        if !target.to_array().iter().all(|v| v.is_finite()) {
-            events.push(rejected("destination is not finite"));
-            return;
-        }
-        self.cancel_pending(events);
-        let Some(party) = &self.party else {
-            events.push(rejected("there is no party"));
-            return;
-        };
-        self.steer = [0.0; 2];
-        let heading = yaw_toward(party.lead().position, target).unwrap_or(party.lead().yaw_rad);
-        let lead_uid = party.lead_member_uid();
-        self.orders.clear();
-        self.orders
-            .insert(lead_uid, MoveOrder::new(target.x(), target.z()));
-        for (slot, member) in party
-            .members()
-            .iter()
-            .filter(|m| m.uid != lead_uid)
-            .enumerate()
-        {
-            let (x, z) = slot_position(target, heading, slot);
-            self.orders.insert(member.uid, MoveOrder::new(x, z));
-        }
-        events.push(GameEvent::MoveOrdered { target });
-    }
-
-    fn interact(&mut self, target_uid: EntityUid, events: &mut Vec<GameEvent>) {
-        let Some(target) = self.interactables.get(&target_uid) else {
-            events.push(rejected("nothing to interact with"));
-            return;
-        };
-        let (position, radius) = (target.position, target.radius_m);
-        let Some(party) = &self.party else {
-            events.push(rejected("there is no party"));
-            return;
-        };
-        let lead = party.lead();
-        let (actor_uid, actor_pos) = (lead.uid, lead.position);
-        self.steer = [0.0; 2];
-        if self.pending != Some(target_uid) {
-            self.cancel_pending(events);
-        }
-        if is_within_interaction_range(actor_pos, position, radius) {
-            self.complete_interaction(target_uid, events);
-        } else {
-            self.pending = Some(target_uid);
-            self.orders
-                .insert(actor_uid, MoveOrder::new(position.x(), position.z()));
-            events.push(GameEvent::InteractionQueued {
-                actor_uid,
-                target_uid,
-            });
-        }
-    }
-
-    fn complete_interaction(&mut self, target_uid: EntityUid, events: &mut Vec<GameEvent>) {
-        self.pending = None;
-        let Some(target) = self.interactables.get(&target_uid).cloned() else {
-            return;
-        };
-        let Some(party) = &mut self.party else {
-            return;
-        };
-        let slot = party.lead_slot();
-        let lead = &mut party.members_mut()[slot];
-        if let Some(yaw) = yaw_toward(lead.position, target.position) {
-            lead.yaw_rad = yaw;
-        }
-        let actor_uid = lead.uid;
-        self.orders.remove(&actor_uid);
-        events.push(GameEvent::Interacted {
-            actor_uid,
-            target_uid,
-            kind: target.kind,
-            name: target.name,
-        });
-    }
-
     fn advance(&mut self, delta_secs: f32, world: &dyn MovementWorld, events: &mut Vec<GameEvent>) {
         if !delta_secs.is_finite() || delta_secs <= 0.0 {
             return;
         }
         let dt = delta_secs.min(MAX_ADVANCE_SECS);
+        if self.combat_active() {
+            self.advance_combat(dt, world, events);
+            return;
+        }
         self.clock_fraction += dt * GAME_MINUTES_PER_SECOND;
         if self.clock_fraction >= 1.0 {
             let whole = self.clock_fraction.floor();
             self.time.advance_minutes(whole as u32);
+            self.minutes_passed(whole as u32, events);
             self.clock_fraction -= whole;
         }
-
-        let Some(party) = &mut self.party else {
-            return;
-        };
-        let lead_slot = party.lead_slot();
-        let lead_uid = party.lead_member_uid();
-        let run_speed = self.controls.run_speed_mps;
-        let walk_speed = self.controls.walk_speed_mps;
-
-        if self.steer != [0.0; 2] {
-            let speed = if self.steer_run {
-                run_speed
-            } else {
-                walk_speed
-            };
-            let lead = &mut party.members_mut()[lead_slot];
-            let distance = speed * dt;
-            let goal_x = lead.position.x() + self.steer[0] * distance;
-            let goal_z = lead.position.z() + self.steer[1] * distance;
-            lead.yaw_rad = self.steer[0].atan2(self.steer[1]);
-            if let Some(next) = walk(world, lead.position, goal_x, goal_z, distance) {
-                lead.position = next;
-                events.push(GameEvent::EntityMoved {
-                    entity_uid: lead.uid,
-                    position: next,
-                });
-            }
-        }
-
-        // Idle companions trail the lead until NavMesh formations arrive in Phase 3.
-        let leader = party.lead().clone();
-        let lead_is_active = self.steer != [0.0; 2] || self.orders.contains_key(&leader.uid);
-        if lead_is_active {
-            for (slot, member) in party
-                .members()
-                .iter()
-                .filter(|m| m.uid != lead_uid)
-                .enumerate()
-            {
-                let (x, z) = slot_position(leader.position, leader.yaw_rad, slot);
-                let goal = WorldPos::from_xyz(x, member.position.y(), z);
-                let follows = self.steer != [0.0; 2] || self.pending.is_some();
-                if follows && member.position.distance_xz(goal) > COMPANION_FOLLOW_DISTANCE_M {
-                    self.orders
-                        .entry(member.uid)
-                        .and_modify(|order| {
-                            order.x = x;
-                            order.z = z;
-                        })
-                        .or_insert_with(|| MoveOrder::new(x, z));
-                }
-            }
-        }
-
-        // Companions keep the lead's gait, matching the animation they play.
-        let order_speed = if self.steer == [0.0; 2] || self.steer_run {
-            run_speed
-        } else {
-            walk_speed
-        };
-        let mut finished = Vec::new();
-        for member in party.members_mut() {
-            let Some(order) = self.orders.get_mut(&member.uid) else {
-                continue;
-            };
-            let goal = WorldPos::from_xyz(order.x, member.position.y(), order.z);
-            let remaining = member.position.distance_xz(goal);
-            if remaining <= ARRIVAL_EPSILON_M {
-                finished.push(member.uid);
-                continue;
-            }
-            if let Some(yaw) = yaw_toward(member.position, goal) {
-                member.yaw_rad = yaw;
-            }
-            if let Some(next) = walk(world, member.position, order.x, order.z, order_speed * dt) {
-                member.position = next;
-                events.push(GameEvent::EntityMoved {
-                    entity_uid: member.uid,
-                    position: next,
-                });
-            }
-            let after = member.position.distance_xz(goal);
-            if after < order.best_distance - 0.05 {
-                order.best_distance = after;
-                order.stuck_secs = 0.0;
-            } else {
-                order.stuck_secs += dt;
-            }
-            if after <= ARRIVAL_EPSILON_M {
-                finished.push(member.uid);
-            } else if order.stuck_secs >= STUCK_TIMEOUT_SECS {
-                finished.push(member.uid);
-                events.push(GameEvent::MovementBlocked {
-                    entity_uid: member.uid,
-                });
-            }
-        }
-        for uid in &finished {
-            self.orders.remove(uid);
-        }
-
-        if let Some(target_uid) = self.pending {
-            let in_range = self.interactables.get(&target_uid).is_some_and(|target| {
-                is_within_interaction_range(party.lead().position, target.position, target.radius_m)
-            });
-            if in_range {
-                self.complete_interaction(target_uid, events);
-            } else if !self.orders.contains_key(&lead_uid) {
-                self.cancel_pending(events);
-            }
-        }
+        self.advance_party(dt, world, events);
+        self.update_triggers(events);
+        self.advance_actors(dt, world, events);
+        self.detect_combat(world, dt, events);
     }
 }
 
-fn rejected(reason: &str) -> GameEvent {
+pub(crate) fn rejected(reason: &str) -> GameEvent {
     GameEvent::CommandRejected {
         reason: reason.to_string(),
     }

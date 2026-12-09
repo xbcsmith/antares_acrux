@@ -4,6 +4,12 @@
 //! Unit tests for [`Simulation`].
 
 use super::*;
+use crate::interact::DoorState;
+use crate::interact::SimInteractable;
+use crate::movement::PathOutcome;
+use crate::route::{ARRIVAL_EPSILON_M, MAX_REPATHS, STUCK_TIMEOUT_SECS};
+use acrux_domain::interaction::InteractableKind;
+use acrux_nav::formation::slot_position;
 
 fn definition(count: usize) -> PartyDefinition {
     let members = (0..count)
@@ -197,7 +203,9 @@ fn test_blocked_movement_times_out_and_cancels_interaction() {
     let mut sim = sim_with_party(1);
     let uid = chest(&mut sim, 9.0);
     sim.step(GameCommand::Interact { target_uid: uid });
-    let events = run(&mut sim, STUCK_TIMEOUT_SECS + 0.5, &Walled);
+    // One initial attempt plus the re-paths, each timing out.
+    let patience = f32::from(MAX_REPATHS + 1) * STUCK_TIMEOUT_SECS;
+    let events = run(&mut sim, patience + 0.5, &Walled);
     assert!(
         events
             .iter()
@@ -242,4 +250,207 @@ fn test_identical_command_sequences_are_deterministic() {
             .map(|p| p.members().iter().map(|m| m.position).collect::<Vec<_>>())
     };
     assert_eq!(play(), play());
+}
+
+fn member(sim: &Simulation, slot: usize) -> (EntityUid, WorldPos) {
+    let Some(member) = sim.party().and_then(|p| p.members().get(slot)) else {
+        panic!("member {slot} must exist");
+    };
+    (member.uid, member.position)
+}
+
+#[test]
+fn test_follow_modes_decide_who_walks_with_the_lead() {
+    let cases = [
+        (PartyFollowMode::FollowAll, [true, true]),
+        (PartyFollowMode::HoldSelected, [false, true]),
+        (PartyFollowMode::SoloLeader, [false, false]),
+    ];
+    for (mode, expected) in cases {
+        let mut sim = sim_with_party(3);
+        let (held, held_start) = member(&sim, 1);
+        let other_start = member(&sim, 2).1;
+        sim.step(GameCommand::SetMemberHold {
+            entity_uid: held,
+            hold: true,
+        });
+        sim.step(GameCommand::SetFollowMode { mode });
+        sim.step(GameCommand::MovePartyTo {
+            target: WorldPos::from_xyz(0.0, 0.0, 12.0),
+        });
+        run(&mut sim, 5.0, &FlatGround);
+        let moved = [(1, held_start), (2, other_start)]
+            .map(|(slot, start)| member(&sim, slot).1.distance_xz(start) > 5.0);
+        assert_eq!(moved, expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn test_changing_formation_regroups_followers_into_the_new_slots() {
+    let mut sim = sim_with_party(2);
+    let events = sim.step(GameCommand::SetFormation {
+        formation: FormationKind::Spread,
+    });
+    assert_eq!(
+        events,
+        vec![GameEvent::FormationChanged {
+            formation: FormationKind::Spread
+        }]
+    );
+    run(&mut sim, 3.0, &FlatGround);
+    let slot = slot_position(FormationKind::Spread, WorldPos::ZERO, 0.0, 0);
+    assert!(member(&sim, 1).1.distance_xz(slot) <= ARRIVAL_EPSILON_M);
+}
+
+/// Nobody can step anywhere west of `x = -20`.
+struct Pit;
+
+impl MovementWorld for Pit {
+    fn resolve_step(&self, from: WorldPos, x: f32, z: f32) -> Option<WorldPos> {
+        (from.x() > -20.0).then(|| WorldPos::from_xyz(x, from.y(), z))
+    }
+}
+
+/// Reports every destination as cut off.
+struct Severed;
+
+impl MovementWorld for Severed {
+    fn resolve_step(&self, from: WorldPos, x: f32, z: f32) -> Option<WorldPos> {
+        Some(WorldPos::from_xyz(x, from.y(), z))
+    }
+    fn find_path(&self, _from: WorldPos, _to: WorldPos) -> PathOutcome {
+        PathOutcome::Unreachable
+    }
+}
+
+#[test]
+fn test_stuck_follower_catches_up_only_when_far_and_following() {
+    let cases = [
+        (-30.0, false, false, true),
+        (-30.0, true, false, false),
+        (-22.0, false, false, false),
+        // Stranded, but a hostile-aware monster means the party is in combat.
+        (-30.0, false, true, false),
+    ];
+    for (x, held, hostile, caught_up) in cases {
+        let mut sim = sim_with_party(2);
+        if hostile {
+            let monster = sim.register_interactable(SimInteractable {
+                name: "Goblin".to_string(),
+                kind: InteractableKind::Monster,
+                position: WorldPos::from_xyz(200.0, 0.0, 200.0),
+                radius_m: 1.0,
+            });
+            sim.register_actor(
+                monster,
+                crate::actors::ActorSpawn {
+                    kind: acrux_domain::interaction::ActorKind::Monster,
+                    position: WorldPos::from_xyz(200.0, 0.0, 200.0),
+                    yaw_rad: 0.0,
+                    profile: Default::default(),
+                    route: Vec::new(),
+                    triggers: Vec::new(),
+                },
+            );
+            if let Some(actor) = sim.actors.iter_mut().find(|a| a.uid == monster) {
+                actor.awareness.alert = acrux_domain::ai::AlertState::Hostile;
+            }
+        }
+        let (companion, _) = member(&sim, 1);
+        sim.step(GameCommand::MoveEntity {
+            entity_uid: companion,
+            target: WorldPos::from_xyz(x, 0.0, 0.0),
+        });
+        if held {
+            sim.step(GameCommand::SetMemberHold {
+                entity_uid: companion,
+                hold: true,
+            });
+            sim.step(GameCommand::SetFollowMode {
+                mode: PartyFollowMode::HoldSelected,
+            });
+        }
+        sim.step_with_world(
+            GameCommand::SteerLead {
+                direction: [0.0, 1.0],
+                run: false,
+            },
+            &Pit,
+        );
+        let mut events = Vec::new();
+        for _ in 0..100 {
+            // Keep the monster hostile-aware: its alert would otherwise decay.
+            if hostile {
+                for actor in &mut sim.actors {
+                    actor.awareness.alert = acrux_domain::ai::AlertState::Hostile;
+                }
+            }
+            events.extend(run(&mut sim, 0.05, &Pit));
+        }
+        let recovered = events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CompanionCaughtUp { .. }));
+        assert_eq!(recovered, caught_up, "x {x} held {held} hostile {hostile}");
+        let distance = member(&sim, 1).1.distance_xz(lead_pos(&sim));
+        assert_eq!(
+            distance < 10.0,
+            caught_up,
+            "x {x} held {held} hostile {hostile}"
+        );
+    }
+}
+
+#[test]
+fn test_unreachable_destinations_are_refused() {
+    let mut sim = sim_with_party(1);
+    let uid = chest(&mut sim, 9.0);
+    for command in [
+        GameCommand::MovePartyTo {
+            target: WorldPos::from_xyz(5.0, 0.0, 0.0),
+        },
+        GameCommand::Interact { target_uid: uid },
+    ] {
+        let events = sim.step_with_world(command, &Severed);
+        assert!(matches!(
+            events.as_slice(),
+            [GameEvent::CommandRejected { .. }]
+        ));
+    }
+}
+
+#[test]
+fn test_door_interaction_respects_lock_and_occupied_doorway() {
+    let door_state = |open, locked| DoorState { open, locked };
+    // (initial, x of the door, opens afterwards)
+    let cases = [
+        (door_state(false, false), 1.5, true),
+        (door_state(true, false), 1.5, false),
+        (door_state(false, true), 1.5, false),
+        // The lead stands in this open doorway, so it must stay open.
+        (door_state(true, false), 0.3, true),
+    ];
+    for (initial, x, open) in cases {
+        let mut sim = sim_with_party(1);
+        let uid = sim.register_interactable(SimInteractable {
+            name: "Gate".to_string(),
+            kind: InteractableKind::Door,
+            position: WorldPos::from_xyz(x, 0.0, 0.0),
+            radius_m: 2.0,
+        });
+        assert!(sim.register_door(uid, initial));
+        let events = sim.step(GameCommand::Interact { target_uid: uid });
+        assert_eq!(
+            sim.door_state(uid).map(|d| d.open),
+            Some(open),
+            "{initial:?}"
+        );
+        let locked = events
+            .iter()
+            .any(|e| matches!(e, GameEvent::DoorLocked { .. }));
+        assert_eq!(locked, initial.locked, "{initial:?}");
+        let changed = events
+            .iter()
+            .any(|e| matches!(e, GameEvent::DoorStateChanged { .. }));
+        assert_eq!(changed, initial.open != open, "{initial:?}");
+    }
 }

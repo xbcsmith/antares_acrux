@@ -1,0 +1,8 @@
+[
+    (id: "athletics", name: "Athletics", category: Exploration),
+    (id: "perception", name: "Perception", category: Exploration, scaling: Linear(per_level: 1)),
+    (id: "stealth", name: "Stealth", category: Utility),
+    (id: "arcana", name: "Arcana", category: Knowledge),
+    (id: "religion", name: "Religion", category: Knowledge, scaling: Step(every_levels: 3, bonus: 1)),
+    (id: "persuasion", name: "Persuasion", category: Social, scaling: Table(bonuses: [0, 1, 1, 2])),
+]

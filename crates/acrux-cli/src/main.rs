@@ -4,7 +4,8 @@
 //! Command-line tool for Acrux campaign validation and asset tooling.
 
 use acrux_sdk::{
-    ContentDatabase, Severity, Validator, write_test_campaign_audio, write_test_campaign_glbs,
+    CampaignPackager, ContentDatabase, Severity, Validator, write_test_campaign_audio,
+    write_test_campaign_glbs,
 };
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -51,6 +52,20 @@ enum CampaignAction {
     GenerateTestAudio {
         /// Path to the campaign root directory (writes into `<PATH>/assets/audio/`).
         path: PathBuf,
+    },
+    /// Validate a campaign and archive it as a `.tar.gz` with a SHA-256 manifest.
+    Package {
+        /// Campaign root directory containing `campaign.ron`.
+        path: PathBuf,
+        /// Output archive path; must be outside the campaign directory.
+        output: PathBuf,
+    },
+    /// Verify a campaign archive and unpack it into a campaigns directory.
+    Install {
+        /// Archive produced by `campaign package`.
+        package: PathBuf,
+        /// Directory that receives `<campaign_id>/`.
+        campaigns_dir: PathBuf,
     },
 }
 
@@ -125,6 +140,43 @@ fn report_generated(kind: &str, path: &Path, result: std::io::Result<Vec<PathBuf
     }
 }
 
+/// Packages `path` into `output` unless validation reports errors.
+fn run_package(path: &Path, output: &Path) -> ExitCode {
+    if run_validate(path) != ExitCode::SUCCESS {
+        eprintln!("[ERROR] Refusing to package an invalid campaign.");
+        return ExitCode::FAILURE;
+    }
+    match CampaignPackager::default().package(path, output) {
+        Ok(manifest) => {
+            println!(
+                "Packaged campaign '{}' ({} files) into '{}'.",
+                manifest.campaign_id,
+                manifest.files.len(),
+                output.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("[ERROR] Failed to package '{}': {err}", path.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Verifies and installs a campaign archive.
+fn run_install(package: &Path, campaigns_dir: &Path) -> ExitCode {
+    match CampaignPackager::default().install(package, campaigns_dir) {
+        Ok(dir) => {
+            println!("Installed campaign into '{}'.", dir.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("[ERROR] Failed to install '{}': {err}", package.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
@@ -136,6 +188,11 @@ fn main() -> ExitCode {
             CampaignAction::GenerateTestAudio { path } => {
                 report_generated(".wav", &path, write_test_campaign_audio(&path))
             }
+            CampaignAction::Package { path, output } => run_package(&path, &output),
+            CampaignAction::Install {
+                package,
+                campaigns_dir,
+            } => run_install(&package, &campaigns_dir),
         },
     }
 }
@@ -152,6 +209,24 @@ mod tests {
             Ok(Commands::Campaign {
                 action: CampaignAction::GenerateTestAudio { path }
             }) if path == Path::new("dir")
+        ));
+    }
+
+    #[test]
+    fn test_cli_parses_package_and_install() {
+        let package =
+            Cli::try_parse_from(["acrux-cli", "campaign", "package", "dir", "out.tar.gz"]);
+        assert!(matches!(
+            package.map(|c| c.command),
+            Ok(Commands::Campaign { action: CampaignAction::Package { output, .. } })
+                if output == Path::new("out.tar.gz")
+        ));
+        let install =
+            Cli::try_parse_from(["acrux-cli", "campaign", "install", "a.tar.gz", "camps"]);
+        assert!(matches!(
+            install.map(|c| c.command),
+            Ok(Commands::Campaign { action: CampaignAction::Install { campaigns_dir, .. } })
+                if campaigns_dir == Path::new("camps")
         ));
     }
 

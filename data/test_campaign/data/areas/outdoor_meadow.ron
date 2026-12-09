@@ -207,6 +207,11 @@
             shape: Sphere(radius: 3.0),
             on_enter_script: Some("enter_dungeon_crypt"),
         ),
+        (
+            id: "hill_tripwire",
+            position: ((-13.0, 8.5, 13.5)),
+            shape: Sphere(radius: 3.0),
+        ),
     ],
     waypoints: [
         (
@@ -221,12 +226,63 @@
             yaw_deg: 45.0,
             tags: ["quest_marker"],
         ),
+        (
+            id: "elder_dawn_prayer",
+            position: ((-5.0, 2.5, 2.0)),
+            yaw_deg: 90.0,
+        ),
+        (
+            id: "elder_morning_bench",
+            position: ((-3.5, 2.5, 3.0)),
+            yaw_deg: 130.0,
+        ),
+        (
+            id: "elder_afternoon_garden",
+            position: ((-4.5, 2.5, -3.5)),
+            yaw_deg: 45.0,
+        ),
+        (
+            id: "elder_dusk_overlook",
+            position: ((0.0, 2.5, 4.5)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "elder_evening_road",
+            position: ((-6.0, 2.5, 0.5)),
+            yaw_deg: 90.0,
+        ),
+        (
+            id: "elder_night_hut",
+            position: ((-2.5, 2.5, 5.5)),
+            yaw_deg: 180.0,
+        ),
+        (
+            id: "hill_watch_west",
+            position: ((-19.0, 7.39, 13.0)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "hill_watch_north",
+            position: ((-15.0, 8.1, 16.0)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "hill_watch_east",
+            position: ((-11.0, 8.97, 15.0)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "hill_watch_south",
+            position: ((-15.0, 7.87, 12.5)),
+            yaw_deg: 0.0,
+        ),
     ],
     // The party from `data/party.ron` spawns at the `party_spawn` waypoint.
     // Everything pickable sits on the flattened pad, at least 3 m from it.
     actors: [
         (
             id: "elder_maren",
+            definition_id: Some("elder_maren"),
             name: "Elder Maren",
             kind: Npc,
             model_id: "npc_elder",
@@ -234,9 +290,21 @@
             yaw_deg: 130.0,
             snap_to_terrain: true,
             initial_animation: Idle,
+            // `initial_hour` (10:00) is Morning, whose post is the spawn point.
+            ai_profile: (
+                behavior: Schedule(entries: [
+                    (time: Dawn, waypoint_id: "elder_dawn_prayer", animation: Cast),
+                    (time: Morning, waypoint_id: "elder_morning_bench", animation: Idle),
+                    (time: Afternoon, waypoint_id: "elder_afternoon_garden", animation: Interact),
+                    (time: Dusk, waypoint_id: "elder_dusk_overlook", animation: CombatIdle),
+                    (time: Evening, waypoint_id: "elder_evening_road", animation: Cast),
+                    (time: Night, waypoint_id: "elder_night_hut", animation: Idle),
+                ]),
+            ),
         ),
         (
             id: "meadow_goblin",
+            definition_id: Some("goblin"),
             name: "Goblin Raider",
             kind: Monster,
             model_id: "monster_goblin",
@@ -249,6 +317,100 @@
                 "hand_l": "kite_shield",
                 "head": "steel_helm",
             },
+            // No senses: this one forages beside the party spawn.
+            ai_profile: (
+                behavior: Wander(radius_m: 2.5, pause_seconds: 3.0),
+            ),
+        ),
+        (
+            id: "hill_scout",
+            definition_id: Some("goblin"),
+            name: "Goblin Scout",
+            kind: Monster,
+            model_id: "monster_goblin",
+            position: ((-19.0, 7.39, 13.0)),
+            yaw_deg: 53.0,
+            snap_to_terrain: true,
+            initial_animation: Idle,
+            ai_profile: (
+                behavior: Patrol(
+                    waypoint_ids: [
+                        "hill_watch_west",
+                        "hill_watch_north",
+                        "hill_watch_east",
+                        "hill_watch_south",
+                    ],
+                    route_mode: Loop,
+                    pause_seconds: 1.5,
+                ),
+                perception: Some((
+                    sight_range_m: 10.0,
+                    sight_fov_deg: 120.0,
+                    hearing_range_m: 5.0,
+                    perception_modifier: 2,
+                )),
+            ),
+            triggers: ["hill_tripwire"],
+        ),
+        (
+            id: "hill_prowler",
+            definition_id: Some("goblin"),
+            name: "Goblin Prowler",
+            kind: Monster,
+            model_id: "monster_goblin",
+            position: ((-16.0, 5.45, -12.0)),
+            yaw_deg: -120.0,
+            snap_to_terrain: true,
+            initial_animation: Idle,
+            ai_profile: (
+                behavior: Wander(radius_m: 4.0, pause_seconds: 2.0),
+                perception: Some((
+                    sight_range_m: 10.0,
+                    sight_fov_deg: 120.0,
+                    hearing_range_m: 5.0,
+                    perception_modifier: 2,
+                )),
+            ),
+        ),
+        (
+            id: "vendor_smith",
+            definition_id: Some("smith_oren"),
+            name: "Oren the Smith",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((-7.0, 2.5, 0.0)),
+            yaw_deg: 90.0,
+            snap_to_terrain: true,
+        ),
+        (
+            id: "vendor_innkeeper",
+            definition_id: Some("innkeeper_mara"),
+            name: "Mara the Innkeeper",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((-7.0, 2.5, -3.0)),
+            yaw_deg: 90.0,
+            snap_to_terrain: true,
+        ),
+        (
+            id: "vendor_priest",
+            definition_id: Some("priest_halden"),
+            name: "Priest Halden",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((-7.0, 2.5, 3.0)),
+            yaw_deg: 90.0,
+            snap_to_terrain: true,
+        ),
+        (
+            id: "vendor_trainer",
+            definition_id: Some("master_ilse"),
+            name: "Master Ilse",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((-5.0, 2.5, -5.5)),
+            yaw_deg: 45.0,
+            snap_to_terrain: true,
         ),
     ],
     interactables: [
@@ -269,6 +431,7 @@
             position: ((3.5, 2.5, -3.5)),
             yaw_deg: -45.0,
             snap_to_terrain: true,
+            contents: ["healing_potion", "ration", "short_bow"],
         ),
         (
             id: "dropped_helm",

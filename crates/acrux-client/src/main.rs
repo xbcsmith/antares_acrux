@@ -9,24 +9,19 @@
 //! Third-Person and Isometric cameras, and the exploration HUD.
 
 use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity, WfcPieceEntity};
+use acrux_client::headless::{headless_app, verify};
+use acrux_client::screens::{SaveDirectory, ScreensPlugin, default_save_dir};
 use acrux_client::session::{InteractableEntity, PartyAvatar};
 use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
-use acrux_client::{AcruxPhase1Plugin, AcruxPhase2Plugin};
+use acrux_client::{AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin};
 use acrux_domain::types::ContentId;
 use acrux_sdk::{ContentDatabase, Validator};
 use avian3d::prelude::{Collider, PhysicsPlugins};
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, TaskPoolBuilder};
-use bevy::time::TimeUpdateStrategy;
-use bevy::world_serialization::WorldAsset;
 use clap::Parser;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
-
-/// Frames simulated by `--headless-verify`, enough for physics and the party.
-const HEADLESS_VERIFY_FRAMES: u32 = 60;
 
 /// Command-line options for the Acrux 3D client.
 #[derive(Parser, Debug)]
@@ -41,6 +36,9 @@ struct CliArgs {
     /// Optional outdoor chunk streaming radius override (`1` = `3x3`, `2` = `5x5`).
     #[arg(long)]
     stream_radius: Option<u32>,
+    /// Directory for save games. Defaults to a per-user data directory.
+    #[arg(long)]
+    save_dir: Option<PathBuf>,
     /// Run a headless startup verification without opening a window and exit.
     #[arg(long)]
     headless_verify: bool,
@@ -48,28 +46,14 @@ struct CliArgs {
 
 fn run_headless_verify(active_campaign: ActiveCampaign) -> ExitCode {
     let area_id = active_campaign.active_area_id.clone();
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        TransformPlugin,
-        bevy::input::InputPlugin,
-        AssetPlugin::default(),
-        bevy::mesh::MeshPlugin,
-        PhysicsPlugins::default(),
-    ));
-    // Handles are requested but nothing is decoded without the GLTF loader.
-    app.init_asset::<WorldAsset>().init_asset::<Gltf>();
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        16,
-    )));
-    app.insert_resource(active_campaign);
-    app.add_plugins((AcruxPhase1Plugin, AcruxPhase2Plugin));
-    app.finish();
-    app.cleanup();
-
-    for _ in 0..HEADLESS_VERIFY_FRAMES {
-        app.update();
-    }
+    let mut app = headless_app(active_campaign);
+    let report = match verify(&mut app) {
+        Ok(report) => report,
+        Err(err) => {
+            eprintln!("Headless verification failed for area '{area_id}': {err}.");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let chunks = app
         .world_mut()
@@ -102,14 +86,20 @@ fn run_headless_verify(active_campaign: ActiveCampaign) -> ExitCode {
         .iter(app.world())
         .count();
 
-    if party == 0 {
-        eprintln!("Headless verification failed for area '{area_id}': no party spawned.");
-        return ExitCode::FAILURE;
-    }
     println!(
         "Headless verification succeeded for area '{area_id}': {chunks} terrain chunks, \
          {scatter} scatter props, {wfc_pieces} WFC pieces, {actors} animated actors, \
          {party} party members, {interactables} interactables."
+    );
+    println!(
+        "Navigation: {} NavMesh tiles; {} AI actors moved (at least {:.1} m); a {:.1} m \
+         party order brought {} companions along (widest gap {:.1} m).",
+        report.tiles,
+        report.moving_actors,
+        report.least_actor_travel_m,
+        report.order_distance_m,
+        report.companions,
+        report.widest_gap_m
     );
     ExitCode::SUCCESS
 }
@@ -183,7 +173,17 @@ fn main() -> ExitCode {
     }));
     app.add_plugins(PhysicsPlugins::default());
     app.insert_resource(active_campaign);
-    app.add_plugins((AcruxPhase1Plugin, AcruxPhase2Plugin));
+    app.insert_resource(SaveDirectory(
+        args.save_dir
+            .unwrap_or_else(|| default_save_dir(&campaign_root)),
+    ));
+    app.add_plugins((
+        AcruxPhase1Plugin,
+        AcruxPhase2Plugin,
+        AcruxPhase3Plugin,
+        AcruxPhase4Plugin,
+    ));
+    app.add_plugins(ScreensPlugin);
     app.run();
 
     ExitCode::SUCCESS
