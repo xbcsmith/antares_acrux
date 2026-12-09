@@ -212,6 +212,8 @@ pub struct AvatarAnimationState {
     pub blend_secs: f32,
     /// Whether the active animation should loop continuously.
     pub looping: bool,
+    /// Playback speed multiplier, so feet match the ground speed.
+    pub playback_rate: f32,
 }
 
 impl Default for AvatarAnimationState {
@@ -221,6 +223,7 @@ impl Default for AvatarAnimationState {
             active: None,
             blend_secs: 0.2,
             looping: true,
+            playback_rate: 1.0,
         }
     }
 }

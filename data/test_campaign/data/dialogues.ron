@@ -1,0 +1,21 @@
+[
+    (
+        id: "elder_greeting",
+        speaker: "Village Elder",
+        root: 1,
+        nodes: {
+            1: (
+                text: "Goblins trouble us. Will you help?",
+                choices: [
+                    (text: "We will.", actions: [StartQuest("goblin_trouble")]),
+                    (text: "Here is a donation.", target: Some(2), conditions: [HasGold(50)], actions: [TakeGold(50)]),
+                    (text: "Farewell."),
+                ],
+            ),
+            2: (
+                text: "You are generous.",
+                actions: [ChangeReputation(faction: "town_guard", change: 5)],
+            ),
+        },
+    ),
+]

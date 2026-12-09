@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests for config, party, interactable, and audio validation rules.
+//! Tests for config, party, interactable, audio, AI, and NavMesh validation rules.
 
-use acrux_domain::areas::AreaDefinition;
+use acrux_domain::ai::{AiBehavior, RouteMode};
+use acrux_domain::areas::{AreaActorSpawn, AreaDefinition};
 use acrux_domain::audio::AudioBus;
+use acrux_domain::interaction::PropKind;
 use acrux_domain::models::AnimationAction;
-use acrux_domain::types::ContentId;
+use acrux_domain::types::{ContentId, WorldPos};
 use acrux_sdk::{
     CampaignValidationError as Finding, ContentDatabase, DatabaseError, Severity, Validator,
 };
@@ -296,5 +298,176 @@ fn test_load_campaign_names_party_file_in_errors() {
         };
         assert!(matches!(err, DatabaseError::Party(_)));
         assert!(err.to_string().contains("data/party.ron"), "{err}");
+    }
+}
+
+/// Applies one authoring mistake to a copy of the test campaign.
+type Mutation = fn(&mut AreaDefinition);
+
+fn actor<'a>(area: &'a mut AreaDefinition, name: &str) -> &'a mut AreaActorSpawn {
+    match area.actors.iter_mut().find(|a| a.id.as_str() == name) {
+        Some(actor) => actor,
+        None => panic!("actor '{name}' missing"),
+    }
+}
+
+fn mutated(area_id: &str, mutate: Mutation) -> ContentDatabase {
+    let mut db = database();
+    match db.areas.get_mut(&id(area_id)) {
+        Some(area) => mutate(area),
+        None => panic!("area '{area_id}' missing"),
+    }
+    db
+}
+
+#[test]
+fn test_validate_areas_with_bad_ai_or_door_data_reports_it() {
+    let cases: [(&str, Mutation, &str); 10] = [
+        (
+            "unknown patrol waypoint",
+            |a| actor(a, "hill_scout").ai_profile.behavior = patrol(vec![id("nowhere")]),
+            "unknown waypoint 'nowhere'",
+        ),
+        (
+            "patrol without any waypoints",
+            |a| actor(a, "meadow_goblin").ai_profile.behavior = patrol(Vec::new()),
+            "no waypoint_ids",
+        ),
+        (
+            "empty schedule",
+            |a| {
+                actor(a, "elder_maren").ai_profile.behavior = AiBehavior::Schedule {
+                    entries: Vec::new(),
+                };
+            },
+            "no entries",
+        ),
+        (
+            "duplicate schedule period",
+            |a| {
+                if let AiBehavior::Schedule { entries } =
+                    &mut actor(a, "elder_maren").ai_profile.behavior
+                {
+                    entries.extend(entries.first().cloned());
+                }
+            },
+            "more than once",
+        ),
+        (
+            "zero wander radius",
+            |a| {
+                actor(a, "meadow_goblin").ai_profile.behavior = AiBehavior::Wander {
+                    home_pos: None,
+                    radius_m: 0.0,
+                    pause_seconds: 1.0,
+                };
+            },
+            "radius_m",
+        ),
+        (
+            "negative pause",
+            |a| {
+                actor(a, "meadow_goblin").ai_profile.behavior = AiBehavior::Wander {
+                    home_pos: None,
+                    radius_m: 1.0,
+                    pause_seconds: -1.0,
+                };
+            },
+            "pause_seconds",
+        ),
+        (
+            "oversized sight cone",
+            |a| {
+                if let Some(senses) = &mut actor(a, "hill_scout").ai_profile.perception {
+                    senses.sight_fov_deg = 400.0;
+                }
+            },
+            "sight_fov_deg",
+        ),
+        (
+            "unknown trigger",
+            |a| actor(a, "hill_scout").triggers = vec![id("nowhere")],
+            "unknown trigger",
+        ),
+        (
+            "locked chest",
+            |a| {
+                for object in &mut a.interactables {
+                    object.locked = object.kind == PropKind::Container;
+                }
+            },
+            "only doors",
+        ),
+        (
+            "locked door that starts open",
+            |a| {
+                for object in &mut a.interactables {
+                    object.locked = object.kind == PropKind::Door;
+                    object.starts_open = object.kind == PropKind::Door;
+                }
+            },
+            "loads open",
+        ),
+    ];
+    for (name, mutate, expected) in cases {
+        let db = mutated("outdoor_meadow", mutate);
+        let found = Validator::new(&db).validate_without_navmesh();
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert!(found[0].to_string().contains(expected), "{name}: {found:?}");
+    }
+}
+
+fn patrol(waypoint_ids: Vec<ContentId>) -> AiBehavior {
+    AiBehavior::Patrol {
+        waypoint_ids,
+        route_mode: RouteMode::Loop,
+        pause_seconds: 1.0,
+    }
+}
+
+#[test]
+fn test_validate_navmesh_with_unwalkable_or_cut_off_markers_warns() {
+    let cases: [(&str, &str, Mutation, &str); 3] = [
+        (
+            "locking the only door cuts off the reliquary",
+            "dungeon_crypt",
+            |a| {
+                for object in &mut a.interactables {
+                    object.locked = object.kind == PropKind::Door;
+                }
+            },
+            "no NavMesh route for quest objective 'reliquary'",
+        ),
+        (
+            "patrol waypoint over an unfloored cell",
+            "dungeon_crypt",
+            |a| {
+                for waypoint in &mut a.waypoints {
+                    if waypoint.id.as_str() == "keeper_basin" {
+                        waypoint.position = WorldPos::from_xyz(16.0, 0.3, 4.0);
+                    }
+                }
+            },
+            "patrol waypoint 'keeper_basin' of actor 'crypt_keeper'",
+        ),
+        (
+            "wander home inside a ruin pillar",
+            "outdoor_meadow",
+            |a| {
+                actor(a, "meadow_goblin").ai_profile.behavior = AiBehavior::Wander {
+                    home_pos: Some(WorldPos::from_xyz(6.0, 9.0, 5.0)),
+                    radius_m: 1.0,
+                    pause_seconds: 1.0,
+                };
+            },
+            "wander home of actor 'meadow_goblin'",
+        ),
+    ];
+    for (name, area_id, mutate, expected) in cases {
+        let db = mutated(area_id, mutate);
+        let found = Validator::new(&db).validate_navmesh();
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert_eq!(found[0].severity(), Severity::Warning, "{name}");
+        assert!(found[0].to_string().contains(expected), "{name}: {found:?}");
     }
 }

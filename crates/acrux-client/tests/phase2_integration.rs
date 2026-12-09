@@ -5,24 +5,20 @@
 //! campaign with real `avian3d` colliders, without a window or GPU.
 
 use acrux_client::area_loader::ActiveCampaign;
+use acrux_client::headless::{BAKE_TIMEOUT, headless_app, wait_for_navigation};
 use acrux_client::session::{
     CameraState, GameSession, InteractableEntity, MainCamera, PartyAvatar, SimCommand, SimEvent,
 };
 use acrux_client::terrain_render::ActiveTerrainState;
-use acrux_client::{AcruxPhase1Plugin, AcruxPhase2Plugin};
 use acrux_domain::config::CameraMode;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
+use acrux_nav::NavTiles;
 use acrux_protocol::{GameCommand, GameEvent};
 use acrux_sdk::ContentDatabase;
-use avian3d::prelude::PhysicsPlugins;
-use bevy::gltf::Gltf;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::time::TimeUpdateStrategy;
-use bevy::world_serialization::WorldAsset;
 use std::path::PathBuf;
-use std::time::Duration;
 
 const AREAS: [&str; 2] = ["outdoor_meadow", "dungeon_crypt"];
 const SETTLE_FRAMES: u32 = 60;
@@ -51,24 +47,12 @@ fn app_for(area: &str) -> App {
     let Ok(campaign) = ActiveCampaign::new(database, Some(content_id(area)), Some(1)) else {
         panic!("area {area} must exist");
     };
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        TransformPlugin,
-        bevy::input::InputPlugin,
-        AssetPlugin::default(),
-        bevy::mesh::MeshPlugin,
-        PhysicsPlugins::default(),
-    ));
-    app.init_asset::<WorldAsset>().init_asset::<Gltf>();
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        16,
-    )));
-    app.insert_resource(campaign);
-    app.add_plugins((AcruxPhase1Plugin, AcruxPhase2Plugin));
+    let mut app = headless_app(campaign);
     app.init_resource::<Seen>().add_systems(Last, record);
-    app.finish();
-    app.cleanup();
+    assert!(
+        wait_for_navigation(&mut app, BAKE_TIMEOUT),
+        "{area}: NavMesh never settled"
+    );
     frames(&mut app, SETTLE_FRAMES);
     app
 }
@@ -143,7 +127,7 @@ fn assert_party_grounded(app: &App, area: &str) {
 
 #[test]
 fn test_each_area_spawns_six_grounded_distinct_party_avatars() {
-    for area in AREAS {
+    for (area, expected) in AREAS.into_iter().zip([11, 6]) {
         let mut app = app_for(area);
         let avatars = app
             .world_mut()
@@ -151,7 +135,8 @@ fn test_each_area_spawns_six_grounded_distinct_party_avatars() {
             .iter(app.world())
             .count();
         assert_eq!(avatars, 6, "{area}");
-        assert_eq!(interactables(&mut app).len(), 5, "{area}");
+        // Actors and props together.
+        assert_eq!(interactables(&mut app).len(), expected, "{area}");
         assert_party_grounded(&app, area);
         let all = positions(&app);
         for (i, a) in all.iter().enumerate() {
@@ -179,9 +164,18 @@ fn test_every_interactable_is_reachable_by_approach_then_interact() {
             };
             send(&mut app, GameCommand::Interact { target_uid: uid });
             frames(&mut app, 600);
-            let reached = app.world().resource::<Seen>().0.iter().any(
-                |e| matches!(e, GameEvent::Interacted { target_uid, .. } if *target_uid == uid),
-            );
+            // A locked door answers with `DoorLocked` once reached. Walking up to a
+            // monster starts a fight instead.
+            let reached = app.world().resource::<Seen>().0.iter().any(|e| {
+                matches!(
+                    e,
+                    GameEvent::Interacted { target_uid, .. }
+                    | GameEvent::DoorLocked { target_uid, .. } if *target_uid == uid
+                ) || matches!(
+                    e,
+                    GameEvent::Combat(acrux_protocol::combat::CombatEvent::Started { .. })
+                )
+            });
             assert!(
                 reached,
                 "{area}: could not reach {name} from {:?}",
@@ -218,10 +212,12 @@ fn test_dungeon_steering_never_leaves_the_floor() {
 fn test_move_party_to_follows_outdoor_terrain() {
     let mut app = app_for("outdoor_meadow");
     let start = lead(&app);
+    // Ground clicks carry the terrain height.
+    let height = ground_below(&app, WorldPos::from_xyz(-12.0, 0.0, -9.0));
     send(
         &mut app,
         GameCommand::MovePartyTo {
-            target: WorldPos::from_xyz(-12.0, 0.0, -9.0),
+            target: WorldPos::from_xyz(-12.0, height, -9.0),
         },
     );
     frames(&mut app, 600);
@@ -320,9 +316,12 @@ fn test_area_switch_respawns_party_and_replaces_interactables() {
         .request_area(content_id("dungeon_crypt"));
     assert!(request.is_ok());
     frames(&mut app, SETTLE_FRAMES);
+    // The meadow's tiles are discarded and the crypt is baked in their place.
+    assert!(wait_for_navigation(&mut app, BAKE_TIMEOUT));
+    assert_eq!(app.world().resource::<NavTiles>().tile_count(), 9);
 
     let after = interactables(&mut app);
-    assert_eq!(after.len(), 5);
+    assert_eq!(after.len(), 6);
     assert!(
         after
             .iter()

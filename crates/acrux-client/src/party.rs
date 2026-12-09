@@ -3,41 +3,51 @@
 
 //! Party avatar spawning, the simulation bridge, and transform/animation sync.
 
+use crate::actors::{
+    AuthoredIdle, TURN_SMOOTHING, apply_animation, gait_animation, sync_actors, sync_crowd_agents,
+};
 use crate::area_loader::{
     ActiveCampaign, AreaActorEntity, AreaEntity, AreaInteractableEntity, AreaWaypointEntity,
 };
+use crate::doors::{DoorPanel, apply_door_events, set_door_open};
+use crate::event_log::log_event;
 use crate::gltf_avatar::{
     AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
     attach_glb_model, collider_from_spec, spec_half_extents,
 };
-use crate::movement_world::ClientMovementWorld;
+use crate::navigation::HostWorld;
 use crate::session::{
-    AcruxSet, CameraState, GameLog, GameSession, InteractableEntity, PartyAvatar, SimCommand,
-    SimEvent, WorldLayer, ensure_session,
+    AcruxSet, CameraState, ClientSettings, GameLog, GameSession, InteractableEntity, PartyAvatar,
+    SimCommand, SimEvent, WorldLayer, ensure_session,
 };
 use crate::sky::SkyClock;
-use crate::terrain_render::{ActiveTerrainState, TerrainFocus};
-use acrux_domain::interaction::InteractableKind;
+use crate::terrain_render::TerrainFocus;
+use acrux_domain::areas::AreaDefinition;
+use acrux_domain::interaction::{InteractableKind, PropKind};
 use acrux_domain::models::{AnimationAction, EquipmentSocket};
 use acrux_domain::party::Character;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use acrux_protocol::{GameCommand, GameEvent};
-use acrux_sim::SimInteractable;
-use avian3d::prelude::{CollisionLayers, LayerMask, SpatialQuery};
+use acrux_sim::{ActorSpawn, DoorState, SimInteractable, SimTrigger, SimWaypoint, Simulation};
+use acrux_terrain::TerrainSampler;
+use avian3d::prelude::{CollisionLayers, LayerMask};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 
 /// Frames to wait for floor colliders before spawning the party anyway.
 const MAX_PHYSICS_WAIT_FRAMES: u32 = 30;
 const INTERACT_ANIMATION_SECS: f32 = 0.7;
-const TURN_SMOOTHING: f32 = 18.0;
 
 /// Which area the party has been spawned into.
 #[derive(Resource, Debug, Default)]
 pub struct PartySpawnState {
     /// Area whose party and interactables are ready.
     pub spawned_area: Option<ContentId>,
+    /// Set after a loaded game: the restored party stays and only its avatars
+    /// are spawned again. Cleared once the area is set up.
+    pub keep_party: bool,
     waited_frames: u32,
+    rules_loaded: bool,
 }
 
 /// Remaining seconds of a one-shot interaction animation.
@@ -120,6 +130,40 @@ fn spawn_avatar(
     }
 }
 
+/// Hands the area's waypoints and triggers to the simulation, with outdoor
+/// waypoints standing on the terrain.
+fn set_area_markers(
+    simulation: &mut Simulation,
+    area: &AreaDefinition,
+    sampler: Option<&TerrainSampler>,
+) {
+    let waypoints = area
+        .waypoints
+        .iter()
+        .map(|w| {
+            let mut position = w.position;
+            if let Some(sampler) = sampler {
+                position.0[1] = sampler.sample_height(position.x(), position.z());
+            }
+            let marker = SimWaypoint {
+                position,
+                yaw_rad: w.yaw_deg.to_radians(),
+            };
+            (w.id.clone(), marker)
+        })
+        .collect();
+    let triggers = area
+        .triggers
+        .iter()
+        .map(|t| SimTrigger {
+            id: t.id.clone(),
+            position: t.position,
+            shape: t.shape.clone(),
+        })
+        .collect();
+    simulation.set_area_markers(waypoints, triggers);
+}
+
 /// Spawns the party and registers interactables once a newly loaded area is ready.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn setup_area_session(
@@ -129,8 +173,7 @@ fn setup_area_session(
     mut session: ResMut<GameSession>,
     mut log: ResMut<GameLog>,
     mut camera: ResMut<CameraState>,
-    terrain: Option<Res<ActiveTerrainState>>,
-    spatial: Option<SpatialQuery>,
+    host: HostWorld,
     model_db: Res<ModelDatabaseResource>,
     asset_server: Option<Res<AssetServer>>,
     mut glb_cache: ResMut<GlbHandleCache>,
@@ -151,31 +194,52 @@ fn setup_area_session(
         return;
     };
 
-    let sampler = terrain.as_ref().and_then(|t| t.sampler.clone());
+    let sampler = host.sampler();
     let (mut spawn, yaw) = party_spawn_point(&waypoints);
     if let Some(sampler) = &sampler {
         spawn.y = sampler.sample_height(spawn.x, spawn.z);
     }
-    let spatial = spatial.as_ref();
-    let world = ClientMovementWorld {
-        sampler: sampler.as_deref(),
-        spatial,
-    };
 
     // Indoors, wait until the floor under the spawn point can be queried.
     if sampler.is_none()
-        && spatial.is_some()
-        && world.ground_height(spawn.x, spawn.z, spawn.y).is_none()
+        && host.has_physics()
+        && host.with_world(|world| world.ground_height(spawn.x, spawn.z, spawn.y).is_none())
         && state.waited_frames < MAX_PHYSICS_WAIT_FRAMES
     {
         state.waited_frames += 1;
         return;
     }
 
+    if !state.rules_loaded {
+        // Classes, items, spells, and monsters must be known before the party spawns.
+        session.0.set_rules(campaign.database.rules.clone());
+        state.rules_loaded = true;
+    }
     session.0.clear_area();
     let spawn_pos = WorldPos::from_xyz(spawn.x, spawn.y, spawn.z);
-    match &campaign.database.party {
-        Some(definition) => match session.0.spawn_party(definition, spawn_pos, yaw, &world) {
+    match (&campaign.database.party, state.keep_party) {
+        (_, true) => {
+            // A loaded game: keep the restored party and only bring back its avatars.
+            if let Some(party) = session.0.party().cloned() {
+                for (slot, member) in party.members().iter().enumerate() {
+                    spawn_avatar(
+                        &mut commands,
+                        &area_id,
+                        slot,
+                        member,
+                        &model_db,
+                        asset_server.as_deref(),
+                        &mut glb_cache,
+                    );
+                }
+            }
+        }
+        (Some(definition), false) => match host.with_world(|world| {
+            session
+                .0
+                .spawn_party(definition, spawn_pos, yaw, world)
+                .cloned()
+        }) {
             Ok(party) => {
                 for (slot, member) in party.members().iter().enumerate() {
                     spawn_avatar(
@@ -191,7 +255,7 @@ fn setup_area_session(
             }
             Err(err) => error!("Failed to spawn party: {err}"),
         },
-        None => warn!("Campaign has no data/party.ron; no party to control"),
+        (None, false) => warn!("Campaign has no data/party.ron; no party to control"),
     }
 
     let default_radius = campaign.database.config.controls.interaction_radius_m;
@@ -200,7 +264,8 @@ fn setup_area_session(
                         kind: InteractableKind,
                         model_id: &ContentId,
                         radius: Option<f32>,
-                        transform: &Transform| {
+                        transform: &Transform|
+     -> EntityUid {
         let half_extents = model_db
             .0
             .get(model_id)
@@ -222,10 +287,12 @@ fn setup_area_session(
             kind,
             half_extents,
         });
+        uid
     };
+    let mut spawned_actors = Vec::new();
     for (entity, actor, transform) in &actors {
         if let Some(def) = area.actors.iter().find(|a| a.id == actor.actor_id) {
-            register(
+            let uid = register(
                 entity,
                 &def.name,
                 def.kind.into(),
@@ -233,11 +300,13 @@ fn setup_area_session(
                 None,
                 transform,
             );
+            spawned_actors.push((entity, uid, def, *transform));
         }
     }
+    let mut spawned_doors = Vec::new();
     for (entity, prop, transform) in &props {
         if let Some(def) = area.interactables.iter().find(|d| d.id == prop.def_id) {
-            register(
+            let uid = register(
                 entity,
                 &def.name,
                 def.kind.into(),
@@ -245,66 +314,64 @@ fn setup_area_session(
                 def.interaction_radius_m,
                 transform,
             );
+            if def.kind == PropKind::Door {
+                let half_width = model_db
+                    .0
+                    .get(&def.model_id)
+                    .and_then(|m| spec_half_extents(&m.collider))
+                    .map_or(0.5, |h| h.x);
+                spawned_doors.push((entity, uid, def, *transform, half_width));
+            }
         }
     }
+
+    // The simulation wants doors, then actors, then markers.
+    for (entity, uid, def, closed, half_width) in spawned_doors {
+        session.0.register_door(
+            uid,
+            DoorState {
+                open: def.starts_open,
+                locked: def.locked,
+            },
+        );
+        let panel = DoorPanel { closed };
+        commands.entity(entity).insert(panel);
+        if def.starts_open {
+            set_door_open(&mut commands, entity, panel, half_width, true);
+        }
+    }
+    for (entity, uid, def, transform) in spawned_actors {
+        session.0.register_actor(
+            uid,
+            ActorSpawn {
+                kind: def.kind,
+                position: WorldPos(transform.translation.to_array()),
+                yaw_rad: def.yaw_deg.to_radians(),
+                profile: def.ai_profile.clone(),
+                route: def.waypoints.clone(),
+                triggers: def.triggers.clone(),
+            },
+        );
+        if def.kind == acrux_domain::interaction::ActorKind::Monster
+            && let Some(monster_id) = &def.definition_id
+            && !session.0.bind_monster(uid, monster_id.clone())
+        {
+            warn!(
+                "Monster '{}' uses unknown definition '{monster_id}'",
+                def.name
+            );
+        }
+        commands
+            .entity(entity)
+            .insert(AuthoredIdle(def.initial_animation));
+    }
+    set_area_markers(&mut session.0, area, sampler.as_deref());
 
     camera.focus = spawn;
     log.push(format!("You enter {}.", area.name));
     state.spawned_area = Some(area_id);
+    state.keep_party = false;
     state.waited_frames = 0;
-}
-
-fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEvent) {
-    let member_name = |uid: EntityUid| {
-        session
-            .0
-            .party()
-            .and_then(|p| p.member(uid))
-            .map_or_else(|| "Someone".to_string(), |m| m.name.clone())
-    };
-    match event {
-        GameEvent::LeadChanged { entity_uid } => {
-            log.push(format!("{} takes the lead.", member_name(*entity_uid)));
-        }
-        GameEvent::Interacted {
-            actor_uid,
-            kind,
-            name,
-            ..
-        } => log.push(format!(
-            "{}: {} {name}.",
-            member_name(*actor_uid),
-            kind.verb()
-        )),
-        GameEvent::InteractionQueued {
-            actor_uid,
-            target_uid,
-        } => {
-            if let Some(target) = session.0.interactable(*target_uid) {
-                log.push(format!(
-                    "{} approaches {}.",
-                    member_name(*actor_uid),
-                    target.name
-                ));
-            }
-        }
-        GameEvent::MovementBlocked { entity_uid } => {
-            log.push(format!("{} cannot get there.", member_name(*entity_uid)));
-        }
-        GameEvent::CommandRejected { reason } => log.push(format!("Cannot do that: {reason}.")),
-        GameEvent::AreaLoaded { .. }
-        | GameEvent::EntityMoved { .. }
-        | GameEvent::MoveOrdered { .. }
-        | GameEvent::InteractionCancelled { .. }
-        | GameEvent::FormationChanged { .. }
-        | GameEvent::FollowModeChanged { .. }
-        | GameEvent::MemberHoldChanged { .. }
-        | GameEvent::DoorStateChanged { .. }
-        | GameEvent::DoorLocked { .. }
-        | GameEvent::AlertChanged { .. }
-        | GameEvent::TriggerEntered { .. }
-        | GameEvent::CompanionCaughtUp { .. } => {}
-    }
 }
 
 /// Applies queued [`SimCommand`]s, advances the simulation, and publishes events.
@@ -315,28 +382,25 @@ fn run_simulation(
     mut outgoing: MessageWriter<SimEvent>,
     mut session: ResMut<GameSession>,
     mut log: ResMut<GameLog>,
-    terrain: Option<Res<ActiveTerrainState>>,
-    spatial: Option<SpatialQuery>,
+    host: HostWorld,
 ) {
-    let sampler = terrain.as_ref().and_then(|t| t.sampler.clone());
-    let world = ClientMovementWorld {
-        sampler: sampler.as_deref(),
-        spatial: spatial.as_ref(),
-    };
     let advance = GameCommand::Advance {
         delta_secs: time.delta_secs(),
     };
-    for command in incoming.read().map(|c| c.0.clone()).chain([advance]) {
-        for event in session.0.step_with_world(command, &world) {
-            log_event(&mut log, &session, &event);
-            outgoing.write(SimEvent(event));
+    host.with_world(|world| {
+        for command in incoming.read().map(|c| c.0.clone()).chain([advance]) {
+            for event in session.0.step_with_world(command, world) {
+                log_event(&mut log, &session, &event);
+                outgoing.write(SimEvent(event));
+            }
         }
-    }
+    });
 }
 
 fn sync_avatars(
     time: Res<Time>,
     session: Res<GameSession>,
+    settings: Res<ClientSettings>,
     mut events: MessageReader<SimEvent>,
     mut commands: Commands,
     mut avatars: Query<(
@@ -378,7 +442,13 @@ fn sync_avatars(
             animation.request(AnimationAction::Interact, 0.1);
             continue;
         }
-        let moving = session.0.is_moving(avatar.uid);
+        let gait = gait_animation(
+            session.0.speed_of(avatar.uid),
+            settings.0.controls.walk_speed_mps,
+            settings.0.controls.run_speed_mps,
+            AnimationAction::Idle,
+        );
+        let moving = gait.0 != AnimationAction::Idle;
         if let Some(mut timer) = timer {
             timer.0 -= time.delta_secs();
             if timer.0 > 0.0 && !moving {
@@ -386,14 +456,7 @@ fn sync_avatars(
             }
             commands.entity(entity).remove::<InteractingTimer>();
         }
-        let action = match (moving, session.0.is_running()) {
-            (false, _) => AnimationAction::Idle,
-            (true, true) => AnimationAction::Run,
-            (true, false) => AnimationAction::Walk,
-        };
-        if animation.desired != action {
-            animation.request(action, 0.2);
-        }
+        apply_animation(&mut animation, gait);
     }
 }
 
@@ -433,7 +496,10 @@ impl Plugin for PartyPlugin {
                     (setup_area_session, run_simulation)
                         .chain()
                         .in_set(AcruxSet::Simulate),
-                    (sync_avatars, sync_world_focus).in_set(AcruxSet::Sync),
+                    (sync_crowd_agents, sync_avatars, sync_actors)
+                        .chain()
+                        .in_set(AcruxSet::Sync),
+                    (apply_door_events, sync_world_focus).in_set(AcruxSet::Sync),
                 ),
             );
     }

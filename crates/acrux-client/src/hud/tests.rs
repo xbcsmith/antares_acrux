@@ -42,6 +42,11 @@ fn definition(count: usize) -> PartyDefinition {
                 portrait_color: [0.2, 0.4, 0.6],
                 equipment: Default::default(),
                 stealth_modifier: 0,
+                class_id: None,
+                race_id: None,
+                stats: None,
+                starting_items: Vec::new(),
+                known_spells: Vec::new(),
             }
         })
         .collect();

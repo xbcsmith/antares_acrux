@@ -1,0 +1,31 @@
+[
+    (
+        id: "goblin", name: "Goblin", model_id: "monster_goblin", level: 1,
+        max_hp: 14, armor_class: 13,
+        stats: (might: 9, speed: 14, accuracy: 12),
+        attacks: [
+            (name: "Scimitar", damage: (count: 1, sides: 6, bonus: 1), attack_bonus: 3),
+            (name: "Shortbow", damage: (count: 1, sides: 6, bonus: 0), attack_bonus: 3,
+                ranged: true, range_m: 18.0),
+        ],
+        height_m: 1.2, radius_m: 0.35,
+        flee_below_percent: 20,
+        loot: (gold: (2, 12), items: [(item_id: "iron_longsword", chance_percent: 10)],
+            experience: 50),
+    ),
+    (
+        id: "wight", name: "Wight", model_id: "monster_wight", level: 4,
+        max_hp: 45, armor_class: 14, undead: true, magic_resistance: 10,
+        stats: (might: 15, speed: 12),
+        resistances: (cold: 50, poison: 100),
+        immune_conditions: ["poisoned"],
+        attacks: [
+            (name: "Grave Blade", damage: (count: 1, sides: 8, bonus: 2), attack_bonus: 4,
+                reach_m: 1.5),
+            (name: "Chill Breath", damage: (count: 2, sides: 6, bonus: 0), damage_type: Cold,
+                ranged: true, range_m: 4.5, aoe_shape: Some(Cone(length_m: 4.5, angle_deg: 60.0)),
+                on_hit: Some((condition_id: "slowed", chance_percent: 50)), cooldown_rounds: 3),
+        ],
+        loot: (gold: (20, 60), gems: (0, 2), experience: 250),
+    ),
+]

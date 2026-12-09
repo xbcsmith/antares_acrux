@@ -1,0 +1,12 @@
+[
+    (id: "simple_weapon", name: "Simple Weapons", category: Weapon),
+    (id: "martial_melee", name: "Martial Melee Weapons", category: Weapon),
+    (id: "martial_ranged", name: "Martial Ranged Weapons", category: Weapon),
+    (id: "blunt_weapon", name: "Blunt Weapons", category: Weapon),
+    (id: "light_armor", name: "Light Armor", category: Armor),
+    (id: "medium_armor", name: "Medium Armor", category: Armor),
+    (id: "heavy_armor", name: "Heavy Armor", category: Armor),
+    (id: "shield", name: "Shields", category: Shield),
+    (id: "arcane_item", name: "Arcane Items", category: MagicItem),
+    (id: "divine_item", name: "Divine Items", category: MagicItem),
+]

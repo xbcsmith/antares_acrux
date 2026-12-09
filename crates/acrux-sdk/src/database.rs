@@ -8,6 +8,7 @@ use acrux_domain::audio::{AudioManifest, AudioManifestError};
 use acrux_domain::campaign::{CampaignConfigError, CampaignMetadata, GameConfig};
 use acrux_domain::models::{ModelDatabase, ModelDatabaseError};
 use acrux_domain::party::{PartyDefinition, PartyError};
+use acrux_domain::rules::{RulesContent, RulesContentError};
 use acrux_domain::types::ContentId;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,9 @@ pub enum DatabaseError {
     /// Failed to load `data/audio.ron`.
     #[error("Failed to load data/audio.ron: {0}")]
     Audio(#[source] Box<AudioManifestError>),
+    /// Failed to load a rules database from `data/`.
+    #[error("Failed to load rules content: {0}")]
+    Rules(#[source] Box<RulesContentError>),
     /// Failed to enumerate `data/areas/`.
     #[error("Failed to read areas directory '{path}': {source}")]
     AreasDirIo {
@@ -74,6 +78,8 @@ pub struct ContentDatabase {
     pub party: Option<PartyDefinition>,
     /// Audio clips from `data/audio.ron` (empty when absent).
     pub audio: AudioManifest,
+    /// Rules databases from `data/` (classes, items, spells, monsters, quests, ...).
+    pub rules: RulesContent,
 }
 
 impl ContentDatabase {
@@ -136,6 +142,9 @@ impl ContentDatabase {
             AudioManifest::default()
         };
 
+        let rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
+            .map_err(|e| DatabaseError::Rules(Box::new(e)))?;
+
         let areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
 
         Ok(Self {
@@ -146,6 +155,7 @@ impl ContentDatabase {
             areas,
             party,
             audio,
+            rules,
         })
     }
 

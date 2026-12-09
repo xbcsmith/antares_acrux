@@ -124,7 +124,22 @@ pub fn drive_avatar_animation_transitions(
     mut avatars: Query<(Entity, &AvatarRig, &mut AvatarAnimationState)>,
 ) {
     for (avatar_entity, rig, mut state) in &mut avatars {
-        if !rig.graph_built || state.active == Some(state.desired) {
+        if !rig.graph_built {
+            continue;
+        }
+        if state.active == Some(state.desired) {
+            // Ground speed changes while the same gait keeps playing.
+            if let Some(&node_idx) = rig.node_indices.get(&state.desired)
+                && let Some(player_entity) =
+                    find_descendant(avatar_entity, &children_q, |e| players.contains(e))
+                && let Ok((mut player, _)) = players.get_mut(player_entity)
+                && player
+                    .animation(node_idx)
+                    .is_some_and(|a| (a.speed() - state.playback_rate).abs() > 0.01)
+                && let Some(active) = player.animation_mut(node_idx)
+            {
+                active.set_speed(state.playback_rate);
+            }
             continue;
         }
         let Some(&node_idx) = rig.node_indices.get(&state.desired) else {
@@ -138,6 +153,7 @@ pub fn drive_avatar_animation_transitions(
         if let Ok((mut player, mut transitions)) = players.get_mut(player_entity) {
             let duration = Duration::from_secs_f32(state.blend_secs.max(0.0));
             let active_anim = transitions.play(&mut player, node_idx, duration);
+            active_anim.set_speed(state.playback_rate);
             if state.looping {
                 active_anim.repeat();
             }

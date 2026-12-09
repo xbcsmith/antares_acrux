@@ -1,0 +1,11 @@
+[
+    (id: "human", name: "Human"),
+    (id: "elf", name: "Elf", stat_modifiers: {Accuracy: 2, Endurance: -1},
+     proficiencies: ["martial_melee", "martial_ranged"],
+     skill_grants: [(skill_id: "perception", flat_bonus: 2)]),
+    (id: "dwarf", name: "Dwarf", stat_modifiers: {Endurance: 2, Speed: -1},
+     resistances: (poison: 25), movement_m: 7.5),
+    (id: "halfling", name: "Halfling", stat_modifiers: {Luck: 2, Might: -2},
+     movement_m: 7.5, incompatible_item_tags: ["large_weapon"],
+     skill_grants: [(skill_id: "stealth", flat_bonus: 2)]),
+]

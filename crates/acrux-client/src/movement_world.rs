@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! [`MovementWorld`] backed by the terrain sampler and `avian3d` spatial queries.
+//! [`MovementWorld`] backed by the terrain sampler, `avian3d` spatial queries,
+//! and the live navigation mesh.
 
 use crate::session::WorldLayer;
-use acrux_domain::types::WorldPos;
-use acrux_sim::MovementWorld;
+use acrux_domain::types::{EntityUid, WorldPos};
+use acrux_sim::{MovementWorld, PathOutcome};
 use acrux_terrain::TerrainSampler;
 use avian3d::prelude::{Collider, ShapeCastConfig, SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::*;
@@ -15,7 +16,23 @@ pub const MAX_STEP_HEIGHT_M: f32 = 0.45;
 const BODY_RADIUS_M: f32 = 0.3;
 const CHEST_HEIGHT_M: f32 = 0.9;
 
-/// Ground and obstacle queries for party movement.
+/// Navigation mesh and crowd steering answers, as the client sees them.
+///
+/// [`crate::navigation::LiveNavigation`] implements it over `acrux-nav`.
+pub trait NavSource {
+    /// Whether the area's mesh has finished its first bake.
+    fn has_settled(&self) -> bool;
+    /// Whether the tile under `point` has been baked.
+    fn covers(&self, point: WorldPos) -> bool;
+    /// Nearest walkable point near `point`.
+    fn project(&self, point: WorldPos) -> Option<WorldPos>;
+    /// Waypoints from `from` to `to`, or `None` when no route connects them.
+    fn find_path(&self, from: WorldPos, to: WorldPos) -> Option<Vec<WorldPos>>;
+    /// Crowd-avoidance velocity of a moving agent.
+    fn steering(&self, uid: EntityUid) -> Option<[f32; 3]>;
+}
+
+/// Ground, obstacle, navigation, and sight queries for the simulation.
 ///
 /// Outdoors the ground comes from the deterministic terrain sampler, so members
 /// outside the streamed chunks still follow the hills. Indoors it comes from a
@@ -25,6 +42,8 @@ pub struct ClientMovementWorld<'a, 'w, 's> {
     pub sampler: Option<&'a TerrainSampler>,
     /// Physics queries, `None` when physics is not running (headless tests).
     pub spatial: Option<&'a SpatialQuery<'w, 's>>,
+    /// Navigation mesh, `None` without `acrux-nav`'s plugins.
+    pub nav: Option<&'a dyn NavSource>,
 }
 
 impl ClientMovementWorld<'_, '_, '_> {
@@ -36,7 +55,7 @@ impl ClientMovementWorld<'_, '_, '_> {
     /// use acrux_client::movement_world::ClientMovementWorld;
     ///
     /// // With neither terrain nor physics the character keeps its height.
-    /// let world = ClientMovementWorld { sampler: None, spatial: None };
+    /// let world = ClientMovementWorld { sampler: None, spatial: None, nav: None };
     /// assert_eq!(world.ground_height(4.0, -2.0, 3.0), Some(3.0));
     /// ```
     #[must_use]
@@ -98,6 +117,50 @@ impl MovementWorld for ClientMovementWorld<'_, '_, '_> {
         }
         Some(WorldPos::from_xyz(to_x, y, to_z))
     }
+
+    fn navigation_ready(&self) -> bool {
+        self.nav.is_none_or(NavSource::has_settled)
+    }
+
+    fn find_path(&self, from: WorldPos, to: WorldPos) -> PathOutcome {
+        match self.nav {
+            Some(nav) if nav.covers(from) && nav.covers(to) => nav
+                .find_path(from, to)
+                .map_or(PathOutcome::Unreachable, PathOutcome::Path),
+            _ => PathOutcome::NoNavigation,
+        }
+    }
+
+    fn project_to_nav(&self, point: WorldPos) -> Option<WorldPos> {
+        match self.nav {
+            Some(nav) if nav.covers(point) => nav.project(point),
+            _ => Some(point),
+        }
+    }
+
+    fn has_line_of_sight(&self, from_eye: WorldPos, to_eye: WorldPos) -> bool {
+        let Some(spatial) = self.spatial else {
+            return true;
+        };
+        let from = Vec3::from_array(from_eye.to_array());
+        let delta = Vec3::from_array(to_eye.to_array()) - from;
+        let Ok(direction) = Dir3::new(delta) else {
+            return true;
+        };
+        spatial
+            .cast_ray(
+                from,
+                direction,
+                delta.length(),
+                true,
+                &SpatialQueryFilter::from_mask(WorldLayer::World),
+            )
+            .is_none()
+    }
+
+    fn steering_velocity(&self, uid: EntityUid) -> Option<[f32; 3]> {
+        self.nav?.steering(uid)
+    }
 }
 
 #[cfg(test)]
@@ -109,8 +172,49 @@ mod tests {
         let world = ClientMovementWorld {
             sampler: None,
             spatial: None,
+            nav: None,
         };
         let next = world.resolve_step(WorldPos::from_xyz(0.0, 3.0, 0.0), 1.0, 2.0);
         assert_eq!(next, Some(WorldPos::from_xyz(1.0, 3.0, 2.0)));
+    }
+
+    /// Baked for `x < 10`, with walkable ground only where `x < 5`.
+    struct HalfBaked;
+
+    impl NavSource for HalfBaked {
+        fn has_settled(&self) -> bool {
+            true
+        }
+        fn covers(&self, point: WorldPos) -> bool {
+            point.x() < 10.0
+        }
+        fn project(&self, point: WorldPos) -> Option<WorldPos> {
+            (point.x() < 5.0).then_some(point)
+        }
+        fn find_path(&self, _from: WorldPos, to: WorldPos) -> Option<Vec<WorldPos>> {
+            (to.x() < 5.0).then(|| vec![to])
+        }
+        fn steering(&self, _uid: EntityUid) -> Option<[f32; 3]> {
+            None
+        }
+    }
+
+    #[test]
+    fn test_navigation_answers_depend_on_baked_coverage() {
+        let world = ClientMovementWorld {
+            sampler: None,
+            spatial: None,
+            nav: Some(&HalfBaked),
+        };
+        let at = |x| WorldPos::from_xyz(x, 0.0, 0.0);
+        let cases = [
+            (1.0, PathOutcome::Path(vec![at(1.0)]), Some(at(1.0))),
+            (7.0, PathOutcome::Unreachable, None),
+            (20.0, PathOutcome::NoNavigation, Some(at(20.0))),
+        ];
+        for (x, path, projected) in cases {
+            assert_eq!(world.find_path(WorldPos::ZERO, at(x)), path, "x {x}");
+            assert_eq!(world.project_to_nav(at(x)), projected, "x {x}");
+        }
     }
 }

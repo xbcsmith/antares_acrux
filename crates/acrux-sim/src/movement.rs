@@ -6,6 +6,16 @@
 use acrux_domain::types::{EntityUid, WorldPos};
 
 /// Result of asking the host for a walkable route.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::types::WorldPos;
+/// use acrux_sim::{FlatGround, MovementWorld, PathOutcome};
+///
+/// let route = FlatGround.find_path(WorldPos::ZERO, WorldPos::ZERO);
+/// assert_eq!(route, PathOutcome::NoNavigation);
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathOutcome {
     /// Waypoints to visit in order, ending at the destination (start excluded).
@@ -46,6 +56,26 @@ pub trait MovementWorld {
     /// Whether nothing solid blocks the segment between two eye positions.
     fn has_line_of_sight(&self, _from_eye: WorldPos, _to_eye: WorldPos) -> bool {
         true
+    }
+
+    /// How much cover a target body gives against an observer's eye.
+    ///
+    /// The default casts eight rays through [`MovementWorld::has_line_of_sight`]
+    /// at the target's silhouette; a host with a physics engine can override it.
+    fn cover_level(
+        &self,
+        observer_eye: WorldPos,
+        target_feet: WorldPos,
+        radius_m: f32,
+        height_m: f32,
+    ) -> acrux_domain::combat::cover::CoverLevel {
+        use acrux_domain::combat::cover::{CoverLevel, cover_sample_points};
+        let points = cover_sample_points(observer_eye, target_feet, radius_m, height_m);
+        let visible = points
+            .iter()
+            .filter(|point| self.has_line_of_sight(observer_eye, **point))
+            .count();
+        CoverLevel::from_visibility(visible, points.len())
     }
 
     /// Crowd-avoidance velocity (m/s) for an agent, when a steering system is
@@ -97,21 +127,6 @@ pub(crate) fn step_toward(
 }
 
 const MOVEMENT_SUBSTEP_M: f32 = 0.2;
-
-/// Offsets `(right, back)` in meters of each companion slot relative to the lead.
-const COMPANION_SLOTS: [(f32, f32); 5] =
-    [(-1.0, 1.4), (1.0, 1.4), (-1.0, 2.8), (1.0, 2.8), (0.0, 3.8)];
-
-/// World `(x, z)` of companion slot `index` behind `origin` facing `yaw_rad`.
-pub(crate) fn slot_position(origin: WorldPos, yaw_rad: f32, index: usize) -> (f32, f32) {
-    let (right, back) = COMPANION_SLOTS[index % COMPANION_SLOTS.len()];
-    let (sin, cos) = yaw_rad.sin_cos();
-    // Forward is (sin, cos); the character's right is (-cos, sin).
-    (
-        origin.x() - cos * right - sin * back,
-        origin.z() + sin * right - cos * back,
-    )
-}
 
 /// Moves up to `distance` in short sub-steps so thin walls cannot be skipped.
 pub(crate) fn walk(

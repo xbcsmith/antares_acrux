@@ -258,3 +258,251 @@ Bindings are configurable in the `controls` section of `config.ron`.
 - Walls are not collision-checked on the Isometric end of a camera transition.
 - Bevy's audio decoder panics on a corrupt audio file; validation checks the
   path and extension, not the file contents.
+
+---
+
+## Phase 3: 3D NavMesh, Crowd Steering, Formations, and Wandering AI
+
+### 1. Navigation (`crates/acrux-nav`)
+
+- **Engine-independent core**: `bake.rs` and `mesh.rs` bake tiled Recast
+  navmeshes through `rerecast` from a [`NavGeometry`] (meshes, cuboids,
+  cylinders, heightfields), using the plan's agent parameters in `config.rs`
+  (`agent_radius = 0.4 m`, `agent_height = 1.8 m`, `max_slope_deg = 42.0`,
+  `walkable_climb = 0.45 m`). Neighboring tiles are stitched so seams share
+  identical vertices. [`NavWorld`] answers projection and path queries.
+  `locomotion.rs` turns speed into a walk/run animation blend.
+- **`navmesh.rs`** ([`NavMeshPlugin`]): with the `engine` feature, bakes tiles
+  from static `avian3d` colliders through `bevy_rerecast` and `avian_rerecast`.
+  Each frame it compares colliders with what was last baked and re-bakes only
+  the tiles a changed collider touches. Opening a door means inserting
+  [`ExcludeColliderFromNavmesh`] on its collider, which re-bakes one tile.
+- **`steering.rs`** ([`NavSteeringPlugin`]): drives `bevy_landmass`
+  `Archipelago3d` agents for collision-free desired velocities and local
+  avoidance, and exposes [`NavQueries`] (`project`, `find_path`) to the host.
+- **`formation.rs`**: `Column2x3`, `Wedge`, `Box`, and `Spread` slots relative
+  to the lead's position and velocity, projected onto the nearest walkable point
+  (a blocked slot collapses to the anchor). The enums `FormationKind` and
+  `PartyFollowMode` (`FollowAll`, `HoldSelected`, `SoloLeader`) live in
+  `acrux-domain::formation`.
+
+### 2. Simulation (`crates/acrux-sim`)
+
+- `ai/`: [`AiProfile`] (in `acrux-domain::ai`) with `Idle`, `Wander`, `Patrol`
+  (`Loop`, `PingPong`, `Once`), `Schedule` by `TimeOfDay`, and `Perception`.
+  Perception uses a sight cone, range, hearing, a line-of-sight check from the
+  host, and `SkillResolver::perception_beats_stealth` to move an actor through
+  `Unaware`, `Suspicious`, and `Hostile`. Wander points come from the seeded
+  `ChaCha8Rng`, so runs are deterministic.
+- `route.rs` and `orders.rs`: `MovePartyTo`, steering, and
+  approach-then-interact follow paths from the host's `MovementWorld::find_path`
+  (NavMesh-backed in the client). A route that makes no progress for `2.0 s` is
+  re-planned (at most twice). A follower stranded more than `25.0 m` from the
+  lead is moved to a safe slot near the lead, only when it is following and the
+  party is not in combat (`Simulation::in_combat()`).
+- `GameCommand::SetFormation`, `SetFollowMode`, and `SetMemberHold` implement
+  the group and ungroup toggles.
+
+### 3. Content and Validation
+
+- `areas.rs`: actors carry `ai_profile`, `waypoints`, and `triggers`; areas
+  carry `waypoints` and `triggers`.
+- `acrux-sdk`: `validation_ai.rs` checks AI data, and `validation_navmesh.rs`
+  and `validation_nav_geometry.rs` bake each area and warn when patrol
+  waypoints, party spawn, or quest markers sit off the NavMesh or cannot be
+  reached.
+
+### 4. Verification
+
+- `crates/acrux-nav/tests/pathing.rs`: paths over a ramp (slope limit), stairs
+  (step height), a doorway open versus closed, and across every tile seam on
+  hills. `tests/pipeline.rs`: opening a door re-bakes only its tile and changes
+  paths; two crowds walking head-on avoid each other.
+- Unit tests cover formation slots, `Wander` radius bounds, `Patrol` cursor
+  progression per route mode, schedule transitions across midnight, and the
+  sight cone, line of sight, and hearing.
+- `simulation_tests.rs`: movement, approach-then-interact, follow modes,
+  formation regrouping, and the stuck-companion table. The table has a row that
+  proves a stranded follower is not teleported while a hostile monster is aware
+  of the party.
+- `crates/acrux-client/tests/phase3_integration.rs`: ambient actors travel
+  without entering walls, companions follow the lead around an obstacle, and
+  doors gate navigation until opened.
+
+### 5. Known Limitations
+
+- Phase 3 was finished across two working sessions. The audit in the second
+  session found the code and tests above complete; the only change was adding
+  the in-combat row to the stuck-companion test.
+- Wall clipping and smooth companion following were checked by headless
+  integration tests only. They have not been watched in a windowed run.
+- `cargo clippy --all-targets --all-features -- -D warnings` was clean for
+  `acrux-nav`, `acrux-sim`, `acrux-domain`, and `acrux-sdk`. It reported three
+  errors in `acrux-client` (`headless.rs` and `hud/portraits.rs`) that came from
+  concurrent Phase 4 client work, not from Phase 3 code.
+
+---
+
+## Phase 0 Groundwork Completed Alongside Phase 4
+
+Phase 4 needs items, spells, monsters, conditions, inventory, merchants,
+leveling and save/load, which the Phase 2 notes listed as outstanding. They were
+ported from Antares as condensed, engine-independent modules in `acrux-domain`,
+each under about 700 lines and with no `bevy` dependency. All content is keyed
+by `ContentId`, and all runtime instances by `EntityUid`.
+
+### 1. Domain Modules (`crates/acrux-domain/src`)
+
+- **Foundation**: `stats.rs` (`AttributePair`, `AttributePair16`, `Stats`,
+  `Resistances`, `DamageType`), `inventory.rs` (64-slot `Inventory`, 7-slot
+  `Equipment`), and `tactics.rs` (`ActionCost`, `AoeShape`, reach and movement
+  constants).
+- **Characters**: `character.rs` (`CharacterSheet`), `roster.rs` (18 slots,
+  party, inn and map locations), `classes.rs`, `races.rs` (with per-race
+  `movement_m`), `proficiency.rs` (class and race union), `levels.rs`,
+  `progression.rs` (`Auto` and `NpcTrainer` leveling), `skills.rs`,
+  `skill_resolver.rs`, and `skill_checks.rs` (`PartySkillScope`).
+- **Items and economy**: `items/` (types, database, equipment validation,
+  consumables), `transactions.rs`, `npc.rs` (merchant, inn, temple and trainer
+  roles, stock templates, `MerchantState`), and `resources.rs` (rest, food,
+  light).
+- **Magic and combat rules**: `magic/`, `conditions.rs`, and `combat/` (see
+  Phase 4 below).
+- **Story**: `quest.rs` (3D `ReachLocation` objectives), `dialogue.rs`, and
+  `reputation.rs` (`ReputationStore`, `GlobalFlags`).
+- **Integration**: `rules.rs` (`RulesContent`, which loads every database that
+  is present in a campaign `data/` directory). `party::Character` now carries an
+  optional `CharacterSheet` and its `ActiveCondition`s, attached by
+  `Party::attach_sheets` when a member names a class and race in `party.ron`.
+
+### 2. Protocol, Simulation, and Save/Load
+
+- `GameCommand` and `GameEvent` gained `Combat`, `Economy`, and `Save` variants
+  backed by `acrux-protocol/src/{combat,economy,save,snapshot}.rs`.
+- `acrux-sim` holds `RulesContent` (`Simulation::set_rules`) and an economy
+  module: equip, use, drop, transfer, containers, merchants, services, training,
+  spell learning, resting, and out-of-combat casting.
+- `SaveGameManager` writes versioned RON snapshots (`GameSnapshot`) atomically,
+  validates slot names with the path-security guards, and restores the
+  `ChaCha8Rng` word position so the random stream continues unchanged after a
+  load.
+
+### 3. SDK and Tooling
+
+- `ContentDatabase::load_campaign` loads `RulesContent`. The `Validator` checks
+  cross-references among classes, races, items, spells, monsters, NPCs, quests,
+  dialogues, party members, and area actors, plus the Phase 4.3 tactical fields.
+- `CampaignPackager` (`.tar.gz` with a SHA-256 manifest and hardened install)
+  and the `acrux-cli campaign package` and `campaign install` commands.
+- `data/test_campaign/data/` now has all rules files, and the party members have
+  classes, races, and starting items.
+
+### 4. Not Ported or Simplified
+
+- Gems are not modelled, so spells with a `gem_cost` (for example `raise_dead`)
+  cannot be cast; the temple resurrection service covers it.
+- Characters have no alignment, so equip checks treat everyone as Neutral.
+- Skill training (`trainable_skill_ids`) is stored but has no screen or fee.
+- Antares exploration-only spell effects, spell learning from scrolls with class
+  gating, and monster spell selection AI were left out.
+- Nothing yet drives `GlobalFlags`, `QuestLog`, or `ReputationStore` through
+  commands; they are stored and saved only.
+- Faction ids and dialogue quest stage indices are not cross-checked.
+
+---
+
+## Phase 4: Gridless Turn-Based Tactical Combat
+
+### 1. Domain Rules (`crates/acrux-domain/src/combat`)
+
+- `turn.rs`: `TurnResources` with one Action, Bonus Action, and Reaction plus a
+  movement budget (`9.0 m` base, adjusted by race, `Speed`, and conditions), and
+  `Dash` and `Disengage`.
+- `movement.rs`: path cost along a 3D polyline with slope multipliers (steeper
+  than 20 degrees costs `x1.5`, steeper than 32 degrees costs `x2.0`) and
+  truncation at the budget.
+- `opportunity.rs`: Opportunity Attack detection where a mover leaves a
+  hostile's melee reach (`1.5 m`, `3.0 m` for reach weapons). It is skipped when
+  the mover has disengaged or the defender has no Reaction.
+- `cover.rs`: `HalfCover` (`+2`) and `ThreeQuartersCover` (`+5`) from visibility
+  samples, and the `+2` ranged bonus for a `2.5 m` elevation advantage.
+- `aoe.rs`: exact inclusion tests for `Sphere`, `Cone`, `Line`, and `Cylinder`
+  against a creature body.
+- `math.rs`, `dice.rs`, `monster.rs`, `loot.rs`: attack and damage math through
+  a caller-supplied `DiceRoller`, initiative, monster definitions, and loot
+  tables.
+- Weapons, spells, and monster attacks carry `reach_m`, `range_m`,
+  `action_cost`, and `aoe_shape`; the SDK validates them.
+
+### 2. Simulation (`crates/acrux-sim/src/combat`)
+
+- A `CombatEncounter` starts at participants' current positions when a bound
+  monster's alert turns Hostile during `Advance`, or on `CombatCommand::Start`.
+  Roaming monsters that enter perception range later roll initiative and join.
+- Party turns are driven by `CombatCommand` (`Move`, `Dash`, `Disengage`,
+  `Attack`, `CastSpell`, `UseItem`, `EndTurn`, `Flee`). Monster turns use a
+  deterministic AI. All dice come from the simulation's seeded RNG.
+- `MovementWorld::cover_level` has a default ray-based implementation, so
+  existing hosts keep working. `Simulation::preview_move` and `threat_rings`
+  serve the client.
+- Victory awards XP and loot and returns to exploration with HP, SP, inventory,
+  conditions, and positions preserved. Exploration orders are rejected during a
+  fight, and saving or loading is refused while one is active, because the
+  encounter is not part of a snapshot.
+- Monsters take part only when bound to a `monsters.ron` entry with
+  `Simulation::bind_monster`; the client does this from `definition_id`.
+
+### 3. Client (`crates/acrux-client`)
+
+- **`combat/`** (`CombatPlugin`, wrapped by `AcruxPhase4Plugin`): a Catmull-Rom
+  path ribbon coloured for normal move versus `Dash` with the distance in `m` or
+  `ft`, Opportunity Attack markers, threat rings, spell templates for all four
+  shapes, an initiative ribbon, the Action, Bonus, Reaction, and Movement bar,
+  overhead HP and condition plates, floating damage numbers, and a combat log.
+  Combat switches to the Isometric Tactical camera and restores the previous
+  mode afterwards. Controls: click to move or attack, `Z` Dash, `X` Disengage,
+  `Enter` End Turn, `B` Flee, `1` to `9` aim a spell, `Shift` plus a digit uses
+  an item, `Esc` or right click cancels aiming. A spell picked in the spellbook
+  also starts aiming.
+- **`screens/`** (`ScreensPlugin`, `bevy_egui 0.43.1`): Inventory with equipment
+  and character sheet, Merchant, Container, SpellBook, Inn, Temple, Training,
+  Rest, and the Pause, Save, and Load menu. Screens only emit
+  `GameCommand::Economy` and `Save` and refresh from events. `I`, `B`, and `R`
+  are configurable under `controls`. `Esc` closes the top screen, then cancels
+  orders, then opens the Pause menu.
+
+### 4. Verification
+
+- Domain tests cover movement deduction, slope multipliers, Opportunity Attacks
+  versus `Disengage`, cover and elevation, AoE inclusion, and the fixtures.
+- Simulation tests cover the same through a fake `MovementWorld`, a mid-combat
+  join, a hostile monster starting a fight during `Advance`, and the
+  Exploration, Combat, Exploration state-persistence test.
+- Client tests cover the view-models, routing, and headless integration for
+  combat (`phase4_integration.rs`) and the screens (`screens_integration.rs`).
+- The workspace passes `cargo fmt`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` including doctests.
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings, and both areas pass `--headless-verify`.
+- The Phase 3 navigation test now removes monster `definition_id`s, because the
+  crypt wight starts a fight with the party, which is correct behaviour but
+  unrelated to what that test checks.
+
+### 5. Known Limitations
+
+- **Nothing in the client was run in a window.** The ribbon, rings, templates,
+  plates, floating numbers, HUD bars, egui screens, and mouse and keyboard input
+  are covered only by headless tests.
+- Ground decals and the path ribbon are gizmo lines, not textured projected
+  decals.
+- Combat keys are fixed in code; only the screen keys are configurable.
+- Buff spells are reported but not applied in combat, a flee attempt is a single
+  roll for the whole party, and spell targeting cannot pick allies.
+- `phase4_integration.rs` flees and ends turns without asserting that the fight
+  ends, and the Phase 2 interactable test now accepts a combat start as reaching
+  a monster.
+- Container contents reset on load because containers get new ids when
+  registered.
+- A full explore, fight, loot, level-up, shop, rest, save, and load session has
+  not been played end to end; the pieces are tested separately.

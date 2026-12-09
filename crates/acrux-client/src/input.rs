@@ -14,6 +14,7 @@
 //! whenever something lies behind it.
 
 mod click;
+pub(crate) mod formation;
 mod hover;
 mod keyboard;
 mod movement;
@@ -52,6 +53,7 @@ impl Plugin for GameInputPlugin {
                     (
                         keyboard::switch_lead,
                         keyboard::cancel_orders,
+                        formation::party_orders,
                         movement::steer_lead,
                     )
                         .chain()
@@ -60,7 +62,9 @@ impl Plugin for GameInputPlugin {
                         picking::ignore_decorative_meshes,
                         picking::probe_pointer.run_if(resource_exists::<Assets<Mesh>>),
                         hover::update_hover,
-                        click::handle_clicks.run_if(resource_exists::<ButtonInput<MouseButton>>),
+                        click::handle_clicks
+                            .run_if(resource_exists::<ButtonInput<MouseButton>>)
+                            .run_if(crate::combat::not_in_combat),
                     )
                         .chain(),
                 )

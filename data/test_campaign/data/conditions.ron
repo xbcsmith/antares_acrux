@@ -1,0 +1,15 @@
+[
+    (id: "poisoned", name: "Poisoned", description: "Loses hit points each round.",
+        default_duration: Rounds(3),
+        effects: [DamageOverTime(damage: (count: 1, sides: 4, bonus: 0), damage_type: Poison)]),
+    (id: "burning", name: "Burning", default_duration: Rounds(2),
+        effects: [DamageOverTime(damage: (count: 1, sides: 6, bonus: 0), damage_type: Fire)]),
+    (id: "slowed", name: "Slowed", default_duration: Rounds(2),
+        effects: [MovementMultiplier(0.5), ArmorClass(-1)]),
+    (id: "paralyzed", name: "Paralyzed", default_duration: Rounds(1), effects: [Incapacitated]),
+    (id: "silenced", name: "Silenced", default_duration: UntilCombatEnd, effects: [Silenced]),
+    (id: "weakened", name: "Weakened", default_duration: UntilRest,
+        effects: [Attribute(attribute: Might, amount: -3), AttackModifier(-1)]),
+    (id: "regenerating", name: "Regenerating", default_duration: Rounds(3),
+        effects: [HealOverTime((count: 1, sides: 4, bonus: 1))]),
+]

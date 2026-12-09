@@ -113,6 +113,9 @@ pub struct InteractableDef {
     /// Doors only: whether the door is already open when the area loads.
     #[serde(default)]
     pub starts_open: bool,
+    /// Items a container starts with (`items.ron` identifiers).
+    #[serde(default)]
+    pub contents: Vec<ContentId>,
 }
 
 /// Returns `true` when `actor` is close enough to `target` to interact.

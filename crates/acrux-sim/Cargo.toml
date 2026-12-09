@@ -12,10 +12,12 @@ acrux-domain.workspace = true
 acrux-nav.workspace = true
 acrux-protocol.workspace = true
 acrux-script.workspace = true
+chrono.workspace = true
+ron.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-ron.workspace = true
+tempfile.workspace = true

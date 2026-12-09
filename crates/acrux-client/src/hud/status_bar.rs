@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Gold, calendar, area, camera mode, and reach status bar.
+//! Gold, calendar, area, camera mode, reach, and party order status bar.
 
 use super::{ACCENT_COLOR, MUTED_TEXT_COLOR, SCREEN_MARGIN_PX, TEXT_COLOR, label, panel, set_text};
 use crate::area_loader::ActiveCampaign;
-use crate::session::{CameraState, ClientSettings, GameSession};
+use crate::input::formation::{cycle_formation, toggle_group};
+use crate::session::{CameraState, ClientSettings, GameSession, SimCommand};
 use acrux_domain::config::CameraMode;
 use acrux_domain::types::{GameTime, TimeOfDay};
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 
 /// Which value a status bar text shows.
@@ -23,6 +26,29 @@ pub enum StatusField {
     Camera,
     /// Interaction reach in the campaign's display unit.
     Reach,
+    /// Party formation; click to cycle.
+    Formation,
+    /// Follow mode; click to switch between following and walking alone.
+    Follow,
+}
+
+/// Turns presses on the clickable fields into party orders.
+fn on_status_press(
+    mut press: On<PointerPress>,
+    fields: Query<&StatusField>,
+    session: Res<GameSession>,
+    mut commands_out: MessageWriter<SimCommand>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let command = match fields.get(press.entity) {
+        Ok(StatusField::Formation) => cycle_formation(&session.0),
+        Ok(StatusField::Follow) => toggle_group(&session.0),
+        _ => return,
+    };
+    commands_out.write(SimCommand(command));
+    press.propagate(false);
 }
 
 /// Formats the calendar day and 24-hour clock.
@@ -97,8 +123,13 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
             (StatusField::Time, 14.0, TEXT_COLOR),
             (StatusField::Camera, 13.0, MUTED_TEXT_COLOR),
             (StatusField::Reach, 13.0, MUTED_TEXT_COLOR),
+            (StatusField::Formation, 14.0, TEXT_COLOR),
+            (StatusField::Follow, 14.0, TEXT_COLOR),
         ] {
-            bar.spawn((field, label("", size, color)));
+            let mut entry = bar.spawn((field, label("", size, color)));
+            if matches!(field, StatusField::Formation | StatusField::Follow) {
+                entry.observe(on_status_press);
+            }
         }
     });
 }
@@ -136,6 +167,8 @@ pub(super) fn update_status_bar(
                     .display_unit
                     .format_distance(settings.0.controls.interaction_radius_m)
             ),
+            StatusField::Formation => format!("[{}]", session.0.formation().label()),
+            StatusField::Follow => format!("[{}]", session.0.follow_mode().label()),
         };
         set_text(&mut text, &value);
     }

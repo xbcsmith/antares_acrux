@@ -136,9 +136,21 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
     let mut actors: Vec<_> = actor_query.iter(app.world()).collect();
     actors.sort_by(|a, b| a.0.actor_id.cmp(&b.0.actor_id));
     let ids: Vec<&str> = actors.iter().map(|a| a.0.actor_id.as_str()).collect();
-    assert_eq!(ids, ["elder_maren", "meadow_goblin"]);
+    assert_eq!(
+        ids,
+        [
+            "elder_maren",
+            "hill_prowler",
+            "hill_scout",
+            "meadow_goblin",
+            "vendor_innkeeper",
+            "vendor_priest",
+            "vendor_smith",
+            "vendor_trainer"
+        ]
+    );
     assert!(actors.iter().all(|a| a.2.desired == AnimationAction::Idle));
-    let goblin = actors[1].3;
+    let goblin = actors[3].3;
     assert!(goblin.equipped.contains_key(&EquipmentSocket::HandR));
     assert!(goblin.equipped.contains_key(&EquipmentSocket::HandL));
     assert!(goblin.equipped.contains_key(&EquipmentSocket::Head));
@@ -200,7 +212,12 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
     );
     assert_eq!(
         interactable_ids(&mut app),
-        ["lost_blade", "offering_chest", "sealed_door"]
+        [
+            "chamber_door",
+            "lost_blade",
+            "offering_chest",
+            "sealed_door"
+        ]
     );
 }
 

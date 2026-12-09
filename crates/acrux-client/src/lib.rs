@@ -18,25 +18,45 @@
 //! - [`input::GameInputPlugin`]: lead switching, movement, and 3D picking.
 //! - [`hud::HudPlugin`]: portraits, gold/time bar, minimap, and game log.
 //! - [`audio::AudioPlugin`]: logical-ID music, ambience, and cues.
+//!
+//! Phase 3 adds navigation ([`AcruxPhase3Plugin`]): tiled NavMeshes baked from
+//! the area's colliders and crowd steering for the party and ambient actors.
+//!
+//! Phase 4 adds tactical combat ([`AcruxPhase4Plugin`]): the movement ribbon,
+//! ground decals, initiative ribbon, turn bar, overhead plates, and combat input.
 
+/// Ambient actor presentation, gait animation, and crowd agents.
+pub mod actors;
 /// Campaign area loading for outdoor heightmap and WFC `.glb` dungeon zones.
 pub mod area_loader;
 /// Logical-ID audio playback.
 pub mod audio;
 /// Third-Person and Isometric Tactical cameras.
 pub mod camera;
+/// Tactical combat visuals, HUD, and input.
+pub mod combat;
+/// Door swinging, collision, and navigation mesh exclusion.
+pub mod doors;
+mod event_log;
 /// GLTF 2.0 scene caching, normalization nodes, skeletal animations, and equipment sockets.
 pub mod gltf_avatar;
 /// GPU-instanced wind-swaying grass pipeline and blade mesh builder.
 pub mod grass;
+/// Headless application and gameplay verification.
+pub mod headless;
 /// Exploration HUD, minimap, and game log.
 pub mod hud;
 /// Keyboard, mouse, and 3D picking input.
 pub mod input;
 /// Terrain and physics backed movement queries for the simulation.
 pub mod movement_world;
+/// Live navigation queries and area-change tile resets.
+pub mod navigation;
 /// Party avatar spawning, simulation bridge, and animation sync.
 pub mod party;
+/// `bevy_egui` management screens: inventory, merchant, spellbook, inn, temple,
+/// training, rest, containers, and the pause/save/load menu.
+pub mod screens;
 /// Shared gameplay resources, messages, components, and system ordering.
 pub mod session;
 /// Day/night sky gradient, sun lighting, and procedural celestial meshes.
@@ -73,5 +93,27 @@ impl Plugin for AcruxPhase2Plugin {
             hud::HudPlugin,
             audio::AudioPlugin,
         ));
+    }
+}
+
+/// Plugin group for Phase 3 navigation. Add after [`AcruxPhase2Plugin`], with
+/// `AssetPlugin` and `PhysicsPlugins` already present.
+pub struct AcruxPhase3Plugin;
+
+impl Plugin for AcruxPhase3Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            acrux_nav::NavigationPlugin::default(),
+            navigation::ClientNavigationPlugin,
+        ));
+    }
+}
+
+/// Plugin group for Phase 4 tactical combat. Add after [`AcruxPhase3Plugin`].
+pub struct AcruxPhase4Plugin;
+
+impl Plugin for AcruxPhase4Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(combat::CombatPlugin);
     }
 }

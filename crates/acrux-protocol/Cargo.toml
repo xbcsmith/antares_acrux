@@ -11,3 +11,6 @@ workspace = true
 acrux-domain.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+ron.workspace = true

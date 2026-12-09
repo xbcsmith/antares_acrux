@@ -1,0 +1,113 @@
+[
+    (
+        id: "iron_longsword",
+        name: "Iron Longsword",
+        item_type: Weapon((
+            damage: (count: 1, sides: 8, bonus: 0),
+            classification: MartialMelee,
+        )),
+        base_cost: 50,
+        model_id: Some("iron_longsword"),
+    ),
+    (
+        id: "greatsword",
+        name: "Greatsword",
+        item_type: Weapon((
+            damage: (count: 2, sides: 6, bonus: 0),
+            hands_required: 2,
+            classification: MartialMelee,
+        )),
+        base_cost: 120,
+    ),
+    (
+        id: "halberd",
+        name: "Halberd",
+        item_type: Weapon((
+            damage: (count: 1, sides: 10, bonus: 0),
+            hands_required: 2,
+            classification: MartialMelee,
+            reach_m: 3.0,
+        )),
+        base_cost: 100,
+        tags: ["large_weapon"],
+    ),
+    (
+        id: "short_bow",
+        name: "Short Bow",
+        item_type: Weapon((
+            damage: (count: 1, sides: 6, bonus: 0),
+            hands_required: 2,
+            classification: MartialRanged,
+            range_m: Some(24.0),
+            ammo: Some(Arrow),
+        )),
+        base_cost: 40,
+    ),
+    (
+        id: "cursed_blade",
+        name: "Cursed Blade",
+        item_type: Weapon((
+            damage: (count: 1, sides: 6, bonus: 0),
+            classification: MartialMelee,
+        )),
+        base_cost: 10,
+        is_cursed: true,
+    ),
+    (
+        id: "arrows",
+        name: "Arrows",
+        item_type: Ammo((ammo_type: Arrow, quantity: 20)),
+        base_cost: 2,
+    ),
+    (
+        id: "kite_shield",
+        name: "Kite Shield",
+        item_type: Armor((ac_bonus: 2, weight: 10, classification: Shield)),
+        base_cost: 40,
+        model_id: Some("kite_shield"),
+    ),
+    (
+        id: "steel_helm",
+        name: "Steel Helm",
+        item_type: Armor((ac_bonus: 1, weight: 5, classification: Helmet)),
+        base_cost: 30,
+        model_id: Some("steel_helm"),
+    ),
+    (
+        id: "healing_potion",
+        name: "Healing Potion",
+        item_type: Consumable((
+            effect: HealHp(10),
+            is_combat_usable: true,
+            action_cost: BonusAction,
+        )),
+        base_cost: 25,
+    ),
+    (
+        id: "mana_potion",
+        name: "Mana Potion",
+        item_type: Consumable((
+            effect: RestoreSp(10),
+            is_combat_usable: true,
+            action_cost: BonusAction,
+        )),
+        base_cost: 30,
+    ),
+    (
+        id: "revival_scroll",
+        name: "Scroll of Revival",
+        item_type: Consumable((effect: Resurrect(5))),
+        base_cost: 300,
+    ),
+    (
+        id: "ration",
+        name: "Trail Ration",
+        item_type: Consumable((effect: IsFood(1))),
+        base_cost: 2,
+    ),
+    (
+        id: "crypt_key",
+        name: "Crypt Key",
+        item_type: Quest((quest_id: "crypt_secrets", is_key_item: true)),
+    ),
+]

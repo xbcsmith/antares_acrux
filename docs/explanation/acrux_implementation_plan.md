@@ -278,15 +278,18 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] Cargo workspace initialized with all crate manifests and lint gates
-- [ ] `acrux-domain` ported from Antares with `ContentId`/`EntityUid` and zero
-      Bevy dependencies
-- [ ] `acrux-protocol` and `acrux-sim` deterministic command/event loop and RON
-      `SaveGameManager`
-- [ ] `acrux-sdk` `ContentDatabase`, `Validator`, `CampaignPackager`, and
-      `acrux-cli`
-- [ ] Self-contained `data/test_campaign/` fixture suite
-- [ ] `docs/explanation/implementation.md` created and updated for Phase 0
+- [x] Cargo workspace initialized with all crate manifests and lint gates
+      (completed)
+- [x] `acrux-domain` ported from Antares (condensed; omissions listed in
+      `implementation.md`) with `ContentId`/`EntityUid` and zero Bevy
+      dependencies (completed)
+- [x] `acrux-protocol` and `acrux-sim` deterministic command/event loop and RON
+      `SaveGameManager` (completed)
+- [x] `acrux-sdk` `ContentDatabase`, `Validator`, `CampaignPackager`, and
+      `acrux-cli` (completed)
+- [x] Self-contained `data/test_campaign/` fixture suite (completed)
+- [x] `docs/explanation/implementation.md` created and updated for Phase 0
+      (completed)
 
 #### 0.6 Success Criteria
 
@@ -503,13 +506,14 @@ flowchart LR
 > verified and completed.
 
 - [ ] `bevy_rerecast` + `avian_rerecast` tiled 3D NavMesh generation and door
-      re-baking
+      re-baking (completed)
 - [ ] `bevy_landmass` 3D steering and local crowd avoidance for all actors
+      (completed)
 - [ ] Companion formation controller (`Column2x3`, `Wedge`, `Box`, `Spread`) and
-      group/ungroup toggles
+      group/ungroup toggles (completed)
 - [ ] Monster and NPC `AiBrain` supporting `Wander`, `Patrol`, `Schedule`, and
-      `Perception`
-- [ ] `docs/explanation/implementation.md` updated for Phase 3
+      `Perception` (completed)
+- [x] `docs/explanation/implementation.md` updated for Phase 3 (completed)
 
 #### 3.6 Success Criteria
 
@@ -579,15 +583,18 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] In-world continuous 3D tactical combat engine (`acrux-domain` +
-      `acrux-sim`)
-- [ ] Meter/foot movement budgets, Action/Bonus/Reaction economy, and
-      Opportunity Attacks
-- [ ] 3D elevation advantage, raycast LOS/cover, and AoE shape resolvers
+- [x] In-world continuous 3D tactical combat engine (`acrux-domain` +
+      `acrux-sim`) (completed)
+- [x] Meter/foot movement budgets, Action/Bonus/Reaction economy, and
+      Opportunity Attacks (completed)
+- [x] 3D elevation advantage, raycast LOS/cover, and AoE shape resolvers
+      (completed)
 - [ ] Tactical path ribbon, AoE ground decals, initiative ribbon, and combat HUD
+      (implemented and tested headlessly; not verified in a window)
 - [ ] Ported `bevy_egui 0.43` inventory, spellbook, merchant, inn, temple,
-      training, rest, and save/load screens
-- [ ] `docs/explanation/implementation.md` updated for Phase 4
+      training, rest, and save/load screens (implemented and tested headlessly;
+      not verified in a window)
+- [x] `docs/explanation/implementation.md` updated for Phase 4 (completed)
 
 #### 4.6 Success Criteria
 

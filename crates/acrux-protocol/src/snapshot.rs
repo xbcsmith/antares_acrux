@@ -1,0 +1,82 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! The serializable state of a running game.
+
+use acrux_domain::conditions::ActiveSpells;
+use acrux_domain::formation::{FormationKind, PartyFollowMode};
+use acrux_domain::inventory::Inventory;
+use acrux_domain::npc::MerchantState;
+use acrux_domain::party::Party;
+use acrux_domain::quest::QuestLog;
+use acrux_domain::reputation::{GlobalFlags, ReputationStore};
+use acrux_domain::types::{ContentId, EntityUid, GameTime};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Current save format version. Loading any other version is refused.
+pub const SAVE_VERSION: u32 = 1;
+
+/// The position of the deterministic random stream.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_protocol::snapshot::RngState;
+///
+/// let state = RngState { seed: [7; 32], word_pos: [0, 4] };
+/// assert_eq!(state.word_pos[1], 4);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RngState {
+    /// `ChaCha8` seed.
+    pub seed: [u8; 32],
+    /// Words already consumed as `[high, low]` 64-bit halves (RON has no `u128`).
+    pub word_pos: [u64; 2],
+}
+
+/// Everything needed to resume a game.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_protocol::snapshot::{GameSnapshot, SAVE_VERSION};
+///
+/// let text = ron::to_string(&SAVE_VERSION).expect("serializes");
+/// assert_eq!(text, "1");
+/// let _ = std::mem::size_of::<GameSnapshot>();
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameSnapshot {
+    /// Format version, see [`SAVE_VERSION`].
+    pub version: u32,
+    /// RFC-3339 UTC timestamp of the save.
+    pub saved_at: String,
+    /// Area the party was in.
+    pub area_id: Option<ContentId>,
+    /// Game clock.
+    pub time: GameTime,
+    /// Random stream position.
+    pub rng: RngState,
+    /// The party with sheets, conditions, positions, and gold.
+    pub party: Option<Party>,
+    /// Companion formation.
+    pub formation: FormationKind,
+    /// Companion follow mode.
+    pub follow_mode: PartyFollowMode,
+    /// Runtime merchant stock keyed by NPC.
+    pub merchants: BTreeMap<ContentId, MerchantState>,
+    /// Container contents keyed by container uid.
+    pub containers: BTreeMap<EntityUid, Inventory>,
+    /// Running party buffs.
+    pub active_spells: ActiveSpells,
+    /// Quest progress.
+    pub quest_log: QuestLog,
+    /// Global story flags.
+    pub flags: GlobalFlags,
+    /// Faction standing.
+    pub reputation: ReputationStore,
+    /// An open combat encounter serialized by the combat module as RON, or
+    /// `None` when the party is exploring.
+    pub combat: Option<String>,
+}

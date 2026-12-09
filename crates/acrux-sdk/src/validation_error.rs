@@ -268,6 +268,92 @@ pub enum CampaignValidationError {
         /// Rejected volume.
         volume: f32,
     },
+    /// An actor's AI profile, waypoint, or trigger reference is invalid.
+    #[error("Area '{area_id}' actor '{actor_id}': {reason}")]
+    InvalidAiProfile {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Actor identifier.
+        actor_id: ContentId,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// An interactable sets `locked` or `starts_open` to no effect.
+    #[error("Area '{area_id}' interactable '{object_id}' {reason}")]
+    IgnoredDoorFlags {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Interactable identifier.
+        object_id: ContentId,
+        /// Why the flags have no effect.
+        reason: &'static str,
+    },
+    /// A marker that actors or quests walk to is not on the NavMesh.
+    #[error("Area '{area_id}': {context} at {position:?} is off the NavMesh")]
+    OffNavMesh {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Which marker.
+        context: String,
+        /// Checked position in meters.
+        position: [f32; 3],
+    },
+    /// Two walkable markers have no route between them.
+    #[error("Area '{area_id}': no NavMesh route for {context}")]
+    NavMeshDisconnected {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Which route.
+        context: String,
+    },
+    /// The area's NavMesh could not be built for validation.
+    #[error("Area '{area_id}': NavMesh checks skipped: {reason}")]
+    NavMeshCheckSkipped {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Why no NavMesh was built.
+        reason: String,
+    },
+    /// A rules definition references content that does not exist.
+    #[error(
+        "{source_kind} '{source_id}' field '{field}' references unknown {target_kind} '{target_id}'"
+    )]
+    UnknownRulesReference {
+        /// Kind of the referencing definition (`class`, `quest`, ...).
+        source_kind: &'static str,
+        /// Identifier of the referencing definition.
+        source_id: String,
+        /// Field holding the reference.
+        field: &'static str,
+        /// Kind of the missing target.
+        target_kind: &'static str,
+        /// Missing identifier.
+        target_id: ContentId,
+    },
+    /// A tactical combat value (reach, range, action cost, area) is invalid.
+    #[error("{source_kind} '{source_id}' has an invalid tactical value: {reason}")]
+    InvalidTacticalValue {
+        /// Kind of the definition (`item`, `spell`, `monster`).
+        source_kind: &'static str,
+        /// Identifier of the definition.
+        source_id: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// An area actor names a monster or NPC definition that does not exist.
+    #[error(
+        "Area '{area_id}': actor '{actor_id}' uses unknown {kind} definition '{definition_id}'"
+    )]
+    UnknownActorDefinition {
+        /// Area identifier.
+        area_id: ContentId,
+        /// Actor spawn identifier.
+        actor_id: ContentId,
+        /// `monster` or `npc`.
+        kind: &'static str,
+        /// Missing definition identifier.
+        definition_id: ContentId,
+    },
 }
 
 impl CampaignValidationError {
@@ -275,7 +361,12 @@ impl CampaignValidationError {
     #[must_use]
     pub const fn severity(&self) -> Severity {
         match self {
-            Self::MissingPartyFile | Self::MissingPartyLocomotionClip { .. } => Severity::Warning,
+            Self::MissingPartyFile
+            | Self::MissingPartyLocomotionClip { .. }
+            | Self::IgnoredDoorFlags { .. }
+            | Self::OffNavMesh { .. }
+            | Self::NavMeshDisconnected { .. }
+            | Self::NavMeshCheckSkipped { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
@@ -298,7 +389,11 @@ impl CampaignValidationError {
             | Self::UnsafeAudioPath { .. }
             | Self::MissingAudioFile { .. }
             | Self::UnsupportedAudioFormat { .. }
-            | Self::InvalidAudioVolume { .. } => Severity::Error,
+            | Self::InvalidAudioVolume { .. }
+            | Self::InvalidAiProfile { .. }
+            | Self::UnknownRulesReference { .. }
+            | Self::InvalidTacticalValue { .. }
+            | Self::UnknownActorDefinition { .. } => Severity::Error,
         }
     }
 }

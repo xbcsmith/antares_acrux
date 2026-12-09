@@ -9,6 +9,12 @@ workspace = true
 
 [dependencies]
 acrux-domain.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+tar.workspace = true
+acrux-nav.workspace = true
+acrux-terrain.workspace = true
 acrux-script.workspace = true
 gltf.workspace = true
 ron.workspace = true
@@ -18,4 +24,6 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+acrux-protocol.workspace = true
+acrux-sim.workspace = true
 tempfile.workspace = true

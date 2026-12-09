@@ -7,7 +7,9 @@ use super::{
     ACCENT_COLOR, MUTED_TEXT_COLOR, PANEL_BORDER, SCREEN_MARGIN_PX, TEXT_COLOR, label, panel,
     set_text,
 };
+use crate::input::formation::toggle_member_hold;
 use crate::session::{ClientSettings, GameSession, SimCommand, SnapCameraToLead};
+use acrux_domain::formation::PartyFollowMode;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameCommand;
 use bevy::picking::events::PointerPress;
@@ -20,6 +22,7 @@ const LEAD_BACKGROUND: Color = Color::srgb(0.27, 0.22, 0.10);
 const ENTRY_BACKGROUND: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.30, 0.72, 0.34);
 const HP_LOW_COLOR: Color = Color::srgb(0.82, 0.26, 0.20);
+const HELD_BORDER: Color = Color::srgb(0.35, 0.62, 0.95);
 
 /// A portrait was pressed with the primary pointer button.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,16 +125,30 @@ fn on_portrait_press(
     }
 }
 
-/// Turns portrait presses into lead selection and, on double click, a camera snap.
+/// Turns portrait presses into lead selection and, on double click, a camera
+/// snap. With Shift held, the press toggles that member's hold instead.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_portrait_presses(
     mut pressed: MessageReader<PortraitPressed>,
+    session: Res<GameSession>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     settings: Res<ClientSettings>,
     time: Res<Time<Real>>,
     mut previous: Local<Option<(EntityUid, f64)>>,
     mut commands: MessageWriter<SimCommand>,
     mut snaps: MessageWriter<SnapCameraToLead>,
 ) {
+    let shift = keys.is_some_and(|k| k.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
     for &PortraitPressed(uid) in pressed.read() {
+        if shift {
+            commands.write_batch(
+                toggle_member_hold(&session.0, uid)
+                    .into_iter()
+                    .map(SimCommand),
+            );
+            *previous = None;
+            continue;
+        }
         let now = time.elapsed_secs_f64();
         commands.write(SimCommand(GameCommand::SetLeadMember { entity_uid: uid }));
         if is_double_click(*previous, uid, now, settings.0.controls.double_tap_secs) {
@@ -229,7 +246,7 @@ pub(super) fn rebuild_portraits(
     }
 }
 
-/// Keeps the lead highlight and hit points current.
+/// Keeps the lead highlight, hold marks, and hit points current.
 pub(super) fn update_portraits(
     session: Res<GameSession>,
     mut entries: Query<(&PortraitEntry, &mut BackgroundColor, &mut BorderColor), Without<HpFill>>,
@@ -239,9 +256,16 @@ pub(super) fn update_portraits(
     let Some(party) = session.0.party() else {
         return;
     };
+    let held = |uid| {
+        session.0.follow_mode() == PartyFollowMode::HoldSelected
+            && uid != party.lead_member_uid()
+            && session.0.is_held(uid)
+    };
     for (entry, mut background, mut border) in &mut entries {
         let (fill, edge) = if entry.uid == party.lead_member_uid() {
             (LEAD_BACKGROUND, ACCENT_COLOR)
+        } else if held(entry.uid) {
+            (ENTRY_BACKGROUND, HELD_BORDER)
         } else {
             (ENTRY_BACKGROUND, PANEL_BORDER)
         };
@@ -265,7 +289,11 @@ pub(super) fn update_portraits(
     }
     for (hp, mut text) in &mut texts {
         if let Some(member) = party.member(hp.0) {
-            set_text(&mut text, &format!("HP {}/{}", member.hp, member.max_hp));
+            let mark = if held(hp.0) { "  HOLD" } else { "" };
+            set_text(
+                &mut text,
+                &format!("HP {}/{}{mark}", member.hp, member.max_hp),
+            );
         }
     }
 }

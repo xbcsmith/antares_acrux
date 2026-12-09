@@ -1,0 +1,47 @@
+[
+    (
+        id: "smith_oren",
+        name: "Oren the Smith",
+        features: (is_merchant: true),
+        stock_template: Some("smith_stock"),
+        economy: (buy_rate: 0.8, sell_rate: 1.2),
+    ),
+    (
+        id: "innkeeper_mara",
+        name: "Mara",
+        features: (is_innkeeper: true),
+        service_catalog: (services: [
+            (service_id: "room", cost: 10, effect: Rest, description: "A warm bed"),
+        ]),
+    ),
+    (
+        id: "priest_halden",
+        name: "Brother Halden",
+        features: (is_priest: true),
+        service_catalog: (services: [
+            (service_id: "heal", cost: 20, effect: RestoreHp, description: "Heal wounds"),
+            (service_id: "cure_poison", cost: 30, effect: CureCondition("poisoned")),
+            (service_id: "remove_curse", cost: 100, effect: RemoveCurse),
+            (service_id: "resurrect", cost: 250, effect: Resurrect),
+        ]),
+    ),
+    (
+        id: "master_ilse",
+        name: "Master Ilse",
+        features: (is_trainer: true),
+        training_fee_base: 100,
+    ),
+    (
+        id: "elder_maren",
+        name: "Elder Maren",
+        model_id: Some("npc_elder"),
+        dialogue_id: Some("elder_greeting"),
+        quest_ids: ["goblin_trouble"],
+    ),
+    (
+        id: "crypt_keeper",
+        name: "Crypt Keeper",
+        model_id: Some("npc_crypt_keeper"),
+        quest_ids: ["crypt_secrets"],
+    ),
+]

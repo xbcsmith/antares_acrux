@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+//! `bevy_egui` management screens: inventory and equipment, merchant, container,
+//! spellbook, inn, temple, training, rest, and the pause/save/load menu.
+//!
+//! Screens never change the game. Drawing records a [`ScreenAction`],
+//! [`ScreenState::apply`] turns it into a [`acrux_protocol::GameCommand`], and
+//! the views read the simulation again on the next frame, so what is on screen
+//! is always what the simulation holds. The pure parts (view-models, routing,
+//! key handling, command translation) are separate from the `egui` drawing so
+//! they run in headless tests.
+//!
+//! Bindings (configurable in the `controls` section of `config.ron`):
+//!
+//! | Action                   | Default                                            |
+//! | ------------------------ | -------------------------------------------------- |
+//! | Inventory and sheet      | `I`                                                |
+//! | Spellbook                | `B`                                                |
+//! | Make camp                | `R`                                                |
+//! | Close screen / pause     | `Escape` (closes a screen, else cancels orders, else pauses) |
+//! | Merchant, inn, and so on | interact with the NPC                              |
+//!
+//! During tactical combat only the inventory, spellbook, and pause menu stay
+//! available; item use goes through the combat protocol and costs an action.
+
+mod draw_common;
+mod draw_inventory;
+mod draw_system;
+mod draw_town;
+mod egui_system;
+mod feedback;
+mod layout;
+mod routing;
+mod saves;
+mod state;
+mod systems;
+#[cfg(test)]
+mod test_support;
+mod view_items;
+mod view_saves;
+mod view_town;
+
+pub use draw_common::DrawCtx;
+pub use feedback::describe_event;
+pub use layout::{COLUMN_GAP, column_widths};
+pub use routing::{
+    EscapeAction, Hotkey, NpcRole, Screen, ScreenStack, escape_action, npc_roles, press_hotkey,
+};
+pub use saves::{SaveDirectory, default_save_dir, save_dir_from};
+pub use state::{ActionOutcome, MerchantTab, ScreenAction, ScreenState, SpellSelected};
+pub use systems::ScreenTargets;
+pub use view_items::{
+    InventoryView, ItemRow, SheetSummary, SlotRow, equip_status, inventory_view, item_kind_label,
+    item_rows, sheet_summary, slot_label,
+};
+pub use view_saves::{
+    SaveSlotRow, display_timestamp, next_slot_name, slot_rows, validate_slot_name,
+};
+pub use view_town::{
+    BuyRow, ContainerView, MemberChoice, MerchantView, RestView, SellRow, ServiceRow, SpellRow,
+    TrainingRow, TutorRow, VitalsRow, container_view, food_units, member_choices, merchant_view,
+    rest_view, service_applicable, service_rows, spell_rows, training_rows, tutor_rows,
+};
+
+use crate::session::{AcruxSet, ensure_session};
+use bevy::prelude::*;
+use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass};
+
+/// Screen routing, hotkeys, and event handling without any drawing.
+///
+/// Runs under `MinimalPlugins`, which is how the headless tests drive it.
+pub struct ScreensLogicPlugin;
+
+impl Plugin for ScreensLogicPlugin {
+    fn build(&self, app: &mut App) {
+        ensure_session(app);
+        app.init_resource::<crate::party::PartySpawnState>()
+            .init_resource::<ScreenState>()
+            .init_resource::<ScreenTargets>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<SpellSelected>()
+            .add_systems(Startup, systems::configure_save_dir)
+            .add_systems(
+                Update,
+                (
+                    systems::handle_hotkeys.before(AcruxSet::Input),
+                    systems::enforce_combat_gating.before(AcruxSet::Input),
+                    systems::block_world_pointer.before(AcruxSet::Input),
+                    systems::apply_loaded_game.before(AcruxSet::Simulate),
+                    (systems::open_from_interactions, systems::observe_events)
+                        .after(AcruxSet::Simulate),
+                    systems::register_targets.in_set(AcruxSet::Sync),
+                    systems::announce_area.in_set(AcruxSet::Present),
+                ),
+            );
+    }
+}
+
+/// The management screens with their `egui` drawing. Add after the gameplay
+/// plugins; it needs a renderer, so tests use [`ScreensLogicPlugin`].
+pub struct ScreensPlugin;
+
+impl Plugin for ScreensPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((EguiPlugin::default(), ScreensLogicPlugin));
+        // Let egui keep clicks and keystrokes it is using away from the world.
+        app.world_mut()
+            .resource_mut::<EguiGlobalSettings>()
+            .enable_absorb_bevy_input_system = true;
+        app.add_systems(EguiPrimaryContextPass, egui_system::draw_screens);
+    }
+}

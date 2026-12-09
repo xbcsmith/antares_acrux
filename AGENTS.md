@@ -9,7 +9,7 @@ will result in rejected code.
 
 ## Rule 0: Use the Agent Harness Tools
 
-Use `agent_harness` for all agent interactions
+Use the tools provided by the agent harness
 
 ### Rule 1: File Extensions
 

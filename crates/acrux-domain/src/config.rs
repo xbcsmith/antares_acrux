@@ -246,6 +246,12 @@ pub struct ControlsConfig {
     pub toggle_group: InputKey,
     /// Toggle holding the companions' positions.
     pub toggle_hold: InputKey,
+    /// Open the inventory and character screen.
+    pub open_inventory: InputKey,
+    /// Open the spellbook.
+    pub open_spellbook: InputKey,
+    /// Make camp (rest) outside combat.
+    pub rest: InputKey,
     /// Keys selecting party slots `1..=6`.
     pub select_member: [InputKey; 6],
     /// Two presses of a slot key within this window snap the camera to that member.
@@ -273,6 +279,9 @@ impl Default for ControlsConfig {
             cycle_formation: InputKey::F,
             toggle_group: InputKey::G,
             toggle_hold: InputKey::H,
+            open_inventory: InputKey::I,
+            open_spellbook: InputKey::B,
+            rest: InputKey::R,
             select_member: [
                 InputKey::F1,
                 InputKey::F2,

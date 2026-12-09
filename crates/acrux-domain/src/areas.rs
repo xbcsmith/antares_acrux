@@ -543,6 +543,10 @@ pub struct AreaActorSpawn {
     /// Trigger IDs that alert this actor when a party member enters them.
     #[serde(default)]
     pub triggers: Vec<ContentId>,
+    /// Monster or NPC definition in `monsters.ron` or `npcs.ron` that this
+    /// actor instantiates, chosen by `kind`.
+    #[serde(default)]
+    pub definition_id: Option<ContentId>,
 }
 
 /// Complete area definition loaded from `data/areas/*.ron`.
