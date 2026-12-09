@@ -7,6 +7,7 @@ use crate::session::{GameLog, GameSession};
 use acrux_domain::ai::AlertState;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameEvent;
+use acrux_protocol::script::ScriptNotice;
 
 /// Appends the line describing `event`, if it is worth telling the player.
 pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEvent) {
@@ -80,6 +81,23 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
         GameEvent::CompanionCaughtUp { entity_uid, .. } => {
             format!("{} catches up.", name(*entity_uid))
         }
+        GameEvent::Script(notice) => match notice {
+            ScriptNotice::Bark { speaker, text } => format!("{speaker}: \"{text}\""),
+            ScriptNotice::Failed {
+                script, message, ..
+            } => format!("Script '{script}' failed: {message}"),
+            ScriptNotice::CompanionApprovalChanged { companion, delta } => {
+                let verb = if *delta >= 0 {
+                    "approves"
+                } else {
+                    "disapproves"
+                };
+                format!("{companion} {verb}.")
+            }
+            ScriptNotice::ActorSpawned { .. }
+            | ScriptNotice::ActorDespawned { .. }
+            | ScriptNotice::AreaTransitionRequested { .. } => return,
+        },
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::MoveOrdered { .. }

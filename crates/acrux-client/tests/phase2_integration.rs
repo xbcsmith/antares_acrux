@@ -127,7 +127,7 @@ fn assert_party_grounded(app: &App, area: &str) {
 
 #[test]
 fn test_each_area_spawns_six_grounded_distinct_party_avatars() {
-    for (area, expected) in AREAS.into_iter().zip([11, 6]) {
+    for (area, expected) in AREAS.into_iter().zip([11, 7]) {
         let mut app = app_for(area);
         let avatars = app
             .world_mut()
@@ -321,7 +321,7 @@ fn test_area_switch_respawns_party_and_replaces_interactables() {
     assert_eq!(app.world().resource::<NavTiles>().tile_count(), 9);
 
     let after = interactables(&mut app);
-    assert_eq!(after.len(), 6);
+    assert_eq!(after.len(), 7);
     assert!(
         after
             .iter()

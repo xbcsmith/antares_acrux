@@ -156,6 +156,9 @@ pub struct MonsterDefinition {
     /// Drops and experience.
     #[serde(default)]
     pub loot: LootTable,
+    /// Script hooks bound to this monster.
+    #[serde(default)]
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 impl MonsterDefinition {

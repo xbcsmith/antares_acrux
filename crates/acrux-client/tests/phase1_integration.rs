@@ -214,6 +214,7 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
         interactable_ids(&mut app),
         [
             "chamber_door",
+            "foyer_lever",
             "lost_blade",
             "offering_chest",
             "sealed_door"

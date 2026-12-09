@@ -102,6 +102,14 @@ pub enum DialogueCondition {
         #[serde(default)]
         scope: SkillCheckScope,
     },
+    /// A script function returns `true`. The function takes the script
+    /// context and must return a boolean.
+    Script {
+        /// Script in `scripts/<script_id>.rhai`.
+        script_id: ContentId,
+        /// Function to call.
+        function: String,
+    },
     /// All must hold.
     All(Vec<DialogueCondition>),
     /// At least one must hold.
@@ -130,6 +138,11 @@ pub trait DialogueContext {
     fn reputation(&self, faction: &ContentId) -> i16;
     /// Whether the skill requirement is satisfied.
     fn skill_check(&self, skill: &ContentId, minimum_rank: u8, scope: SkillCheckScope) -> bool;
+    /// Whether a script condition function returns `true`. Contexts without a
+    /// script runtime treat every script condition as unmet.
+    fn script_condition(&self, _script_id: &ContentId, _function: &str) -> bool {
+        false
+    }
 }
 
 impl DialogueCondition {
@@ -149,6 +162,10 @@ impl DialogueCondition {
                 minimum_rank,
                 scope,
             } => context.skill_check(skill_id, *minimum_rank, *scope),
+            Self::Script {
+                script_id,
+                function,
+            } => context.script_condition(script_id, function),
             Self::All(list) => list.iter().all(|c| c.evaluate(context)),
             Self::Any(list) => list.iter().any(|c| c.evaluate(context)),
             Self::Not(inner) => !inner.evaluate(context),
@@ -225,6 +242,13 @@ pub enum DialogueAction {
     OpenSkillTraining(ContentId),
     /// Raise a named script event.
     TriggerEvent(String),
+    /// Run a script function. The function takes the script context.
+    Script {
+        /// Script in `scripts/<script_id>.rhai`.
+        script_id: ContentId,
+        /// Function to call.
+        function: String,
+    },
 }
 
 /// A reply the player can pick.

@@ -8,6 +8,7 @@ use crate::actors::{
 };
 use crate::area_loader::{
     ActiveCampaign, AreaActorEntity, AreaEntity, AreaInteractableEntity, AreaWaypointEntity,
+    spawn_area_actor,
 };
 use crate::doors::{DoorPanel, apply_door_events, set_door_open};
 use crate::event_log::log_event;
@@ -21,14 +22,17 @@ use crate::session::{
     SimCommand, SimEvent, WorldLayer, ensure_session,
 };
 use crate::sky::SkyClock;
-use crate::terrain_render::TerrainFocus;
-use acrux_domain::areas::AreaDefinition;
-use acrux_domain::interaction::{InteractableKind, PropKind};
+use crate::terrain_render::{ActiveTerrainState, TerrainFocus};
+use acrux_domain::areas::{AreaActorSpawn, AreaDefinition};
+use acrux_domain::interaction::{ActorKind, InteractableDef, InteractableKind, PropKind};
 use acrux_domain::models::{AnimationAction, EquipmentSocket};
 use acrux_domain::party::Character;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
+use acrux_protocol::script::ScriptNotice;
 use acrux_protocol::{GameCommand, GameEvent};
-use acrux_sim::{ActorSpawn, DoorState, SimInteractable, SimTrigger, SimWaypoint, Simulation};
+use acrux_sim::{
+    ActorSpawn, DoorState, ScriptSubject, SimInteractable, SimTrigger, SimWaypoint, Simulation,
+};
 use acrux_terrain::TerrainSampler;
 use avian3d::prelude::{CollisionLayers, LayerMask};
 use bevy::prelude::*;
@@ -46,6 +50,9 @@ pub struct PartySpawnState {
     /// Set after a loaded game: the restored party stays and only its avatars
     /// are spawned again. Cleared once the area is set up.
     pub keep_party: bool,
+    /// Waypoint where the party arrives after a scripted area change.
+    /// Consumed when the party spawns.
+    pub spawn_waypoint: Option<String>,
     waited_frames: u32,
     rules_loaded: bool,
 }
@@ -54,10 +61,20 @@ pub struct PartySpawnState {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct InteractingTimer(pub f32);
 
-fn party_spawn_point(waypoints: &Query<(&AreaWaypointEntity, &Transform)>) -> (Vec3, f32) {
-    let tagged = waypoints
-        .iter()
-        .find(|(w, _)| w.tags.iter().any(|t| t == "party_spawn"));
+fn party_spawn_point(
+    waypoints: &Query<(&AreaWaypointEntity, &Transform)>,
+    wanted: Option<&str>,
+) -> (Vec3, f32) {
+    let named = wanted.and_then(|name| {
+        waypoints
+            .iter()
+            .find(|(w, _)| w.waypoint_id.as_str() == name)
+    });
+    let tagged = named.or_else(|| {
+        waypoints
+            .iter()
+            .find(|(w, _)| w.tags.iter().any(|t| t == "party_spawn"))
+    });
     let chosen = tagged.or_else(|| {
         waypoints
             .iter()
@@ -172,6 +189,7 @@ fn setup_area_session(
     mut state: ResMut<PartySpawnState>,
     mut session: ResMut<GameSession>,
     mut log: ResMut<GameLog>,
+    mut outgoing: MessageWriter<SimEvent>,
     mut camera: ResMut<CameraState>,
     host: HostWorld,
     model_db: Res<ModelDatabaseResource>,
@@ -195,7 +213,7 @@ fn setup_area_session(
     };
 
     let sampler = host.sampler();
-    let (mut spawn, yaw) = party_spawn_point(&waypoints);
+    let (mut spawn, yaw) = party_spawn_point(&waypoints, state.spawn_waypoint.as_deref());
     if let Some(sampler) = &sampler {
         spawn.y = sampler.sample_height(spawn.x, spawn.z);
     }
@@ -213,6 +231,9 @@ fn setup_area_session(
     if !state.rules_loaded {
         // Classes, items, spells, and monsters must be known before the party spawns.
         session.0.set_rules(campaign.database.rules.clone());
+        session
+            .0
+            .set_script_library(campaign.database.scripts.clone());
         state.rules_loaded = true;
     }
     session.0.clear_area();
@@ -304,6 +325,7 @@ fn setup_area_session(
         }
     }
     let mut spawned_doors = Vec::new();
+    let mut scripted_props: Vec<(EntityUid, &InteractableDef)> = Vec::new();
     for (entity, prop, transform) in &props {
         if let Some(def) = area.interactables.iter().find(|d| d.id == prop.def_id) {
             let uid = register(
@@ -314,6 +336,7 @@ fn setup_area_session(
                 def.interaction_radius_m,
                 transform,
             );
+            scripted_props.push((uid, def));
             if def.kind == PropKind::Door {
                 let half_width = model_db
                     .0
@@ -340,7 +363,9 @@ fn setup_area_session(
             set_door_open(&mut commands, entity, panel, half_width, true);
         }
     }
+    let mut scripted_actors: Vec<(EntityUid, &AreaActorSpawn)> = Vec::new();
     for (entity, uid, def, transform) in spawned_actors {
+        scripted_actors.push((uid, def));
         session.0.register_actor(
             uid,
             ActorSpawn {
@@ -352,7 +377,7 @@ fn setup_area_session(
                 triggers: def.triggers.clone(),
             },
         );
-        if def.kind == acrux_domain::interaction::ActorKind::Monster
+        if def.kind == ActorKind::Monster
             && let Some(monster_id) = &def.definition_id
             && !session.0.bind_monster(uid, monster_id.clone())
         {
@@ -367,11 +392,151 @@ fn setup_area_session(
     }
     set_area_markers(&mut session.0, area, sampler.as_deref());
 
+    // Scripts bind last, once every subject they name exists.
+    let mut events = Vec::new();
+    session
+        .0
+        .register_area_scripts(area.id.clone(), area.scripts.clone());
+    for trigger in &area.triggers {
+        events.extend(session.0.bind_scripts(
+            ScriptSubject::Trigger(trigger.id.clone()),
+            trigger.scripts.clone(),
+        ));
+    }
+    for (uid, def) in scripted_props {
+        session.0.set_tag(uid, def.id.clone());
+        events.extend(
+            session
+                .0
+                .bind_scripts(ScriptSubject::Entity(uid), def.scripts.clone()),
+        );
+    }
+    for (uid, def) in scripted_actors {
+        session.0.set_tag(uid, def.id.clone());
+        if let Some(definition_id) = &def.definition_id {
+            events.extend(
+                session
+                    .0
+                    .bind_actor_definition(uid, def.kind, definition_id),
+            );
+        }
+    }
+    for event in events {
+        log_event(&mut log, &session, &event);
+        outgoing.write(SimEvent(event));
+    }
+
     camera.focus = spawn;
     log.push(format!("You enter {}.", area.name));
     state.spawned_area = Some(area_id);
     state.keep_party = false;
+    state.spawn_waypoint = None;
     state.waited_frames = 0;
+}
+
+/// Acts on script notices that need the host: loads the area a script asked
+/// for, and shows or removes actors that scripts spawned or despawned.
+#[allow(clippy::too_many_arguments)]
+fn apply_script_notices(
+    mut events: MessageReader<SimEvent>,
+    mut commands: Commands,
+    mut campaign: Option<ResMut<ActiveCampaign>>,
+    mut state: ResMut<PartySpawnState>,
+    terrain: Res<ActiveTerrainState>,
+    model_db: Res<ModelDatabaseResource>,
+    asset_server: Option<Res<AssetServer>>,
+    mut glb_cache: ResMut<GlbHandleCache>,
+    visuals: Query<(Entity, &InteractableEntity), With<AreaActorEntity>>,
+) {
+    let Some(campaign) = campaign.as_deref_mut() else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        let GameEvent::Script(notice) = &event.0 else {
+            continue;
+        };
+        match notice {
+            ScriptNotice::AreaTransitionRequested { area_id, waypoint } => {
+                match campaign.request_area(area_id.clone()) {
+                    Ok(()) => state.spawn_waypoint.clone_from(waypoint),
+                    Err(err) => warn!("Script area transition ignored: {err}"),
+                }
+            }
+            ScriptNotice::ActorSpawned {
+                uid,
+                definition_id,
+                position,
+            } => {
+                let Some(area_id) = campaign.loaded_area_id.clone() else {
+                    continue;
+                };
+                let rules = &campaign.database.rules;
+                let (name, model_id, kind) = if let Some(m) = rules.monsters.get(definition_id) {
+                    (m.name.clone(), Some(m.model_id.clone()), ActorKind::Monster)
+                } else if let Some(n) = rules.npcs.get(definition_id) {
+                    (n.name.clone(), n.model_id.clone(), ActorKind::Npc)
+                } else {
+                    continue;
+                };
+                let Some(model_id) = model_id else {
+                    continue;
+                };
+                let Ok(actor_id) = ContentId::new(format!("spawned_{}", uid.as_uuid().simple()))
+                else {
+                    continue;
+                };
+                let spawn = AreaActorSpawn {
+                    id: actor_id,
+                    name: name.clone(),
+                    kind,
+                    model_id: model_id.clone(),
+                    position: *position,
+                    yaw_deg: 0.0,
+                    snap_to_terrain: false,
+                    initial_animation: AnimationAction::Idle,
+                    equipment: BTreeMap::new(),
+                    ai_profile: acrux_domain::ai::AiProfile::default(),
+                    waypoints: Vec::new(),
+                    triggers: Vec::new(),
+                    definition_id: Some(definition_id.clone()),
+                };
+                let root = spawn_area_actor(
+                    &mut commands,
+                    &area_id,
+                    &spawn,
+                    &terrain,
+                    &model_db,
+                    asset_server.as_deref(),
+                    &mut glb_cache,
+                );
+                let half_extents = model_db
+                    .0
+                    .get(&model_id)
+                    .and_then(|m| spec_half_extents(&m.collider))
+                    .unwrap_or(Vec3::splat(0.35));
+                commands.entity(root).insert((
+                    InteractableEntity {
+                        uid: *uid,
+                        name,
+                        kind: kind.into(),
+                        half_extents,
+                    },
+                    AuthoredIdle(AnimationAction::Idle),
+                ));
+            }
+            ScriptNotice::ActorDespawned { uid } => {
+                for (entity, prop) in &visuals {
+                    if prop.uid == *uid {
+                        commands.entity(entity).despawn();
+                    }
+                }
+            }
+            ScriptNotice::Bark { .. }
+            | ScriptNotice::CompanionApprovalChanged { .. }
+            | ScriptNotice::Failed { .. } => {}
+        }
+    }
 }
 
 /// Applies queued [`SimCommand`]s, advances the simulation, and publishes events.
@@ -493,7 +658,7 @@ impl Plugin for PartyPlugin {
             .add_systems(
                 Update,
                 (
-                    (setup_area_session, run_simulation)
+                    (setup_area_session, run_simulation, apply_script_notices)
                         .chain()
                         .in_set(AcruxSet::Simulate),
                     (sync_crowd_agents, sync_avatars, sync_actors)

@@ -116,6 +116,9 @@ pub struct InteractableDef {
     /// Items a container starts with (`items.ron` identifiers).
     #[serde(default)]
     pub contents: Vec<ContentId>,
+    /// Script hooks bound to this content.
+    #[serde(default)]
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 /// Returns `true` when `actor` is close enough to `target` to interact.

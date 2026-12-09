@@ -653,12 +653,17 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] Sandboxed `acrux-script` Rhai VM with gas/memory limits and AST cache
-- [ ] Full NWN-style lifecycle event dispatch in `acrux-sim`
-- [ ] Typed `ScriptContext` host API bridged to deterministic simulation state
-- [ ] Dialogue condition/action script bindings and SDK `.rhai` validator
-- [ ] Sample scripted traps, lever puzzles, and ambushes in `data/test_campaign`
-- [ ] `docs/explanation/implementation.md` updated for Phase 5
+- [x] Sandboxed `acrux-script` Rhai VM with gas/memory limits and AST cache
+      (completed)
+- [x] Full NWN-style lifecycle event dispatch in `acrux-sim` (completed)
+- [x] Typed `ScriptContext` host API bridged to deterministic simulation state
+      (completed)
+- [x] Dialogue condition/action script bindings and SDK `.rhai` validator
+      (completed)
+- [x] Sample scripted traps, lever puzzles, and ambushes in `data/test_campaign`
+      (completed; ambush and area transitions covered by sim tests, not walked
+      headlessly)
+- [x] `docs/explanation/implementation.md` updated for Phase 5 (completed)
 
 #### 5.6 Success Criteria
 
