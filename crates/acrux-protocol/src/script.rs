@@ -57,8 +57,8 @@ pub enum ScriptNotice {
     },
     /// A script changed a companion's approval.
     ///
-    /// Record only: there is no approval system yet, so the simulation keeps
-    /// no running total.
+    /// The simulation also applies the change to the companion's approval and
+    /// emits the companion events; this notice is the script-side record.
     CompanionApprovalChanged {
         /// Companion reference as written by the script.
         companion: String,

@@ -15,6 +15,7 @@
 //! | `Shift` + `1` to `9` | Use the nth backpack item |
 //! | `Esc` or right click | Cancel aiming |
 
+use super::hotbar::{HotbarState, with_metamagic};
 use super::{CombatView, Targeting, known_spells};
 use crate::input::{DRAG_THRESHOLD_PX, PointerProbe, PointerTarget};
 use crate::screens::SpellSelected;
@@ -98,10 +99,12 @@ pub fn click_command(
         (Some(spell_id), Some(uid), _) => Some(CombatCommand::CastSpell {
             spell_id: spell_id.clone(),
             aim: SpellAim::Entity(uid),
+            metamagic: Vec::new(),
         }),
         (Some(spell_id), None, Some(point)) => Some(CombatCommand::CastSpell {
             spell_id: spell_id.clone(),
             aim: SpellAim::Point(point),
+            metamagic: Vec::new(),
         }),
         (None, Some(target_uid), _) => Some(CombatCommand::Attack { target_uid }),
         (None, None, Some(target)) => Some(CombatCommand::Move { target }),
@@ -120,6 +123,7 @@ pub(super) fn combat_input(
     windows: Query<&Window, With<PrimaryWindow>>,
     entities: Query<&InteractableEntity>,
     mut targeting: ResMut<Targeting>,
+    mut hotbar: ResMut<HotbarState>,
     mut press: Local<Option<(Vec2, bool)>>,
     mut out: MessageWriter<SimCommand>,
 ) {
@@ -132,6 +136,7 @@ pub(super) fn combat_input(
     };
     if keys.just_pressed(KeyCode::Escape) || buttons.just_pressed(MouseButton::Right) {
         *targeting = Targeting::None;
+        hotbar.aiming = None;
     }
     if !view.is_party_turn() {
         return;
@@ -166,6 +171,7 @@ pub(super) fn combat_input(
                 shape: spell.aoe_shape,
                 range_m: spell.range_m,
             };
+            hotbar.aiming = None;
         }
     }
 
@@ -199,9 +205,21 @@ pub(super) fn combat_input(
         Targeting::Spell { spell_id, .. } => Some(spell_id.clone()),
         Targeting::None => None,
     };
-    if let Some(command) = click_command(hostile, ground, spell.as_ref()) {
+    if let (Some(maneuver), Some(target)) = (hotbar.aiming, hostile) {
+        // A hotbar maneuver is waiting for its target.
+        hotbar.aiming = None;
+        send(CombatCommand::UseManeuver {
+            maneuver,
+            target_uid: Some(target),
+        });
+    } else if let Some(command) = click_command(hostile, ground, spell.as_ref()) {
         *targeting = Targeting::None;
-        send(command);
+        let is_cast = matches!(command, CombatCommand::CastSpell { .. });
+        // Metamagic switched on at the hotbar applies to this cast only.
+        send(with_metamagic(command, &hotbar.metamagic));
+        if is_cast {
+            hotbar.metamagic.clear();
+        }
     }
 }
 

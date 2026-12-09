@@ -13,7 +13,7 @@ use acrux_domain::combat::dice::chance;
 use acrux_domain::combat::math::{apply_resistance, resolve_attack, roll_damage};
 use acrux_domain::combat::opportunity::MELEE_VERTICAL_LIMIT_M;
 use acrux_domain::tactics::ActionCost;
-use acrux_domain::types::{EntityUid, WorldPos};
+use acrux_domain::types::{DiceRoll, EntityUid, WorldPos};
 use acrux_protocol::combat::CombatEvent;
 
 /// Height of a creature's chest, where area templates are measured from.
@@ -56,6 +56,21 @@ impl Simulation {
         profile: &AttackProfile,
         out: &mut Vec<CombatEvent>,
     ) -> Result<(), String> {
+        self.strike_with(world, attacker, target, profile, None, out)
+            .map(|_| ())
+    }
+
+    /// Like [`Self::strike`], with extra damage dice rolled on a hit (sneak
+    /// attack). Returns whether the attack hit.
+    pub(crate) fn strike_with(
+        &mut self,
+        world: &dyn MovementWorld,
+        attacker: EntityUid,
+        target: EntityUid,
+        profile: &AttackProfile,
+        extra_dice: Option<DiceRoll>,
+        out: &mut Vec<CombatEvent>,
+    ) -> Result<bool, String> {
         let a = self.combatant(attacker).ok_or("unknown attacker")?;
         let t = self.combatant(target).ok_or("unknown target")?;
         let eye = raised(a.position, EYE_HEIGHT_M);
@@ -75,12 +90,15 @@ impl Simulation {
         );
         let mut damage = 0;
         if roll.hit {
-            let raw = roll_damage(
+            let mut raw = roll_damage(
                 &mut SimDice(&mut self.rng),
                 profile.damage,
                 profile.damage_bonus,
                 roll.critical,
             );
+            if let Some(dice) = extra_dice {
+                raw += roll_damage(&mut SimDice(&mut self.rng), dice, 0, roll.critical);
+            }
             damage = apply_resistance(raw, t.resistances.percent(profile.damage_type));
         }
         out.push(CombatEvent::AttackResolved {
@@ -100,7 +118,7 @@ impl Simulation {
             self.damage(target, damage, out);
             self.apply_on_hit(target, profile, out);
         }
-        Ok(())
+        Ok(roll.hit)
     }
 
     fn apply_on_hit(

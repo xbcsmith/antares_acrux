@@ -11,6 +11,7 @@
 mod attack;
 mod combatant;
 mod finish;
+mod maneuvers;
 mod movement;
 mod spells;
 mod turns;
@@ -71,6 +72,7 @@ pub(crate) struct CombatState {
     pub(crate) monsters: BTreeMap<EntityUid, MonsterRuntime>,
     pub(crate) grace_secs: f32,
     pub(crate) slope: SlopeRules,
+    pub(crate) maneuvers: maneuvers::ManeuverState,
 }
 
 impl CombatState {
@@ -320,9 +322,16 @@ impl Simulation {
             CombatCommand::Dash => self.cmd_dash(actor, out),
             CombatCommand::Disengage => self.cmd_disengage(actor, out),
             CombatCommand::Attack { target_uid } => self.cmd_attack(world, actor, target_uid, out),
-            CombatCommand::CastSpell { spell_id, aim } => {
-                self.cmd_cast(world, actor, &spell_id, aim, out)
-            }
+            CombatCommand::CastSpell {
+                spell_id,
+                aim,
+                metamagic,
+            } => self.cmd_cast(world, actor, &spell_id, aim, &metamagic, out),
+            CombatCommand::UseManeuver {
+                maneuver,
+                target_uid,
+            } => self.cmd_maneuver(world, actor, maneuver, target_uid, out),
+            CombatCommand::ToggleStance { maneuver } => self.cmd_stance(actor, maneuver, out),
             CombatCommand::UseItem {
                 inventory_index,
                 target_uid,

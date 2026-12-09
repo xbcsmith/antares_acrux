@@ -244,6 +244,7 @@ impl Simulation {
             flags: self.economy.flags.clone(),
             reputation: self.economy.reputation.clone(),
             combat: self.economy.combat_save.clone(),
+            companions: self.economy.companions.clone(),
         }
     }
 
@@ -288,6 +289,8 @@ impl Simulation {
         self.economy.flags = snapshot.flags;
         self.economy.reputation = snapshot.reputation;
         self.economy.combat_save = snapshot.combat;
+        self.economy.companions = snapshot.companions;
+        self.economy.banter_clock = 0.0;
         self.steer = [0.0; 2];
         self.reset_orders();
         Ok(())
@@ -313,6 +316,12 @@ impl Simulation {
             };
         };
         let mutates = matches!(command, SaveCommand::Save { .. } | SaveCommand::Load { .. });
+        if mutates && self.dialogue_active() {
+            return SaveEvent::Failed {
+                slot,
+                reason: "cannot save or load during a conversation".to_string(),
+            };
+        }
         if mutates && self.combat_active() {
             // The tactical encounter is not part of a snapshot, so a save would
             // lose it and a load would leave a stale one running.

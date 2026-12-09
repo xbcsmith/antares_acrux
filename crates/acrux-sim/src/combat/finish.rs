@@ -44,6 +44,7 @@ impl Simulation {
         let Some(encounter) = self.combat.encounter.take() else {
             return;
         };
+        self.combat.maneuvers.clear();
         let mut summary = CombatSummary::default();
         let dead: Vec<EntityUid> = encounter
             .participants

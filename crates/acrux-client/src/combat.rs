@@ -15,6 +15,7 @@
 
 pub mod decal;
 mod events;
+pub mod hotbar;
 mod hud;
 mod input;
 pub mod log;
@@ -110,14 +111,24 @@ impl Plugin for CombatPlugin {
         app.init_resource::<CombatView>()
             .init_resource::<CombatPreview>()
             .init_resource::<Targeting>()
+            .init_resource::<hotbar::HotbarState>()
+            .add_message::<hotbar::HotbarPressed>()
             .init_resource::<SavedCameraMode>()
-            .add_systems(Startup, hud::spawn_combat_hud)
+            .add_systems(Startup, (hud::spawn_combat_hud, hotbar::spawn_hotbar))
+            .add_systems(
+                Update,
+                hotbar::hotbar_keys
+                    .run_if(resource_exists::<ButtonInput<KeyCode>>)
+                    .run_if(resource_exists::<crate::input::PointerProbe>)
+                    .before(AcruxSet::Input),
+            )
             .add_systems(
                 Update,
                 (
                     input::combat_input
                         .run_if(resource_exists::<ButtonInput<KeyCode>>)
                         .run_if(resource_exists::<ButtonInput<MouseButton>>),
+                    hotbar::hotbar_clicks,
                     input::apply_spell_selection.run_if(resource_exists::<Messages<SpellSelected>>),
                 )
                     .in_set(AcruxSet::Input),
@@ -126,6 +137,7 @@ impl Plugin for CombatPlugin {
                 Update,
                 (
                     events::ingest_events,
+                    hotbar::ingest_hotbar_events,
                     overlay::update_preview,
                     (
                         hud::update_ribbon,
@@ -137,6 +149,7 @@ impl Plugin for CombatPlugin {
                         overlay::update_preview_label,
                     ),
                     overlay::draw_overlays.run_if(resource_exists::<GizmoConfigStore>),
+                    hotbar::update_hotbar,
                 )
                     .chain()
                     .in_set(AcruxSet::Present),

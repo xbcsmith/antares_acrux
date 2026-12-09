@@ -6,11 +6,13 @@
 //! Drawing code only records a [`ScreenAction`]; [`ScreenState::apply`] turns
 //! it into [`GameCommand`]s, so every button's effect is testable headlessly.
 
+use super::creation::{CreationDraft, CreationEdit};
 use super::routing::{NpcRole, Screen, ScreenStack};
 use acrux_domain::inventory::EquipSlot;
 use acrux_domain::party::Party;
 use acrux_domain::resources::RestDuration;
 use acrux_domain::types::{ContentId, EntityUid};
+use acrux_protocol::build::{BuildCommand, BuildEvent};
 use acrux_protocol::combat::CombatCommand;
 use acrux_protocol::economy::EconomyCommand;
 use acrux_protocol::save::{SaveCommand, SaveEvent, SaveSlotInfo};
@@ -143,6 +145,26 @@ pub enum ScreenAction {
     ConfirmDelete(String),
     /// Choose who the next item or spell is used on.
     SelectTarget(EntityUid),
+    /// Open another screen (pause menu entries).
+    Open(Screen),
+    /// Edit the character creation draft.
+    Creation(CreationEdit),
+    /// Submit the character creation draft.
+    CreateCharacter,
+    /// Advance a member one level in a class.
+    LevelUp {
+        /// Member.
+        member: EntityUid,
+        /// Class advanced.
+        class_id: ContentId,
+    },
+    /// Take a feat with a free slot.
+    TakeFeat {
+        /// Member.
+        member: EntityUid,
+        /// Feat.
+        feat_id: ContentId,
+    },
 }
 
 /// A spell chosen in the spellbook during combat, for the tactical bar to aim.
@@ -184,6 +206,8 @@ pub struct ScreenState {
     pub confirm_delete: Option<String>,
     /// Area to reload after a successful load, until the host handles it.
     pub reload_area: Option<Option<ContentId>>,
+    /// Character creation wizard draft.
+    pub creation: CreationDraft,
 }
 
 impl ScreenState {
@@ -270,8 +294,69 @@ impl ScreenState {
             GameEvent::Save(SaveEvent::Failed { reason, .. }) => {
                 self.notice = Some(reason.clone());
             }
-            GameEvent::CommandRejected { reason } => self.notice = Some(reason.clone()),
+            GameEvent::CommandRejected { reason } => {
+                self.creation.awaiting = false;
+                self.notice = Some(reason.clone());
+            }
             _ => {}
+        }
+    }
+
+    /// Reacts to build events and returns the follow-up commands: once a
+    /// created character exists, the feat picked in the wizard is taken and
+    /// the wizard closes. A level-up or feat selects the member and notes it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::screens::ScreenState;
+    /// use acrux_domain::types::EntityUid;
+    /// use acrux_protocol::GameEvent;
+    /// use acrux_protocol::build::BuildEvent;
+    ///
+    /// let mut state = ScreenState::default();
+    /// let event = GameEvent::Build(BuildEvent::CharacterCreated {
+    ///     member: EntityUid::new(),
+    ///     name: "Ada".into(),
+    /// });
+    /// // No create was pending, so nothing follows.
+    /// assert!(state.observe_build(&event).is_empty());
+    /// ```
+    pub fn observe_build(&mut self, event: &GameEvent) -> Vec<GameCommand> {
+        let GameEvent::Build(build) = event else {
+            return Vec::new();
+        };
+        match build {
+            BuildEvent::CharacterCreated { member, name } => {
+                if !self.creation.awaiting {
+                    return Vec::new();
+                }
+                let feat = self.creation.feat.take();
+                self.creation = CreationDraft::default();
+                self.stack.close(&Screen::Creation);
+                self.selected = Some(*member);
+                self.notice = Some(format!("{name} joins the party."));
+                feat.map(|feat_id| {
+                    GameCommand::Build(BuildCommand::TakeFeat {
+                        member: *member,
+                        feat_id,
+                    })
+                })
+                .into_iter()
+                .collect()
+            }
+            BuildEvent::LeveledUp {
+                level,
+                hp_gained,
+                sp_gained,
+                ..
+            } => {
+                self.notice = Some(format!(
+                    "Reached level {level}: +{hp_gained} HP, +{sp_gained} SP."
+                ));
+                Vec::new()
+            }
+            BuildEvent::FeatTaken { .. } => Vec::new(),
         }
     }
 
@@ -398,6 +483,33 @@ impl ScreenState {
                     spell_id,
                     target,
                 }));
+            }
+            ScreenAction::Open(screen) => out.commands = self.open(screen),
+            ScreenAction::Creation(edit) => self.creation.edit(edit),
+            ScreenAction::CreateCharacter => {
+                let taken = |slug: &str| party.members().iter().any(|m| m.id.as_str() == slug);
+                match self.creation.command(taken) {
+                    Ok(command) => {
+                        self.creation.awaiting = true;
+                        self.notice = None;
+                        out.commands.push(GameCommand::Build(command));
+                    }
+                    Err(error) => self.notice = Some(error.to_string()),
+                }
+            }
+            ScreenAction::LevelUp { member, class_id } => {
+                out.commands
+                    .push(GameCommand::Build(BuildCommand::LevelUpInClass {
+                        member,
+                        class_id,
+                    }));
+            }
+            ScreenAction::TakeFeat { member, feat_id } => {
+                out.commands
+                    .push(GameCommand::Build(BuildCommand::TakeFeat {
+                        member,
+                        feat_id,
+                    }));
             }
             ScreenAction::Save(slot) => out
                 .commands

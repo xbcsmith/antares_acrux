@@ -212,6 +212,8 @@ impl CombatView {
             | CombatEvent::OpportunityAttack { .. }
             | CombatEvent::AttackResolved { .. }
             | CombatEvent::SpellCast { .. }
+            | CombatEvent::ManeuverUsed { .. }
+            | CombatEvent::StanceChanged { .. }
             | CombatEvent::ItemUsed { .. }
             | CombatEvent::OverTime { .. } => {}
         }

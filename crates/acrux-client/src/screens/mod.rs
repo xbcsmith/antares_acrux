@@ -18,12 +18,16 @@
 //! | Inventory and sheet      | `I`                                                |
 //! | Spellbook                | `B`                                                |
 //! | Make camp                | `R`                                                |
+//! | Character creation       | `N`                                                |
+//! | Multiclass level-up      | `U`                                                |
 //! | Close screen / pause     | `Escape` (closes a screen, else cancels orders, else pauses) |
 //! | Merchant, inn, and so on | interact with the NPC                              |
 //!
 //! During tactical combat only the inventory, spellbook, and pause menu stay
 //! available; item use goes through the combat protocol and costs an action.
 
+mod creation;
+mod draw_build;
 mod draw_common;
 mod draw_inventory;
 mod draw_system;
@@ -31,6 +35,7 @@ mod draw_town;
 mod egui_system;
 mod feedback;
 mod layout;
+mod levelup;
 mod routing;
 mod saves;
 mod state;
@@ -41,9 +46,15 @@ mod view_items;
 mod view_saves;
 mod view_town;
 
+pub use creation::{
+    ATTRIBUTES, AttributeRow, CreationDraft, CreationEdit, CreationError, CreationStep, FeatRow,
+    MAX_NAME_CHARS, attribute_label, attribute_rows, describe_prerequisite, feat_rows,
+    preview_sheet, slug_from_name, unique_slug,
+};
 pub use draw_common::DrawCtx;
 pub use feedback::describe_event;
 pub use layout::{COLUMN_GAP, column_widths};
+pub use levelup::{ClassChoice, LevelUpView, levelup_members, levelup_view, member_feat_rows};
 pub use routing::{
     EscapeAction, Hotkey, NpcRole, Screen, ScreenStack, escape_action, npc_roles, press_hotkey,
 };

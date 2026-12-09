@@ -102,6 +102,7 @@ pub fn headless_app(campaign: ActiveCampaign) -> App {
         AcruxPhase2Plugin,
         AcruxPhase3Plugin,
         AcruxPhase4Plugin,
+        crate::AcruxPhase6Plugin,
     ));
     app.finish();
     app.cleanup();

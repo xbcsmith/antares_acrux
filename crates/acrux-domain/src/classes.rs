@@ -58,6 +58,10 @@ pub struct ClassDefinition {
     /// Items a new member starts with.
     #[serde(default)]
     pub starting_items: Vec<ContentId>,
+    /// Minimum attribute value a character needs to take a level in this class
+    /// as a further (non-primary) class.
+    #[serde(default)]
+    pub multiclass_requirement: Option<(Attribute, u8)>,
 }
 
 impl ClassDefinition {

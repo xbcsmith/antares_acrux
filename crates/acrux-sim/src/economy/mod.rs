@@ -63,6 +63,8 @@ pub struct EconomyState {
     pub(crate) area_id: Option<ContentId>,
     pub(crate) save_dir: Option<PathBuf>,
     pub(crate) combat_save: Option<String>,
+    pub(crate) companions: acrux_domain::companion::CompanionProgress,
+    pub(crate) banter_clock: f32,
 }
 
 pub(crate) fn member_mut(sim: &mut Simulation, uid: EntityUid) -> Outcome<&mut Character> {
@@ -124,10 +126,18 @@ pub(crate) fn is_dead(member: &Character) -> bool {
 impl Simulation {
     pub(crate) fn handle_economy(&mut self, command: EconomyCommand, events: &mut Vec<GameEvent>) {
         let mut out = Vec::new();
+        let field_rest = matches!(command, EconomyCommand::Rest { .. });
         let result = self.run_economy(command, &mut out);
         // Events produced before a late refusal are discarded: commands are atomic.
         match result {
-            Ok(()) => events.extend(out.into_iter().map(GameEvent::Economy)),
+            Ok(()) => {
+                let rested =
+                    field_rest && out.iter().any(|e| matches!(e, EconomyEvent::Rested { .. }));
+                events.extend(out.into_iter().map(GameEvent::Economy));
+                if rested {
+                    self.after_field_rest(events);
+                }
+            }
             Err(Refusal(reason)) => events.push(rejected(&reason)),
         }
     }

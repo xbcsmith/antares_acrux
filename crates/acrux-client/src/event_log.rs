@@ -7,6 +7,8 @@ use crate::session::{GameLog, GameSession};
 use acrux_domain::ai::AlertState;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameEvent;
+use acrux_protocol::companion::CompanionEvent;
+use acrux_protocol::dialogue::DialogueEvent;
 use acrux_protocol::script::ScriptNotice;
 
 /// Appends the line describing `event`, if it is worth telling the player.
@@ -98,6 +100,33 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
             | ScriptNotice::ActorDespawned { .. }
             | ScriptNotice::AreaTransitionRequested { .. } => return,
         },
+        GameEvent::Dialogue(event) => match event {
+            DialogueEvent::NodeShown { speaker, text, .. } => format!("{speaker}: \"{text}\""),
+            DialogueEvent::CheckRolled {
+                member,
+                label,
+                natural,
+                total,
+                dc,
+                success,
+                ..
+            } => format!(
+                "{} {label}: rolled {natural} (total {total} vs DC {dc}) - {}.",
+                name(*member),
+                if *success { "success" } else { "failure" }
+            ),
+            DialogueEvent::Started { .. }
+            | DialogueEvent::SpeakerChanged { .. }
+            | DialogueEvent::Ended { .. } => return,
+        },
+        // Banter is logged by the banter queue as each bubble appears.
+        GameEvent::Companion(CompanionEvent::CampScene { lines, .. }) => {
+            for (speaker, text) in lines {
+                log.push(format!("{speaker}: \"{text}\""));
+            }
+            return;
+        }
+        GameEvent::Companion(_) => return,
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::MoveOrdered { .. }
@@ -105,6 +134,7 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
         | GameEvent::TriggerEntered { .. }
         | GameEvent::Combat(_)
         | GameEvent::Economy(_)
+        | GameEvent::Build(_)
         | GameEvent::Save(_) => return,
     };
     log.push(line);

@@ -5,11 +5,21 @@
 
 use crate::classes::ClassDefinition;
 use crate::inventory::{Equipment, Inventory};
+use crate::items::types::Alignment;
 use crate::races::RaceDefinition;
 use crate::stats::{AttributePair16, Resistances, Stats};
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Levels a character holds in one class beyond its primary class.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassLevel {
+    /// Class in `classes.ron`.
+    pub class_id: ContentId,
+    /// Levels taken in that class, from 1.
+    pub levels: u32,
+}
 
 /// Rules-side state of a character: build, pools, belongings, and training.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +59,16 @@ pub struct CharacterSheet {
     /// Trained ranks by skill.
     #[serde(default)]
     pub skill_ranks: BTreeMap<ContentId, u16>,
+    /// Moral alignment.
+    #[serde(default)]
+    pub alignment: Alignment,
+    /// Feats in `feats.ron` this character has taken.
+    #[serde(default)]
+    pub feats: BTreeSet<ContentId>,
+    /// Further classes beyond `class_id` (multiclassing, at most two). The
+    /// primary class holds `level` minus the sum of these levels.
+    #[serde(default)]
+    pub extra_classes: Vec<ClassLevel>,
 }
 
 impl CharacterSheet {
@@ -102,7 +122,16 @@ impl CharacterSheet {
             equipment: Equipment::default(),
             known_spells: BTreeSet::new(),
             skill_ranks: BTreeMap::new(),
+            alignment: Alignment::default(),
+            feats: BTreeSet::new(),
+            extra_classes: Vec::new(),
         }
+    }
+
+    /// Whether the character holds any level in `class`.
+    #[must_use]
+    pub fn has_class(&self, class: &ContentId) -> bool {
+        self.class_id == *class || self.extra_classes.iter().any(|c| c.class_id == *class)
     }
 
     /// Whether hit points remain.

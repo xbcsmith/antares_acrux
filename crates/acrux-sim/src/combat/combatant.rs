@@ -8,6 +8,7 @@ use super::{MonsterRuntime, Simulation};
 use acrux_domain::combat::dice::DiceRoller;
 use acrux_domain::combat::monster::MonsterAttack;
 use acrux_domain::conditions::{ActiveCondition, ConditionModifiers};
+use acrux_domain::feats::ManeuverKind;
 use acrux_domain::items::equipment_validation::{armor_class_bonus, equipped_weapon};
 use acrux_domain::stats::{Attribute, DamageType, Resistances};
 use acrux_domain::tactics::{ActionCost, AoeShape, BASE_MOVEMENT_M, STANDARD_REACH_M};
@@ -110,12 +111,18 @@ impl Simulation {
             let (mut speed, mut armor_class, mut base) = (10u8, 10, BASE_MOVEMENT_M);
             let mut resistances = Resistances::default();
             if let Some(sheet) = &member.sheet {
+                let passive = self.rules.feats.passive_totals(sheet);
                 speed = sheet.stats.speed.current;
                 armor_class += sheet.stats.speed.modifier()
-                    + armor_class_bonus(&sheet.equipment, &self.rules.items);
+                    + armor_class_bonus(&sheet.equipment, &self.rules.items)
+                    + passive.armor_class;
                 resistances = sheet.resistances;
                 if let Some(race) = self.rules.races.get(&sheet.race_id) {
                     base = race.movement_m;
+                }
+                base = (base + passive.movement_m).max(0.0);
+                if self.combat.maneuvers.stances.contains(&uid) {
+                    armor_class += ManeuverKind::DefensiveStance.profile().ac_bonus;
                 }
             }
             let speed_shift = mods.attributes.get(&Attribute::Speed).copied().unwrap_or(0);
@@ -189,8 +196,14 @@ impl Simulation {
         } else {
             &sheet.stats.might
         };
-        let base = stat.modifier() + level_bonus + mods.attack;
-        Some(match weapon {
+        let passive = self.rules.feats.passive_totals(sheet);
+        let stance = if self.combat.maneuvers.stances.contains(&uid) {
+            ManeuverKind::DefensiveStance.profile().attack_modifier
+        } else {
+            0
+        };
+        let base = stat.modifier() + level_bonus + mods.attack + passive.attack + stance;
+        let mut profile = match weapon {
             Some((item, data)) => AttackProfile {
                 name: item.name.clone(),
                 damage: data.damage,
@@ -217,7 +230,29 @@ impl Simulation {
                 on_hit: None,
                 cooldown_rounds: 0,
             },
-        })
+        };
+        profile.damage_bonus += passive.damage;
+        Some(profile)
+    }
+
+    /// Initiative bonus from the feats of a party member; zero for others.
+    pub(crate) fn feat_initiative(&self, uid: EntityUid) -> i32 {
+        self.party
+            .as_ref()
+            .and_then(|p| p.member(uid))
+            .and_then(|m| m.sheet.as_ref())
+            .map_or(0, |s| self.rules.feats.passive_totals(s).initiative)
+    }
+
+    /// Whether any condition currently affects a party member or monster.
+    pub(crate) fn has_condition(&self, uid: EntityUid) -> bool {
+        if let Some(member) = self.party.as_ref().and_then(|p| p.member(uid)) {
+            return !member.conditions.is_empty();
+        }
+        self.combat
+            .monsters
+            .get(&uid)
+            .is_some_and(|r| !r.conditions.is_empty())
     }
 
     /// The attack a creature makes when it opportunistically strikes someone

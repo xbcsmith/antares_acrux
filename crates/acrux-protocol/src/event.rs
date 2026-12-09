@@ -129,6 +129,12 @@ pub enum GameEvent {
     Economy(crate::economy::EconomyEvent),
     /// A save or load event.
     Save(crate::save::SaveEvent),
+    /// A dialogue session event (Phase 6).
+    Dialogue(crate::dialogue::DialogueEvent),
     /// Something a campaign script did, or a script failure.
     Script(crate::script::ScriptNotice),
+    /// A companion approval, quest, banter, or camp scene event.
+    Companion(crate::companion::CompanionEvent),
+    /// A character creation, feat, or multiclass event (Phase 6).
+    Build(crate::build::BuildEvent),
 }

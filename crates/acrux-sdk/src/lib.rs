@@ -11,6 +11,8 @@ pub mod packager;
 pub mod validation;
 mod validation_ai;
 mod validation_areas;
+mod validation_builds;
+mod validation_companions;
 mod validation_error;
 mod validation_nav_geometry;
 mod validation_navmesh;

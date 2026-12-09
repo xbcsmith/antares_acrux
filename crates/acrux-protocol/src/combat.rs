@@ -6,6 +6,7 @@
 //! Combat is gridless and turn based. Commands act for whoever holds the
 //! current turn, so they carry no actor identifier.
 
+use acrux_domain::feats::{ManeuverKind, Metamagic};
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +67,23 @@ pub enum CombatCommand {
         spell_id: ContentId,
         /// Where it is aimed.
         aim: SpellAim,
+        /// Metamagic applied to the cast; each must be known through a feat.
+        #[serde(default)]
+        metamagic: Vec<Metamagic>,
+    },
+    /// Make an attack with a feat maneuver (power attack, knockdown, cleave,
+    /// sneak attack). The attack spends the maneuver's cost, or the weapon's
+    /// when the maneuver is free.
+    UseManeuver {
+        /// Maneuver; the character must hold a feat granting it.
+        maneuver: ManeuverKind,
+        /// Creature to attack.
+        target_uid: Option<EntityUid>,
+    },
+    /// Switch a stance maneuver (defensive stance) on or off.
+    ToggleStance {
+        /// Stance maneuver.
+        maneuver: ManeuverKind,
     },
     /// Use a consumable from the backpack.
     UseItem {
@@ -279,6 +297,25 @@ pub enum CombatEvent {
         cover_bonus: i32,
         /// Attack bonus from elevation.
         elevation_bonus: i32,
+    },
+    /// A feat maneuver was used. The attack itself follows as
+    /// `AttackResolved`.
+    ManeuverUsed {
+        /// User.
+        uid: EntityUid,
+        /// Maneuver.
+        maneuver: ManeuverKind,
+        /// Creature attacked.
+        target: Option<EntityUid>,
+    },
+    /// A stance was switched on or off.
+    StanceChanged {
+        /// User.
+        uid: EntityUid,
+        /// Stance.
+        maneuver: ManeuverKind,
+        /// Whether it is now active.
+        active: bool,
     },
     /// A spell was cast.
     SpellCast {

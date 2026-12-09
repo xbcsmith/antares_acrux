@@ -3,6 +3,7 @@
 
 //! The `egui` pass that draws every open screen and forwards its actions.
 
+use super::draw_build::{draw_creation, draw_levelup};
 use super::draw_common::DrawCtx;
 use super::draw_inventory::draw_inventory;
 use super::draw_system::{draw_container, draw_pause, draw_rest, draw_spellbook};
@@ -20,6 +21,8 @@ fn title(screen: &Screen, session: &GameSession) -> String {
         Screen::SpellBook => "Spellbook".to_string(),
         Screen::Rest => "Camp".to_string(),
         Screen::Pause => "Paused".to_string(),
+        Screen::Creation => "Create Character".to_string(),
+        Screen::LevelUp => "Level Up".to_string(),
         Screen::Npc { npc_id, role } => session.0.rules().npcs.get(npc_id).map_or_else(
             || role.title().to_string(),
             |n| format!("{} - {}", n.name, role.title()),
@@ -33,6 +36,7 @@ fn default_size(screen: &Screen) -> [f32; 2] {
         Screen::Inventory | Screen::Container { .. } => [720.0, 460.0],
         Screen::Pause => [520.0, 420.0],
         Screen::Rest | Screen::SpellBook => [480.0, 360.0],
+        Screen::Creation | Screen::LevelUp => [560.0, 460.0],
         Screen::Npc { .. } => [600.0, 420.0],
     }
 }
@@ -87,6 +91,8 @@ pub fn draw_screens(
                     Screen::SpellBook => draw_spellbook(ui, &draw),
                     Screen::Rest => draw_rest(ui, &draw),
                     Screen::Pause => draw_pause(ui, &draw, &mut slot_name),
+                    Screen::Creation => draw_creation(ui, &draw),
+                    Screen::LevelUp => draw_levelup(ui, &draw),
                     Screen::Npc { npc_id, role } => draw_npc(ui, &draw, npc_id, *role),
                     Screen::Container { uid } => draw_container(ui, &draw, *uid),
                 });

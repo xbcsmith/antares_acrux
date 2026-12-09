@@ -154,6 +154,18 @@ pub fn log_lines(event: &CombatEvent, name: &dyn Fn(EntityUid) -> String) -> Vec
                 vec![format!("{} {} over time.", name(*uid), parts.join(" and "))]
             }
         }
+        CombatEvent::ManeuverUsed { uid, maneuver, .. } => {
+            vec![format!("{} uses {maneuver:?}.", name(*uid))]
+        }
+        CombatEvent::StanceChanged {
+            uid,
+            maneuver,
+            active,
+        } => vec![format!(
+            "{} {} {maneuver:?}.",
+            name(*uid),
+            if *active { "takes" } else { "leaves" }
+        )],
         CombatEvent::ActorDied { uid } => vec![format!("{} falls.", name(*uid))],
         CombatEvent::ActorFled { uid } => vec![format!("{} flees.", name(*uid))],
         CombatEvent::Ended {

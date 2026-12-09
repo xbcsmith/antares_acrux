@@ -57,6 +57,7 @@ impl Simulation {
         if party.is_empty() {
             return Err("nobody in the party can fight".to_string());
         }
+        self.combat.maneuvers.clear();
         // Everyone stops where they are.
         self.orders.clear();
         self.steer = [0.0; 2];
@@ -70,11 +71,9 @@ impl Simulation {
             let Some(view) = self.combatant(uid) else {
                 continue;
             };
-            entries.push(roll_initiative(
-                &mut SimDice(&mut self.rng),
-                uid,
-                view.speed,
-            ));
+            let mut entry = roll_initiative(&mut SimDice(&mut self.rng), uid, view.speed);
+            entry.total += self.feat_initiative(uid);
+            entries.push(entry);
             participants.insert(
                 uid,
                 Participant {
@@ -226,6 +225,7 @@ impl Simulation {
                 for runtime in self.combat.monsters.values_mut() {
                     runtime.cooldowns.tick_round();
                 }
+                self.combat.maneuvers.tick_round();
                 out.push(CombatEvent::RoundStarted { round });
             }
             let next = self

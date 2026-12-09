@@ -717,13 +717,15 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] `FeatDatabase`, active combat maneuvers, point-buy creation, and
-      multiclassing
+- [x] `FeatDatabase`, active combat maneuvers, point-buy creation, and
+      multiclassing (completed)
 - [ ] Visible DC skill-check dialogue UI with d20 roll breakdown and speaker
-      switching
+      switching (implemented and tested headlessly; not verified in a window)
 - [ ] Third-Person dialogue camera framing and exploration banter speech bubbles
-- [ ] Companion approval system, disposition tiers, and personal quest hooks
-- [ ] `docs/explanation/implementation.md` updated for Phase 6
+      (implemented and tested headlessly; not verified in a window)
+- [x] Companion approval system, disposition tiers, and personal quest hooks
+      (completed)
+- [x] `docs/explanation/implementation.md` updated for Phase 6 (completed)
 
 #### 6.6 Success Criteria
 

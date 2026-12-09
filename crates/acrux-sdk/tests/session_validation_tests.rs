@@ -27,6 +27,21 @@ fn database() -> ContentDatabase {
     }
 }
 
+/// Drops companions, banter, and companion dialogues, which reference party
+/// members these tests remove. Keeps the elder tree that scripts and NPCs use.
+fn without_party_content(db: &mut ContentDatabase) {
+    db.rules.companions = Default::default();
+    db.rules.banter = Default::default();
+    let elder = r#"[(id: "elder_greeting", speaker: "Elder", root: 1, nodes: { 1: (
+        text: "hi",
+        conditions: [Script(script_id: "elder_checks", function: "has_pulled_lever")],
+        actions: [Script(script_id: "elder_checks", function: "reward")]) })]"#;
+    match acrux_domain::dialogue::DialogueDatabase::from_ron_str(elder) {
+        Ok(dialogues) => db.rules.dialogues = dialogues,
+        Err(err) => panic!("elder tree must parse: {err}"),
+    }
+}
+
 fn id(value: &str) -> ContentId {
     match ContentId::new(value) {
         Ok(id) => id,
@@ -85,6 +100,7 @@ fn test_validate_config_reports_camera_controls_and_audio_errors() {
 fn test_validate_party_missing_file_is_only_a_warning() {
     let mut db = database();
     db.party = None;
+    without_party_content(&mut db);
     let found = findings(&db);
     assert_eq!(found, vec![Finding::MissingPartyFile]);
     assert_eq!(found[0].severity(), Severity::Warning);
@@ -137,6 +153,7 @@ fn test_validate_party_rejects_empty_roster() {
     if let Some(party) = db.party.as_mut() {
         party.members.clear();
     }
+    without_party_content(&mut db);
     assert!(matches!(
         findings(&db).as_slice(),
         [Finding::InvalidParty { .. }]
@@ -146,6 +163,7 @@ fn test_validate_party_rejects_empty_roster() {
 #[test]
 fn test_validate_party_warns_when_model_lacks_locomotion_clips() {
     let mut db = database();
+    without_party_content(&mut db);
     let Some(party) = db.party.as_mut() else {
         panic!("test campaign has a party");
     };

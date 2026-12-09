@@ -79,4 +79,8 @@ pub struct GameSnapshot {
     /// An open combat encounter serialized by the combat module as RON, or
     /// `None` when the party is exploring.
     pub combat: Option<String>,
+    /// Companion approvals, banter record, and seen camp scenes. Absent in
+    /// older saves.
+    #[serde(default)]
+    pub companions: acrux_domain::companion::CompanionProgress,
 }
