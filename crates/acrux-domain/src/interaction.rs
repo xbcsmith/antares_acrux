@@ -107,6 +107,12 @@ pub struct InteractableDef {
     /// Overrides the configured default interaction radius.
     #[serde(default)]
     pub interaction_radius_m: Option<f32>,
+    /// Doors only: a locked door refuses to open.
+    #[serde(default)]
+    pub locked: bool,
+    /// Doors only: whether the door is already open when the area loads.
+    #[serde(default)]
+    pub starts_open: bool,
 }
 
 /// Returns `true` when `actor` is close enough to `target` to interact.

@@ -1,17 +1,58 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Direct ground-clamped steering (Phase 3 replaces this with NavMesh paths).
+//! Host-provided world queries and ground-clamped stepping.
 
-use acrux_domain::types::WorldPos;
+use acrux_domain::types::{EntityUid, WorldPos};
 
-/// Host-provided collision and ground queries.
+/// Result of asking the host for a walkable route.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PathOutcome {
+    /// Waypoints to visit in order, ending at the destination (start excluded).
+    Path(Vec<WorldPos>),
+    /// Navigation covers both points but no route connects them.
+    Unreachable,
+    /// No navigation data here; walk straight and rely on collision.
+    NoNavigation,
+}
+
+/// Host-provided collision, ground, navigation, and sight queries.
+///
+/// Only [`MovementWorld::resolve_step`] is required; the defaults describe an
+/// open world with no navigation mesh.
 pub trait MovementWorld {
     /// Attempts one short horizontal step from `from` toward `(to_x, to_z)`.
     ///
     /// Returns the ground-clamped destination, or `None` when the step is
     /// blocked by an obstacle or leads off walkable ground.
     fn resolve_step(&self, from: WorldPos, to_x: f32, to_z: f32) -> Option<WorldPos>;
+
+    /// `false` while navigation data is still being built; ambient AI waits.
+    fn navigation_ready(&self) -> bool {
+        true
+    }
+
+    /// A walkable route from `from` to `to`.
+    fn find_path(&self, _from: WorldPos, _to: WorldPos) -> PathOutcome {
+        PathOutcome::NoNavigation
+    }
+
+    /// Nearest walkable point to `point`, or `None` when there is none nearby.
+    /// Hosts without navigation data return `point` unchanged.
+    fn project_to_nav(&self, point: WorldPos) -> Option<WorldPos> {
+        Some(point)
+    }
+
+    /// Whether nothing solid blocks the segment between two eye positions.
+    fn has_line_of_sight(&self, _from_eye: WorldPos, _to_eye: WorldPos) -> bool {
+        true
+    }
+
+    /// Crowd-avoidance velocity (m/s) for an agent, when a steering system is
+    /// moving it. `None` means follow the path directly.
+    fn steering_velocity(&self, _uid: EntityUid) -> Option<[f32; 3]> {
+        None
+    }
 }
 
 /// A [`MovementWorld`] with no obstacles that keeps the current height.

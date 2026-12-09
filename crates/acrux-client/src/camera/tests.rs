@@ -70,6 +70,7 @@ fn spawn_lead(app: &mut App, at: Vec3) {
             max_hp: 10,
             portrait_color: [0.0; 3],
             equipment: Default::default(),
+            stealth_modifier: 0,
         }],
     };
     let world = ClientMovementWorld {

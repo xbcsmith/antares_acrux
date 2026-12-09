@@ -4,6 +4,7 @@
 //! Area definitions (`data/areas/*.ron`) supporting deterministic outdoor
 //! chunked heightmap terrain and Wave Function Collapse (WFC) `.glb` dungeons.
 
+use crate::ai::AiProfile;
 use crate::interaction::{ActorKind, InteractableDef};
 use crate::models::AnimationAction;
 use crate::types::{ContentId, WorldPos};
@@ -532,6 +533,16 @@ pub struct AreaActorSpawn {
     /// Equipped `.glb` model IDs keyed by logical socket (`hand_r`, `hand_l`, `head`, `back`, `chest`).
     #[serde(default)]
     pub equipment: BTreeMap<String, ContentId>,
+    /// Ambient wandering, patrol, schedule, and perception behavior.
+    #[serde(default)]
+    pub ai_profile: AiProfile,
+    /// Waypoint IDs forming this actor's own route, used by a `Patrol` that
+    /// lists no waypoints.
+    #[serde(default)]
+    pub waypoints: Vec<ContentId>,
+    /// Trigger IDs that alert this actor when a party member enters them.
+    #[serde(default)]
+    pub triggers: Vec<ContentId>,
 }
 
 /// Complete area definition loaded from `data/areas/*.ron`.

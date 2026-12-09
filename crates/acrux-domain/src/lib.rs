@@ -6,10 +6,12 @@
 //! This crate intentionally has zero `bevy` dependencies so it can be shared
 //! across simulation, terrain generation, SDK validation, CLI, and GUI tools.
 
+pub mod ai;
 pub mod areas;
 pub mod audio;
 pub mod campaign;
 pub mod config;
+pub mod formation;
 pub mod interaction;
 pub mod models;
 pub mod party;

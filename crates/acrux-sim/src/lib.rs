@@ -10,7 +10,7 @@
 mod movement;
 mod simulation;
 
-pub use movement::{FlatGround, MovementWorld};
+pub use movement::{FlatGround, MovementWorld, PathOutcome};
 pub use simulation::{
     COMPANION_FOLLOW_DISTANCE_M, MAX_ADVANCE_SECS, STUCK_TIMEOUT_SECS, SimInteractable, Simulation,
 };

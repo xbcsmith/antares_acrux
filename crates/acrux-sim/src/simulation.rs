@@ -460,6 +460,9 @@ impl Simulation {
                 }
             }
             GameCommand::Interact { target_uid } => self.interact(target_uid, &mut events),
+            GameCommand::SetFormation { .. }
+            | GameCommand::SetFollowMode { .. }
+            | GameCommand::SetMemberHold { .. } => events.push(rejected("not implemented")),
             GameCommand::CancelOrders => {
                 self.orders.clear();
                 self.steer = [0.0; 2];

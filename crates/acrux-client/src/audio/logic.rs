@@ -101,7 +101,9 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
     match event {
         GameEvent::LeadChanged { .. } => Some(CUE_LEAD_SWITCH),
         GameEvent::MoveOrdered { .. } => Some(CUE_MOVE_ORDER),
-        GameEvent::MovementBlocked { .. } | GameEvent::CommandRejected { .. } => Some(CUE_BLOCKED),
+        GameEvent::MovementBlocked { .. }
+        | GameEvent::DoorLocked { .. }
+        | GameEvent::CommandRejected { .. } => Some(CUE_BLOCKED),
         GameEvent::Interacted { kind, .. } => Some(match kind {
             InteractableKind::Npc => CUE_INTERACT_NPC,
             InteractableKind::Monster => CUE_INTERACT_MONSTER,
@@ -112,7 +114,14 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::InteractionQueued { .. }
-        | GameEvent::InteractionCancelled { .. } => None,
+        | GameEvent::InteractionCancelled { .. }
+        | GameEvent::FormationChanged { .. }
+        | GameEvent::FollowModeChanged { .. }
+        | GameEvent::MemberHoldChanged { .. }
+        | GameEvent::DoorStateChanged { .. }
+        | GameEvent::AlertChanged { .. }
+        | GameEvent::TriggerEntered { .. }
+        | GameEvent::CompanionCaughtUp { .. } => None,
     }
 }
 

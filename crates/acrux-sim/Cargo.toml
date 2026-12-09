@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 acrux-domain.workspace = true
+acrux-nav.workspace = true
 acrux-protocol.workspace = true
 acrux-script.workspace = true
 rand.workspace = true
