@@ -129,4 +129,6 @@ pub enum GameEvent {
     Economy(crate::economy::EconomyEvent),
     /// A save or load event.
     Save(crate::save::SaveEvent),
+    /// Something a campaign script did, or a script failure.
+    Script(crate::script::ScriptNotice),
 }

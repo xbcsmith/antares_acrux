@@ -487,9 +487,9 @@ pub struct AreaTriggerDef {
     pub position: WorldPos,
     /// Volume geometry.
     pub shape: TriggerShape,
-    /// Optional script hook name (executed in Phase 5).
+    /// Script hooks bound to this content.
     #[serde(default)]
-    pub on_enter_script: Option<String>,
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 /// Authored navigation or spawn waypoint in an area.
@@ -588,6 +588,9 @@ pub struct AreaDefinition {
     /// Logical audio ID of the looping ambient bed.
     #[serde(default)]
     pub ambience: Option<ContentId>,
+    /// Script hooks bound to this content.
+    #[serde(default)]
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 /// Errors produced when loading an [`AreaDefinition`].

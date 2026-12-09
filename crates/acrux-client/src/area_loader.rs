@@ -18,6 +18,7 @@ use acrux_domain::areas::{
 };
 use acrux_domain::interaction::{InteractableDef, PropKind};
 use acrux_domain::models::EquipmentSocket;
+use acrux_domain::scripting::ScriptBindings;
 use acrux_domain::types::{ContentId, GameTime};
 use acrux_sdk::ContentDatabase;
 use acrux_terrain::{TerrainError, WfcError, generate_wfc_dungeon};
@@ -142,8 +143,8 @@ pub struct AreaTriggerEntity {
     pub trigger_id: ContentId,
     /// Volume geometry.
     pub shape: TriggerShape,
-    /// Optional script hook executed on enter (Phase 5).
-    pub on_enter_script: Option<String>,
+    /// Script hooks bound to the trigger.
+    pub scripts: ScriptBindings,
 }
 
 /// Component representing an authored navigation or spawn waypoint.
@@ -259,7 +260,7 @@ fn spawn_area_trigger(commands: &mut Commands, area_id: &ContentId, trigger: &Ar
         AreaTriggerEntity {
             trigger_id: trigger.id.clone(),
             shape: trigger.shape.clone(),
-            on_enter_script: trigger.on_enter_script.clone(),
+            scripts: trigger.scripts.clone(),
         },
         Transform::from_translation(Vec3::from_array(trigger.position.to_array())),
     ));
@@ -282,7 +283,7 @@ fn spawn_area_waypoint(commands: &mut Commands, area_id: &ContentId, waypoint: &
     ));
 }
 
-fn spawn_area_actor(
+pub(crate) fn spawn_area_actor(
     commands: &mut Commands,
     area_id: &ContentId,
     actor: &AreaActorSpawn,
@@ -290,7 +291,7 @@ fn spawn_area_actor(
     model_db: &ModelDatabaseResource,
     asset_server: Option<&AssetServer>,
     glb_cache: &mut GlbHandleCache,
-) {
+) -> Entity {
     let mut pos = Vec3::from_array(actor.position.to_array());
     if actor.snap_to_terrain
         && let Some(ref sampler) = terrain.sampler
@@ -330,7 +331,7 @@ fn spawn_area_actor(
     ));
 
     let Some(model_def) = model_db.0.get(&actor.model_id) else {
-        return;
+        return cmd.id();
     };
     if let Some(col) = collider_from_spec(&model_def.collider) {
         cmd.insert((col, CollisionLayers::new(WorldLayer::Actor, LayerMask::ALL)));
@@ -349,6 +350,7 @@ fn spawn_area_actor(
             .entity(root)
             .insert(AvatarRig::from_def(model_def, Handle::default()));
     }
+    root
 }
 
 fn spawn_area_interactable(

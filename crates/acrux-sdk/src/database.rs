@@ -10,6 +10,7 @@ use acrux_domain::models::{ModelDatabase, ModelDatabaseError};
 use acrux_domain::party::{PartyDefinition, PartyError};
 use acrux_domain::rules::{RulesContent, RulesContentError};
 use acrux_domain::types::ContentId;
+use acrux_script::{ScriptError, ScriptLibrary};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -35,6 +36,9 @@ pub enum DatabaseError {
     /// Failed to load a rules database from `data/`.
     #[error("Failed to load rules content: {0}")]
     Rules(#[source] Box<RulesContentError>),
+    /// Failed to read the `scripts/` directory.
+    #[error("Failed to load scripts: {0}")]
+    Scripts(#[source] Box<ScriptError>),
     /// Failed to enumerate `data/areas/`.
     #[error("Failed to read areas directory '{path}': {source}")]
     AreasDirIo {
@@ -80,6 +84,9 @@ pub struct ContentDatabase {
     pub audio: AudioManifest,
     /// Rules databases from `data/` (classes, items, spells, monsters, quests, ...).
     pub rules: RulesContent,
+    /// Compiled Rhai scripts from `scripts/*.rhai` (empty when absent). Scripts
+    /// that fail to compile are kept in [`ScriptLibrary::failures`].
+    pub scripts: ScriptLibrary,
 }
 
 impl ContentDatabase {
@@ -87,8 +94,8 @@ impl ContentDatabase {
     ///
     /// Reads `campaign.ron`, `config.ron` (falling back to [`GameConfig::default()`] when
     /// absent), `data/models.ron`, the optional `data/party.ron` and
-    /// `data/audio.ron`, and every `*.ron` file in `data/areas/` sorted
-    /// deterministically by filename.
+    /// `data/audio.ron`, every `*.rhai` script in `scripts/`, and every `*.ron` file in
+    /// `data/areas/` sorted deterministically by filename.
     ///
     /// # Errors
     ///
@@ -145,6 +152,9 @@ impl ContentDatabase {
         let rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
             .map_err(|e| DatabaseError::Rules(Box::new(e)))?;
 
+        let scripts = ScriptLibrary::load_dir(&campaign_dir.join("scripts"))
+            .map_err(|e| DatabaseError::Scripts(Box::new(e)))?;
+
         let areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
 
         Ok(Self {
@@ -156,6 +166,7 @@ impl ContentDatabase {
             party,
             audio,
             rules,
+            scripts,
         })
     }
 

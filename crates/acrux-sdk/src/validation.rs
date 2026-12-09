@@ -74,6 +74,7 @@ impl<'a> Validator<'a> {
         findings.extend(self.validate_audio());
         findings.extend(self.validate_areas());
         findings.extend(self.validate_rules());
+        findings.extend(self.validate_scripts());
         findings
     }
 
@@ -134,6 +135,29 @@ impl<'a> Validator<'a> {
     #[must_use]
     pub fn validate_rules(&self) -> Vec<CampaignValidationError> {
         crate::validation_rules::validate_rules(self.db)
+    }
+
+    /// Validates Rhai scripts: compile failures, hook bindings on areas, triggers,
+    /// interactables, NPCs, monsters, and items (script exists and defines the hook
+    /// function with two parameters), dialogue script conditions and actions, and
+    /// scripts that nothing references (a warning).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let mut db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_scripts().is_empty());
+    /// let id = acrux_domain::types::ContentId::new("orphan")?;
+    /// db.scripts.compile(id, "fn helper() { 1 }")?;
+    /// assert_eq!(Validator::new(&db).validate_scripts().len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn validate_scripts(&self) -> Vec<CampaignValidationError> {
+        crate::validation_scripts::validate_scripts(self.db)
     }
 
     /// Validates every `data/audio.ron` clip: path safety, existence, format, volume.

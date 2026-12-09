@@ -354,6 +354,68 @@ pub enum CampaignValidationError {
         /// Missing definition identifier.
         definition_id: ContentId,
     },
+    /// A script failed to compile.
+    #[error("Script '{script_id}' failed to compile: {message}")]
+    ScriptCompileFailed {
+        /// Script identifier (file stem under `scripts/`).
+        script_id: ContentId,
+        /// Compiler diagnostic.
+        message: String,
+    },
+    /// A hook binding names a script that does not exist in `scripts/`.
+    #[error("{owner} binds {hook} to unknown script '{script_id}'")]
+    UnknownScriptReference {
+        /// Description of the bound content (`area 'x'`, `npc 'y'`, ...).
+        owner: String,
+        /// Hook function name.
+        hook: &'static str,
+        /// Missing script identifier.
+        script_id: ContentId,
+    },
+    /// A hook binding names a script that lacks the hook's entry function.
+    #[error(
+        "{owner} binds {hook} to script '{script_id}', which has no hook function \
+         '{function}' taking {arity} parameters"
+    )]
+    MissingHookFunction {
+        /// Description of the bound content.
+        owner: String,
+        /// Hook function name.
+        hook: &'static str,
+        /// Script identifier.
+        script_id: ContentId,
+        /// Required function name.
+        function: &'static str,
+        /// Required parameter count.
+        arity: usize,
+    },
+    /// A dialogue script condition or action names a script that does not exist.
+    #[error("Dialogue '{dialogue_id}' references unknown script '{script_id}'")]
+    UnknownDialogueScript {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Missing script identifier.
+        script_id: ContentId,
+    },
+    /// A dialogue script condition or action names a function the script lacks.
+    #[error(
+        "Dialogue '{dialogue_id}' calls '{function}' in script '{script_id}', \
+         which does not define it with 1 parameter"
+    )]
+    MissingDialogueFunction {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Script identifier.
+        script_id: ContentId,
+        /// Missing function name.
+        function: String,
+    },
+    /// A script exists but nothing binds or calls it.
+    #[error("Script '{script_id}' is not referenced by any content")]
+    UnreferencedScript {
+        /// Unused script identifier.
+        script_id: ContentId,
+    },
 }
 
 impl CampaignValidationError {
@@ -366,7 +428,8 @@ impl CampaignValidationError {
             | Self::IgnoredDoorFlags { .. }
             | Self::OffNavMesh { .. }
             | Self::NavMeshDisconnected { .. }
-            | Self::NavMeshCheckSkipped { .. } => Severity::Warning,
+            | Self::NavMeshCheckSkipped { .. }
+            | Self::UnreferencedScript { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
@@ -393,7 +456,12 @@ impl CampaignValidationError {
             | Self::InvalidAiProfile { .. }
             | Self::UnknownRulesReference { .. }
             | Self::InvalidTacticalValue { .. }
-            | Self::UnknownActorDefinition { .. } => Severity::Error,
+            | Self::UnknownActorDefinition { .. }
+            | Self::ScriptCompileFailed { .. }
+            | Self::UnknownScriptReference { .. }
+            | Self::MissingHookFunction { .. }
+            | Self::UnknownDialogueScript { .. }
+            | Self::MissingDialogueFunction { .. } => Severity::Error,
         }
     }
 }

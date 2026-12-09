@@ -124,7 +124,8 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
         | GameEvent::CompanionCaughtUp { .. }
         | GameEvent::Combat(_)
         | GameEvent::Economy(_)
-        | GameEvent::Save(_) => None,
+        | GameEvent::Save(_)
+        | GameEvent::Script(_) => None,
     }
 }
 

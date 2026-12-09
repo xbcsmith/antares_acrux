@@ -9,4 +9,10 @@ workspace = true
 
 [dependencies]
 acrux-domain.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+rhai.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

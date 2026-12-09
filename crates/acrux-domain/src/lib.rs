@@ -35,6 +35,7 @@ pub mod resources;
 pub mod roster;
 pub mod rules;
 pub mod rules_loader;
+pub mod scripting;
 pub mod skill_checks;
 pub mod skill_resolver;
 pub mod skills;

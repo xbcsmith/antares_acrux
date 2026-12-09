@@ -17,6 +17,7 @@ mod movement;
 mod orders;
 mod route;
 mod save_game;
+mod scripting;
 mod simulation;
 
 pub use actors::{ActorSpawn, ActorState, CrowdIntent, SimTrigger, SimWaypoint};
@@ -31,6 +32,9 @@ pub use movement::{FlatGround, MovementWorld, PathOutcome};
 pub use orders::{CATCH_UP_DISTANCE_M, COMPANION_FOLLOW_DISTANCE_M};
 pub use route::{MAX_REPATHS, STUCK_TIMEOUT_SECS};
 pub use save_game::{SaveError, SaveGameManager};
+pub use scripting::{
+    HEARTBEAT_SECS, MAX_CHAIN_DEPTH, MAX_HOOK_CALLS, ScriptSubject, SimDialogueContext,
+};
 pub use simulation::{MAX_ADVANCE_SECS, Simulation};
 
 #[cfg(test)]

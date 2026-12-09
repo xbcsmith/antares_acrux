@@ -361,7 +361,10 @@ impl Simulation {
             for member in party.members() {
                 let key = (trigger.id.clone(), member.uid);
                 if !trigger.contains(member.position) {
-                    self.occupied_triggers.remove(&key);
+                    if self.occupied_triggers.remove(&key) {
+                        self.scripts
+                            .note_trigger_exit(trigger.id.clone(), member.uid);
+                    }
                     continue;
                 }
                 if !self.occupied_triggers.insert(key) {

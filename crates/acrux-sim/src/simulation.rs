@@ -51,6 +51,7 @@ pub struct Simulation {
     pub(crate) rules: std::sync::Arc<acrux_domain::rules::RulesContent>,
     pub(crate) economy: crate::economy::EconomyState,
     pub(crate) combat: crate::combat::CombatState,
+    pub(crate) scripts: crate::scripting::ScriptState,
 }
 
 impl Simulation {
@@ -91,6 +92,7 @@ impl Simulation {
             rules: std::sync::Arc::default(),
             economy: crate::economy::EconomyState::default(),
             combat: crate::combat::CombatState::default(),
+            scripts: crate::scripting::ScriptState::default(),
         }
     }
 
@@ -292,7 +294,9 @@ impl Simulation {
     }
 
     /// Removes all area state ahead of an area change: interactables, doors,
-    /// actors, markers, orders, and holds. The player's formation and follow
+    /// actors, markers, orders, holds, and script bindings and tags for
+    /// entities and triggers (area bindings registered with
+    /// [`Simulation::register_area_scripts`] stay). The player's formation and follow
     /// mode carry over to the next area.
     ///
     /// # Examples
@@ -317,6 +321,7 @@ impl Simulation {
         self.actors.clear();
         self.waypoints.clear();
         self.triggers.clear();
+        self.scripts.clear_area();
         self.reset_orders();
     }
 
@@ -378,6 +383,7 @@ impl Simulation {
         world: &dyn MovementWorld,
     ) -> Vec<GameEvent> {
         let mut events = Vec::new();
+        let mut scan_from = 0;
         if self.combat_active()
             && matches!(
                 command,
@@ -391,6 +397,11 @@ impl Simulation {
         }
         match command {
             GameCommand::LoadArea { area_id } => {
+                if let Some(previous) = self.economy.area_id.clone() {
+                    let exit = self.area_exit_work(&previous);
+                    self.dispatch_scripts(exit, events.len(), world, &mut events);
+                    scan_from = events.len();
+                }
                 self.economy.area_id = Some(area_id.clone());
                 events.push(GameEvent::AreaLoaded { area_id });
             }
@@ -461,6 +472,7 @@ impl Simulation {
             GameCommand::Save(command) => self.handle_save(command, &mut events),
             GameCommand::Combat(command) => self.handle_combat(command, world, &mut events),
         }
+        self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
         events
     }
 
@@ -497,6 +509,7 @@ impl Simulation {
             self.advance_combat(dt, world, events);
             return;
         }
+        self.scripts.tick(dt);
         self.clock_fraction += dt * GAME_MINUTES_PER_SECOND;
         if self.clock_fraction >= 1.0 {
             let whole = self.clock_fraction.floor();

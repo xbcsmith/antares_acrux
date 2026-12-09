@@ -15,6 +15,7 @@ mod validation_error;
 mod validation_nav_geometry;
 mod validation_navmesh;
 mod validation_rules;
+mod validation_scripts;
 mod validation_session;
 pub mod wav_builder;
 

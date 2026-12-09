@@ -10,11 +10,20 @@
                     (text: "We will.", actions: [StartQuest("goblin_trouble")]),
                     (text: "Here is a donation.", target: Some(2), conditions: [HasGold(50)], actions: [TakeGold(50)]),
                     (text: "Farewell."),
+                    (
+                        text: "I opened the sealed crypt door.",
+                        target: Some(3),
+                        conditions: [Script(script_id: "elder_checks", function: "has_pulled_lever")],
+                        actions: [Script(script_id: "elder_checks", function: "reward")],
+                    ),
                 ],
             ),
             2: (
                 text: "You are generous.",
                 actions: [ChangeReputation(faction: "town_guard", change: 5)],
+            ),
+            3: (
+                text: "Then the old seal is broken at last. Take this for your trouble.",
             ),
         },
     ),

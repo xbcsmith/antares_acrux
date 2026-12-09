@@ -506,3 +506,147 @@ by `ContentId`, and all runtime instances by `EntityUid`.
   registered.
 - A full explore, fight, loot, level-up, shop, rest, save, and load session has
   not been played end to end; the pieces are tested separately.
+
+---
+
+## Phase 5: Sandboxed Rhai Scripting Engine and NWN Event Hooks
+
+### 1. Domain schema (`crates/acrux-domain`)
+
+- `scripting.rs`: `ScriptHook` (the 14 Aurora-style hooks: `OnAreaEnter`,
+  `OnAreaExit`, `OnTriggerEnter`, `OnTriggerExit`, `OnHeartbeat`, `OnSpawn`,
+  `OnPerception`, `OnDialogueStart`, `OnUsed`, `OnLockTamper`, `OnDamaged`,
+  `OnDeath`, `OnCombatRoundEnd`, `OnRest`) and `ScriptBindings`, a map from hook
+  to script id. A binding `OnUsed: "pull_lever"` means
+  `<campaign>/scripts/pull_lever.rhai` must define `fn on_used(ctx, event)`.
+  Every hook entry point takes exactly two parameters.
+- An optional `scripts: ScriptBindings` field was added to `AreaDefinition`,
+  `AreaTriggerDef`, `NpcDefinition`, `MonsterDefinition`, `Item`, and
+  `InteractableDef`. It replaces the old `on_enter_script` placeholder on
+  triggers.
+- `DialogueCondition::Script` and `DialogueAction::Script` name a script and a
+  function that takes only `ctx`. `DialogueContext::script_condition` defaults
+  to `false`, so contexts without a script runtime fail closed.
+
+### 2. Script engine (`crates/acrux-script`)
+
+- `engine.rs`: `sandboxed_engine` builds a `rhai 1.27` engine from
+  `Engine::new_raw` plus the standard package only. There is no file, OS,
+  network, or module access, `eval` is disabled, and print and debug do nothing.
+  `SandboxLimits` defaults to `max_operations = 50_000`, `max_call_levels = 32`,
+  `max_expr_depths = (64, 32)`, `max_string_size = 16_384`,
+  `max_array_size = 1_024`, and a map cap of 1_024.
+- `library.rs`: `ScriptLibrary` compiles every `scripts/*.rhai` once into an
+  immutable cached `AST`. A script that fails to compile is recorded in
+  `failures()` and does not abort loading. It offers `call_hook`,
+  `call_condition`, `call_action`, `has_function`, and `functions`.
+- `context.rs`: the `ctx` object scripts receive. It never mutates game state:
+  it queues `ScriptCommand`s (capped at 256 per run) and reads through a
+  read-only `ScriptWorld` snapshot plus an overlay of its own queued writes, so
+  `set_flag` followed by `get_flag` agrees. API: `get_flag`, `set_flag`,
+  `quest_stage`, `start_quest`, `advance_quest`, `roll_skill_check`, `has_item`,
+  `give_item`, `take_item`, `give_gold`, `gold`, `spawn_actor`, `despawn_actor`,
+  `move_to_waypoint`, `bark`, `set_door_locked`, `apply_condition`,
+  `modify_companion_approval`, `start_combat`, `transition_area`.
+  `roll_skill_check` rolls `d20 + skill >= dc` from a `ChaCha8Rng` seeded by the
+  caller, so the same seed gives the same result.
+- `error.rs`: `ScriptError` (`Compile`, `UnknownScript`, `MissingFunction`,
+  `OperationLimit`, `LimitExceeded`, `Runtime`, `Io`). A runaway or misbehaving
+  script returns one of these and never panics.
+- World reads are answered by replay: a run that needs a value it has not yet
+  fetched aborts, the host supplies it, and the run restarts. Runs are
+  deterministic and only queue commands, so this is safe. Replays are capped at
+  1_024.
+
+### 3. Simulation dispatch (`crates/acrux-sim/src/scripting/`, `acrux-protocol`)
+
+- `GameEvent::Script(ScriptNotice)` reports `Bark`, `ActorSpawned`,
+  `ActorDespawned`, `AreaTransitionRequested`, `CompanionApprovalChanged`, and
+  `Failed`. Script errors surface as `Failed` and never stop the frame loop.
+- Public API on `Simulation`: `set_script_library`, `register_area_scripts`,
+  `bind_scripts` (with `ScriptSubject::{Area, Trigger, Entity}`), `set_tag`,
+  `uid_for_tag`, `bind_actor_definition`, `script_condition`,
+  `run_dialogue_script`, and `apply_dialogue_actions`. `SimDialogueContext`
+  implements `DialogueContext` over the simulation.
+- Hooks are derived by scanning each step's events once. Events produced by
+  scripts are scanned in the next layer, which is how chains happen. Chains stop
+  at `MAX_CHAIN_DEPTH = 8` or `MAX_HOOK_CALLS = 64` with a `Failed` notice. The
+  per-call seed is drawn from the simulation RNG only when a script runs.
+
+| Hook               | Fires from                                                       |
+| ------------------ | ---------------------------------------------------------------- |
+| `OnAreaExit`       | `LoadArea`, before the area changes                              |
+| `OnAreaEnter`      | `AreaLoaded`                                                     |
+| `OnTriggerEnter`   | `TriggerEntered`                                                 |
+| `OnTriggerExit`    | a party member leaving a trigger volume                          |
+| `OnHeartbeat`      | every `HEARTBEAT_SECS` (6 s) of exploration, for area + entities |
+| `OnSpawn`          | binding an entity, or a script `spawn_actor`                     |
+| `OnPerception`     | `AlertChanged` to Suspicious or Hostile                          |
+| `OnDialogueStart`  | `Interacted` with an NPC                                         |
+| `OnUsed`           | `Interacted` with a door, container, pickup; item use            |
+| `OnLockTamper`     | `DoorLocked`                                                     |
+| `OnDamaged`        | attack, spell, or over-time damage                               |
+| `OnDeath`          | `ActorDied`                                                      |
+| `OnCombatRoundEnd` | `RoundStarted` (previous round) and `Ended` (final round)        |
+| `OnRest`           | `EconomyEvent::Rested`                                           |
+
+Entity references in scripts are an authored tag (the area id of an actor or
+interactable), a party member id, or a runtime uid. Runtime bindings are not
+saved; flags and quests that scripts set persist through the economy state.
+
+### 4. SDK, client, and sample content
+
+- `ContentDatabase.scripts` loads `<campaign>/scripts/`.
+  `Validator:: validate_scripts` (part of `validate_without_navmesh`) reports
+  compile failures, unknown script references, missing or wrong-arity hook
+  functions, unknown dialogue scripts, missing dialogue functions (arity 1), and
+  a warning for scripts nothing references.
+- The client registers the library, area, trigger, and entity bindings when an
+  area loads (windowed and headless), logs barks and failures, handles
+  `AreaTransitionRequested` through the existing area reload path, and spawns or
+  removes script-spawned actor visuals.
+- `data/test_campaign/scripts/`: `crypt_trap` (a one-shot dart trap with a
+  perception check and a poison condition), `crypt_lever` (unlocks the sealed
+  door), `crypt_ambush` (spawns a goblin and starts combat), `crypt_welcome` and
+  `meadow_welcome` (area enter), `enter_dungeon_crypt` and `return_to_meadow`
+  (area transitions that replace the old placeholders), and `elder_checks`
+  (dialogue condition and action).
+
+### 5. Verification
+
+- Script crate tests cover infinite-loop termination, size caps, the absence of
+  `eval` and file access, deterministic `roll_skill_check`, all 14 hooks, a
+  missing hook function, syntax errors landing in `failures()`, and every
+  command variant.
+- Simulation tests cover every hook through its real dispatch point, runaway and
+  failing scripts, command effects, determinism, the chain caps, and dialogue
+  integration.
+- SDK tests cover malformed `.rhai`, missing hook functions, wrong arity, and
+  unknown script references. A client integration test uses the lever and the
+  trap plate in the crypt.
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` pass, and
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings. `cargo audit --deny warnings` fails on 15 warnings (yanked and
+  unmaintained crates such as `serde`, `chrono`, `bincode`, `heapless`, and
+  `ttf-parser`); none involve `rhai` or the crates it added.
+
+### 6. Known Limitations
+
+- Nothing was run in a window. Headless verification ran on `outdoor_meadow`
+  only. A headless walk of the ambush and of the meadow and crypt transitions
+  was not run, and the dialogue script condition and action are checked
+  statically, not exercised in a conversation.
+- `OnAreaEnter` fires when `GameCommand::LoadArea` is sent, which the windowed
+  client does and the headless app does not.
+- `move_to_waypoint` teleports rather than routing. Spawned actors use a default
+  AI profile. `modify_companion_approval` only emits a notice because there is
+  no approval system yet.
+- The lever is a Container interaction, because `PropKind` has no lever kind.
+- Dialogue actions `GrantExperience`, `LearnSpell`, `Recruit*`, `TriggerEvent`,
+  and the `Open*` screens are left to the host UI.
+- `OnPerception` fires for Suspicious and Hostile; the codebase has no "Alerted"
+  state. `OnCombatRoundEnd` misses a combatant already removed from the fight.
+- The sim combat hook test reads `data/test_campaign/data`, so changing the
+  goblin or party there can break it.

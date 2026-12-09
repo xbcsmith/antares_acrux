@@ -306,6 +306,9 @@ pub struct Item {
     /// Model identifier in `models.ron`.
     #[serde(default)]
     pub model_id: Option<ContentId>,
+    /// Script hooks bound to this content.
+    #[serde(default)]
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 impl Item {

@@ -146,6 +146,9 @@ pub struct NpcDefinition {
     /// Base fee per level for training.
     #[serde(default)]
     pub training_fee_base: u32,
+    /// Script hooks bound to this content.
+    #[serde(default)]
+    pub scripts: crate::scripting::ScriptBindings,
 }
 
 impl NpcDefinition {
