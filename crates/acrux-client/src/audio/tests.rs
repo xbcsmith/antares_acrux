@@ -340,6 +340,7 @@ fn test_footsteps_sound_only_while_the_lead_moves() {
             max_hp: 10,
             portrait_color: [1.0; 3],
             equipment: BTreeMap::new(),
+            stealth_modifier: 0,
         }],
     };
     let spawned = app

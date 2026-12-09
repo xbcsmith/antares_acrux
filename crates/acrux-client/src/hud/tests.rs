@@ -41,6 +41,7 @@ fn definition(count: usize) -> PartyDefinition {
                 max_hp: 10,
                 portrait_color: [0.2, 0.4, 0.6],
                 equipment: Default::default(),
+                stealth_modifier: 0,
             }
         })
         .collect();

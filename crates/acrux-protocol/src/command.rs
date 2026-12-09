@@ -3,6 +3,7 @@
 
 //! Commands accepted by the authoritative simulation.
 
+use acrux_domain::formation::{FormationKind, PartyFollowMode};
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,23 @@ pub enum GameCommand {
     Interact {
         /// Interactable to use.
         target_uid: EntityUid,
+    },
+    /// Choose the shape companions take around the lead.
+    SetFormation {
+        /// New formation.
+        formation: FormationKind,
+    },
+    /// Choose which companions follow the lead.
+    SetFollowMode {
+        /// New follow mode.
+        mode: PartyFollowMode,
+    },
+    /// Mark a member to stay put while in `HoldSelected` mode.
+    SetMemberHold {
+        /// Member to mark.
+        entity_uid: EntityUid,
+        /// Whether the member holds position.
+        hold: bool,
     },
     /// Drop all queued movement and interaction orders.
     CancelOrders,

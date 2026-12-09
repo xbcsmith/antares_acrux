@@ -34,13 +34,24 @@ acrux-protocol = { path = "crates/acrux-protocol" }
 acrux-script = { path = "crates/acrux-script" }
 acrux-sim = { path = "crates/acrux-sim" }
 acrux-terrain = { path = "crates/acrux-terrain" }
-acrux-nav = { path = "crates/acrux-nav" }
+acrux-nav = { path = "crates/acrux-nav", default-features = false }
 acrux-sdk = { path = "crates/acrux-sdk" }
 
 # Game engine & physics
 bevy = { version = "0.20.1", default-features = true, features = ["wav"] }
 avian3d = { version = "0.8.0", default-features = true }
 bevy_procedural_tilemaps = { version = "0.5.1", default-features = false }
+
+# Navigation: NavMesh generation and crowd steering
+# 0.5 is the version bevy_rerecast is built on.
+rerecast = "0.5.1"
+landmass = "0.9.3"
+# Matches the glam version in rerecast's public API.
+glam = "0.33"
+bevy_rerecast = { version = "0.6.1", default-features = false, features = ["bevy_mesh"] }
+avian_rerecast = "0.7.1"
+bevy_landmass = { version = "0.13.0", default-features = false }
+landmass_rerecast = "0.4.0"
 
 # Procedural noise & math
 noiz = "0.6.0"
@@ -63,3 +74,10 @@ tracing = "0.1.44"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 tempfile = "3.20"
+
+# NavMesh voxelization and pathfinding are far too slow unoptimized.
+[profile.dev.package.rerecast]
+opt-level = 3
+
+[profile.dev.package.landmass]
+opt-level = 3

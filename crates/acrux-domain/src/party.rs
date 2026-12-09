@@ -41,6 +41,9 @@ pub struct PartyMemberDef {
     /// Equipped model IDs keyed by socket (`hand_r`, `hand_l`, `head`, ...).
     #[serde(default)]
     pub equipment: BTreeMap<String, ContentId>,
+    /// Bonus added to the d20 stealth roll against enemy perception.
+    #[serde(default)]
+    pub stealth_modifier: i32,
 }
 
 /// Starting party loaded from `data/party.ron`.
@@ -158,6 +161,8 @@ pub struct Character {
     pub position: WorldPos,
     /// Facing yaw in radians around `+Y` (`0` faces `+Z`).
     pub yaw_rad: f32,
+    /// Bonus added to the d20 stealth roll against enemy perception.
+    pub stealth_modifier: i32,
 }
 
 /// The active party and which member is currently led by the player.
@@ -209,6 +214,7 @@ impl Party {
                 equipment: def.equipment.clone(),
                 position: spawn,
                 yaw_rad,
+                stealth_modifier: def.stealth_modifier,
             })
             .collect();
         let lead_member_uid = members
@@ -444,6 +450,7 @@ mod tests {
                     max_hp: 10,
                     portrait_color: [0.0; 3],
                     equipment: BTreeMap::new(),
+                    stealth_modifier: 0,
                 })
             })
             .collect();

@@ -240,6 +240,12 @@ pub struct ControlsConfig {
     pub snap_to_lead: InputKey,
     /// Cancel queued movement and interaction.
     pub cancel: InputKey,
+    /// Switch to the next party formation.
+    pub cycle_formation: InputKey,
+    /// Toggle between grouped following and moving the lead alone.
+    pub toggle_group: InputKey,
+    /// Toggle holding the companions' positions.
+    pub toggle_hold: InputKey,
     /// Keys selecting party slots `1..=6`.
     pub select_member: [InputKey; 6],
     /// Two presses of a slot key within this window snap the camera to that member.
@@ -264,6 +270,9 @@ impl Default for ControlsConfig {
             cycle_lead: InputKey::Tab,
             snap_to_lead: InputKey::C,
             cancel: InputKey::Escape,
+            cycle_formation: InputKey::F,
+            toggle_group: InputKey::G,
+            toggle_hold: InputKey::H,
             select_member: [
                 InputKey::F1,
                 InputKey::F2,

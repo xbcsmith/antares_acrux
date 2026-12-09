@@ -94,6 +94,7 @@ fn member(id: &str) -> PartyMemberDef {
         max_hp: 10,
         portrait_color: [0.5; 3],
         equipment: Default::default(),
+        stealth_modifier: 0,
     }
 }
 

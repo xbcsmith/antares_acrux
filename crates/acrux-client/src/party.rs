@@ -295,7 +295,15 @@ fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEvent) {
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::MoveOrdered { .. }
-        | GameEvent::InteractionCancelled { .. } => {}
+        | GameEvent::InteractionCancelled { .. }
+        | GameEvent::FormationChanged { .. }
+        | GameEvent::FollowModeChanged { .. }
+        | GameEvent::MemberHoldChanged { .. }
+        | GameEvent::DoorStateChanged { .. }
+        | GameEvent::DoorLocked { .. }
+        | GameEvent::AlertChanged { .. }
+        | GameEvent::TriggerEntered { .. }
+        | GameEvent::CompanionCaughtUp { .. } => {}
     }
 }
 

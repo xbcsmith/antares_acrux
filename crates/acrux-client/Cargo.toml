@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 acrux-domain.workspace = true
-acrux-nav.workspace = true
+acrux-nav = { workspace = true, features = ["engine"] }
 acrux-protocol.workspace = true
 acrux-sdk.workspace = true
 acrux-sim.workspace = true

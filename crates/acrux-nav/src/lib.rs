@@ -3,6 +3,8 @@
 
 //! 3D navigation mesh and crowd steering subsystem (implemented in Phase 3).
 
+pub mod formation;
+
 use thiserror::Error;
 
 /// Errors returned by the navigation subsystem.
