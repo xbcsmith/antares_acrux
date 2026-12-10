@@ -1,4 +1,4 @@
-# acrux
+# Antares: Acrux
 
 A party-based computer role-playing game (CRPG) with turn based combat. Data
 driven with an SDK that is used to create custom campaigns. Users are ableto

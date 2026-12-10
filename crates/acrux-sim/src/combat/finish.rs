@@ -57,6 +57,7 @@ impl Simulation {
             self.reward(&dead, &mut summary);
         }
         for uid in dead {
+            self.remember_defeat(uid);
             self.combat.monsters.remove(&uid);
             self.actors.retain(|a| a.uid != uid);
             self.interactables.remove(&uid);

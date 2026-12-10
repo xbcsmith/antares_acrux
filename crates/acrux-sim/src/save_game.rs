@@ -238,13 +238,24 @@ impl Simulation {
             formation: self.formation,
             follow_mode: self.follow_mode,
             merchants: self.economy.merchants.clone(),
-            containers: self.economy.containers.clone(),
+            // Area containers are saved by authored key, not by uid.
+            containers: self
+                .economy
+                .containers
+                .iter()
+                .filter(|(uid, _)| !self.economy.container_keys.contains_key(uid))
+                .map(|(uid, contents)| (*uid, contents.clone()))
+                .collect(),
+            stored_containers: self.economy.stored_containers.clone(),
+            defeated: self.saved_defeated(),
+            doors: self.saved_doors(),
             active_spells: self.economy.active_spells.clone(),
             quest_log: self.economy.quest_log.clone(),
             flags: self.economy.flags.clone(),
             reputation: self.economy.reputation.clone(),
             combat: self.economy.combat_save.clone(),
             companions: self.economy.companions.clone(),
+            stronghold: self.stronghold.clone(),
         }
     }
 
@@ -284,6 +295,9 @@ impl Simulation {
         self.economy.area_id = snapshot.area_id;
         self.economy.merchants = snapshot.merchants;
         self.economy.containers = snapshot.containers;
+        self.economy.container_keys.clear();
+        self.economy.stored_containers = snapshot.stored_containers;
+        self.restore_area_memory(snapshot.defeated, snapshot.doors);
         self.economy.active_spells = snapshot.active_spells;
         self.economy.quest_log = snapshot.quest_log;
         self.economy.flags = snapshot.flags;
@@ -291,6 +305,9 @@ impl Simulation {
         self.economy.combat_save = snapshot.combat;
         self.economy.companions = snapshot.companions;
         self.economy.banter_clock = 0.0;
+        self.stronghold = snapshot.stronghold;
+        self.siege_attackers.clear();
+        self.found_stronghold();
         self.steer = [0.0; 2];
         self.reset_orders();
         Ok(())

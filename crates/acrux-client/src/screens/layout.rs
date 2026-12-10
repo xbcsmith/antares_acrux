@@ -62,6 +62,8 @@ pub fn columns(
                     ui.set_width(width);
                     egui::ScrollArea::vertical()
                         .id_salt((id, index))
+                        // Shrink to the column's width, never its height.
+                        .auto_shrink([true, false])
                         .max_height(height)
                         .show(ui, |ui| draw(ui));
                 },

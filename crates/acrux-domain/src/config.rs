@@ -256,6 +256,8 @@ pub struct ControlsConfig {
     pub character_creation: InputKey,
     /// Open the multiclass level-up wizard outside combat.
     pub level_up: InputKey,
+    /// Open the stronghold management screen outside combat.
+    pub stronghold: InputKey,
     /// Keys using hotbar maneuvers `1..=5` during a party turn in combat.
     /// They take priority over `select_member` while a fight is under way.
     pub maneuver_hotbar: [InputKey; 5],
@@ -291,6 +293,7 @@ impl Default for ControlsConfig {
             rest: InputKey::R,
             character_creation: InputKey::N,
             level_up: InputKey::U,
+            stronghold: InputKey::K,
             maneuver_hotbar: [
                 InputKey::F1,
                 InputKey::F2,

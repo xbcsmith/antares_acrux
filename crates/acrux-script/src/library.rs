@@ -34,6 +34,7 @@ const MAX_REPLAYS: usize = 1_024;
 ///     fn item_count(&self, _: &ContentId) -> u32 { 0 }
 ///     fn gold(&self) -> u64 { 0 }
 ///     fn skill_value(&self, _: &ContentId) -> i32 { 0 }
+///     fn stronghold_tier(&self, _: Option<&ContentId>) -> u32 { 0 }
 /// }
 ///
 /// let mut library = ScriptLibrary::new();
@@ -386,6 +387,13 @@ mod tests {
         fn skill_value(&self, _: &ContentId) -> i32 {
             3
         }
+        fn stronghold_tier(&self, slot: Option<&ContentId>) -> u32 {
+            match slot.map(ContentId::as_str) {
+                None => 3,
+                Some("gate") => 2,
+                Some(_) => 0,
+            }
+        }
     }
 
     fn cid(s: &str) -> ContentId {
@@ -533,6 +541,8 @@ mod tests {
                 ok = ok && !ctx.has_item("key");
                 ctx.give_gold(5);
                 ok = ok && ctx.gold() == 15;
+                ok = ok && ctx.stronghold_tier() == 3 && ctx.stronghold_tier("gate") == 2;
+                ok = ok && ctx.stronghold_tier("forge") == 0;
                 ctx.set_flag(if ok { "pass" } else { "fail" }, true);
             }"#;
         let out = act(src).unwrap();
@@ -656,6 +666,16 @@ mod tests {
                 ScriptCommand::TransitionArea {
                     area_id: cid("cave"),
                     waypoint: Some(s("in")),
+                },
+            ),
+            (
+                "ctx.trigger_siege()",
+                ScriptCommand::TriggerSiege { siege_id: None },
+            ),
+            (
+                "ctx.trigger_siege(\"raid\")",
+                ScriptCommand::TriggerSiege {
+                    siege_id: Some(cid("raid")),
                 },
             ),
         ];

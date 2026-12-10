@@ -82,6 +82,8 @@ pub enum Screen {
     Creation,
     /// Multiclass level-up wizard.
     LevelUp,
+    /// Stronghold management.
+    Stronghold,
     /// An NPC's merchant, inn, temple, or training screen.
     Npc {
         /// NPC definition in `npcs.ron`.
@@ -268,6 +270,8 @@ pub enum Hotkey {
     Creation,
     /// Level-up key.
     LevelUp,
+    /// Stronghold management key.
+    Stronghold,
 }
 
 impl Hotkey {
@@ -280,6 +284,7 @@ impl Hotkey {
             Self::Rest => Screen::Rest,
             Self::Creation => Screen::Creation,
             Self::LevelUp => Screen::LevelUp,
+            Self::Stronghold => Screen::Stronghold,
         }
     }
 }
@@ -331,6 +336,8 @@ mod tests {
             (Hotkey::SpellBook, true, true),
             (Hotkey::Rest, false, true),
             (Hotkey::Rest, true, false),
+            (Hotkey::Stronghold, false, true),
+            (Hotkey::Stronghold, true, false),
         ];
         for (key, combat, opens) in cases {
             let mut stack = ScreenStack::default();

@@ -19,6 +19,7 @@ mod validation_navmesh;
 mod validation_rules;
 mod validation_scripts;
 mod validation_session;
+mod validation_stronghold;
 pub mod wav_builder;
 
 pub use database::{ContentDatabase, DatabaseError};

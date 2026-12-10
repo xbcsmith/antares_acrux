@@ -137,4 +137,6 @@ pub enum GameEvent {
     Companion(crate::companion::CompanionEvent),
     /// A character creation, feat, or multiclass event (Phase 6).
     Build(crate::build::BuildEvent),
+    /// A stronghold event (Phase 7).
+    Stronghold(crate::stronghold::StrongholdEvent),
 }

@@ -36,6 +36,9 @@ pub trait ScriptWorld {
     fn gold(&self) -> u64;
     /// Best party member's value for `skill`.
     fn skill_value(&self, skill: &ContentId) -> i32;
+    /// Tier of the stronghold building in `slot`, or the highest tier of any
+    /// building when `slot` is `None`. `0` without a stronghold.
+    fn stronghold_tier(&self, slot: Option<&ContentId>) -> u32;
 }
 
 /// A value carried in a [`ScriptEvent`].
@@ -226,6 +229,11 @@ pub enum ScriptCommand {
         /// Optional arrival waypoint.
         waypoint: Option<String>,
     },
+    /// Announce a stronghold siege (`ctx.trigger_siege()`).
+    TriggerSiege {
+        /// Siege identifier; `None` picks the first one defined.
+        siege_id: Option<ContentId>,
+    },
 }
 
 /// Commands queued by one script run, in order.
@@ -243,6 +251,7 @@ pub(crate) enum Read {
     Item(ContentId),
     Gold,
     Skill(ContentId),
+    StrongholdTier(Option<ContentId>),
 }
 
 /// World values fetched so far, kept across replays.
@@ -253,6 +262,7 @@ pub(crate) struct ReadCache {
     items: BTreeMap<ContentId, u32>,
     gold: Option<u64>,
     skills: BTreeMap<ContentId, i32>,
+    tiers: BTreeMap<Option<ContentId>, u32>,
 }
 
 impl ReadCache {
@@ -274,6 +284,10 @@ impl ReadCache {
             Read::Skill(s) => {
                 let v = world.skill_value(&s);
                 self.skills.insert(s, v);
+            }
+            Read::StrongholdTier(slot) => {
+                let v = world.stronghold_tier(slot.as_ref());
+                self.tiers.insert(slot, v);
             }
         }
     }
@@ -412,6 +426,14 @@ impl ScriptContext {
             .unwrap_or(i64::MAX)
             .saturating_add(s.gold_delta);
         Ok(total.max(0))
+    }
+
+    fn stronghold_tier(&self, slot: Option<ContentId>) -> Result<i64, RhaiError> {
+        let mut s = self.st();
+        match s.cache.tiers.get(&slot) {
+            Some(v) => Ok(i64::from(*v)),
+            None => Err(s.need(Read::StrongholdTier(slot))),
+        }
     }
 
     fn roll_skill_check(&self, skill: &ContentId, dc: i64) -> Result<bool, RhaiError> {
@@ -591,6 +613,20 @@ pub(crate) fn register_api(engine: &mut Engine) {
         c.push(ScriptCommand::TransitionArea {
             area_id: id(&a)?,
             waypoint: Some(w.to_string()),
+        })
+    });
+    engine.register_fn("stronghold_tier", |c: ScriptContext| {
+        c.stronghold_tier(None)
+    });
+    engine.register_fn("stronghold_tier", |c: ScriptContext, slot: S| {
+        c.stronghold_tier(Some(id(&slot)?))
+    });
+    engine.register_fn("trigger_siege", |c: ScriptContext| {
+        c.push(ScriptCommand::TriggerSiege { siege_id: None })
+    });
+    engine.register_fn("trigger_siege", |c: ScriptContext, siege: S| {
+        c.push(ScriptCommand::TriggerSiege {
+            siege_id: Some(id(&siege)?),
         })
     });
 }

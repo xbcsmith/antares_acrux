@@ -6,7 +6,9 @@
 
 use crate::area_loader::ActiveCampaign;
 use crate::session::{GameSession, SimCommand};
-use crate::{AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin};
+use crate::{
+    AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin, AcruxPhase7Plugin,
+};
 use acrux_domain::ai::AiBehavior;
 use acrux_domain::types::{EntityUid, WorldPos};
 use acrux_nav::{NavQueries, NavTiles};
@@ -71,7 +73,8 @@ pub struct VerifyReport {
     pub widest_gap_m: f32,
 }
 
-/// Builds the application with every gameplay plugin but no window or renderer.
+/// Builds the application with every gameplay and screen-logic plugin but no
+/// window or renderer.
 ///
 /// Model handles are requested but nothing is decoded without the GLTF loader.
 ///
@@ -103,6 +106,8 @@ pub fn headless_app(campaign: ActiveCampaign) -> App {
         AcruxPhase3Plugin,
         AcruxPhase4Plugin,
         crate::AcruxPhase6Plugin,
+        AcruxPhase7Plugin,
+        crate::screens::ScreensLogicPlugin,
     ));
     app.finish();
     app.cleanup();

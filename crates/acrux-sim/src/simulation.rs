@@ -53,6 +53,10 @@ pub struct Simulation {
     pub(crate) combat: crate::combat::CombatState,
     pub(crate) scripts: crate::scripting::ScriptState,
     pub(crate) dialogue: crate::dialogue::DialogueState,
+    pub(crate) stronghold: acrux_domain::stronghold::StrongholdState,
+    /// Monsters of the siege being fought.
+    pub(crate) siege_attackers: Vec<EntityUid>,
+    pub(crate) memory: crate::area_memory::AreaMemory,
 }
 
 impl Simulation {
@@ -95,6 +99,9 @@ impl Simulation {
             combat: crate::combat::CombatState::default(),
             scripts: crate::scripting::ScriptState::default(),
             dialogue: crate::dialogue::DialogueState::default(),
+            stronghold: Default::default(),
+            siege_attackers: Vec::new(),
+            memory: Default::default(),
         }
     }
 
@@ -114,6 +121,7 @@ impl Simulation {
     /// ```
     pub fn set_rules(&mut self, rules: acrux_domain::rules::RulesContent) {
         self.rules = std::sync::Arc::new(rules);
+        self.found_stronghold();
     }
 
     /// The campaign rules content.
@@ -224,9 +232,11 @@ impl Simulation {
         self.steer == [0.0; 2] || self.steer_run
     }
 
-    /// Spawns the party around `spawn`, replacing any previous party.
+    /// Places the party around `spawn`.
     ///
-    /// Gold and hit points carry over from the previous party when present.
+    /// The first call builds the party from `definition`. Later calls, such as
+    /// on an area change, keep the party as it is (members, sheets, inventory,
+    /// gold) and only move it.
     ///
     /// # Errors
     ///
@@ -249,7 +259,7 @@ impl Simulation {
     /// assert_eq!(party.lead().position, WorldPos::ZERO);
     /// assert_ne!(party.members()[1].position, WorldPos::ZERO);
     ///
-    /// // Respawning keeps the party's gold rather than the definition's.
+    /// // Respawning moves the same party; the definition is not read again.
     /// def.starting_gold = 99;
     /// let party = sim
     ///     .spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
@@ -263,36 +273,57 @@ impl Simulation {
         yaw_rad: f32,
         world: &dyn MovementWorld,
     ) -> Result<&Party, PartyError> {
-        let mut party = Party::spawn(definition, spawn, yaw_rad)?;
-        party.attach_sheets(definition, &self.rules)?;
-        let slots = formation_targets(
+        definition.validate()?;
+        // A party already on the road is only moved: everything it has earned
+        // goes with it.
+        let mut party = match &self.party {
+            Some(travelling) => travelling.clone(),
+            None => self.muster(definition, spawn, yaw_rad)?,
+        };
+        let lead = party.lead_member_uid();
+        let mut slots = formation_targets(
             world,
             self.formation,
             spawn,
             yaw_rad,
-            party.members().len() - 1,
-        );
-        for (member, slot) in party.members_mut().iter_mut().skip(1).zip(slots) {
-            // Fall back to the spawn point when the slot is inside a wall.
-            member.position = world
-                .resolve_step(spawn, slot.x(), slot.z())
+            party.members().len().saturating_sub(1),
+        )
+        .into_iter();
+        for member in party.members_mut() {
+            let slot = (member.uid != lead).then(|| slots.next()).flatten();
+            member.position = slot
+                .and_then(|s| world.resolve_step(spawn, s.x(), s.z()))
                 .unwrap_or(spawn);
-        }
-        if let Some(previous) = &self.party {
-            party.gold = previous.gold;
-            let hit_points: BTreeMap<_, _> = previous
-                .members()
-                .iter()
-                .map(|m| (m.id.clone(), m.hp))
-                .collect();
-            for member in party.members_mut() {
-                if let Some(hp) = hit_points.get(&member.id) {
-                    member.set_hp(*hp);
-                }
-            }
+            member.yaw_rad = yaw_rad;
         }
         self.reset_orders();
         Ok(&*self.party.insert(party))
+    }
+
+    /// Builds a new party from its definition, leaving quartered companions at
+    /// the stronghold.
+    fn muster(
+        &mut self,
+        definition: &PartyDefinition,
+        spawn: WorldPos,
+        yaw_rad: f32,
+    ) -> Result<Party, PartyError> {
+        let mut travelling = definition.clone();
+        travelling
+            .members
+            .retain(|m| self.stronghold.benched(&m.id).is_none());
+        if travelling.members.is_empty() {
+            // Someone has to travel: the first member leaves the bench.
+            travelling
+                .members
+                .extend(definition.members.first().cloned());
+            if let Some(first) = definition.members.first() {
+                self.stronghold.bench.retain(|c| c.id != first.id);
+            }
+        }
+        let mut party = Party::spawn(&travelling, spawn, yaw_rad)?;
+        party.attach_sheets(&travelling, &self.rules)?;
+        Ok(party)
     }
 
     /// Removes all area state ahead of an area change: interactables, doors,
@@ -318,12 +349,19 @@ impl Simulation {
     /// assert!(sim.interactable(uid).is_none());
     /// ```
     pub fn clear_area(&mut self) {
+        self.leave_area_memory();
         self.interactables.clear();
         self.doors.clear();
         self.actors.clear();
         self.waypoints.clear();
         self.triggers.clear();
         self.scripts.clear_area();
+        // An attack left behind with its area is fought afresh.
+        if let Some(siege) = &mut self.stronghold.siege {
+            siege.engaged = false;
+        }
+        self.siege_attackers.clear();
+        self.clear_area_containers();
         self.reset_orders();
     }
 
@@ -409,8 +447,11 @@ impl Simulation {
             events.push(rejected("not during a conversation"));
             return events;
         }
+        let advancing = matches!(command, GameCommand::Advance { .. });
         match command {
             GameCommand::LoadArea { area_id } => {
+                // A conversation does not follow the party out of the area.
+                self.end_session(&mut events);
                 if let Some(previous) = self.economy.area_id.clone() {
                     let exit = self.area_exit_work(&previous);
                     self.dispatch_scripts(exit, events.len(), world, &mut events);
@@ -487,7 +528,12 @@ impl Simulation {
             GameCommand::Combat(command) => self.handle_combat(command, world, &mut events),
             GameCommand::Dialogue(command) => self.handle_dialogue(command, &mut events),
             GameCommand::Build(command) => self.handle_build(command, &mut events),
+            GameCommand::Stronghold(command) => {
+                self.handle_stronghold(command, world, &mut events);
+            }
         }
+        self.settle_fought_siege(&mut events, 0);
+        self.stronghold_tick(advancing, world, &mut events);
         self.start_dialogue_from_events(&mut events);
         self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
         events

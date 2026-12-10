@@ -502,8 +502,6 @@ by `ContentId`, and all runtime instances by `EntityUid`.
 - `phase4_integration.rs` flees and ends turns without asserting that the fight
   ends, and the Phase 2 interactable test now accepts a combat start as reaching
   a monster.
-- Container contents reset on load because containers get new ids when
-  registered.
 - A full explore, fight, loot, level-up, shop, rest, save, and load session has
   not been played end to end; the pieces are tested separately.
 
@@ -772,17 +770,169 @@ saved; flags and quests that scripts set persist through the economy state.
 - **Nothing in the client was run in a window.** The wizards, hotbar, dialogue
   panel, roll overlay, dialogue camera, and speech bubbles are covered only by
   headless tests. Whether the hotbar blocks world clicks is unconfirmed.
-- Passive feat bonuses for max hit points per level, spell points, and skills
-  are data only. A plain `Attack` never gets sneak damage; only `UseManeuver`
-  does. Monsters do not use maneuvers.
+- A plain `Attack` never gets sneak damage; only `UseManeuver` does. Monsters do
+  not use maneuvers.
 - Levels in a second class need an explicit `LevelUpInClass`; automatic leveling
   advances only the primary class. `join_party: false` is rejected because the
   sim has no reserve roster.
-- `LoadArea` during a conversation does not end it. The dialogue camera does not
-  avoid terrain or walls. A dialogue the NPC cannot reach by interaction (the
-  two sample trees) is reachable only through `DialogueCommand::Begin` or a camp
-  scene.
+- The dialogue camera does not avoid terrain or walls. A dialogue the NPC cannot
+  reach by interaction (the two sample trees) is reachable only through
+  `DialogueCommand::Begin` or a camp scene.
 - Companion quest completion is noticed on the next 30 s check, rest, or
   approval change. Camp scenes need the companion in the active party.
 - The level-up screen is opened by `U` or the Pause menu; nothing prompts when a
   character becomes eligible.
+
+---
+
+## Phase 7: Stronghold and Keep Management
+
+A campaign may define one stronghold in `data/stronghold.ron`: a keep,
+guildhall, or bastion tied to a hub area. The simulation owns its state, game
+time drives it, and the client mirrors it.
+
+### 1. Domain (`crates/acrux-domain/src/stronghold.rs`, `stronghold/state.rs`)
+
+- `StrongholdDefinition` holds the hub area, founding treasury and resources,
+  base statistics, income and upkeep rules, building slots, specialists,
+  missions, research recipes, and sieges. Loading rejects duplicate ids, empty
+  tier lists, zero durations, and sieges without attackers.
+- Each `BuildingSlot` has a ruined model and ordered tiers with a model, gold
+  and resource costs, build days, prerequisites (completed quest, flag, or
+  another building tier), bonuses, and upkeep. A higher tier replaces the lower
+  tier's bonuses.
+- `StrongholdState` is the saved part, with the pure rules: statistics, daily
+  income and upkeep, upgrade checks, and ratings.
+- Statistics are Security, Prestige, Economy, and Research. The six posts raise
+  them: Marshal and Spymaster raise Security, Steward and Merchant raise
+  Economy, Arcanist raises Research, and Chaplain raises Prestige. A companion's
+  rating is `1 + level / 2` plus the modifier of the post's attribute, at
+  least 1. A specialist outside their own post counts for half.
+- `Party::remove_member` was added for benching.
+
+### 2. Simulation (`crates/acrux-sim/src/stronghold.rs`, `stronghold/`)
+
+- `GameCommand::Stronghold` covers deposits and withdrawals, upgrades, hiring
+  and dismissal, posts, benching and recall, missions, research, stash
+  collection, and triggering a siege. All are refused during combat or dialogue.
+  A refused command changes nothing.
+- After every command the stronghold catches up with `GameTime`, so walking,
+  resting, inns, and combat all count. Each new day pays income (stipend,
+  economy points, building income, and a rent every seventh day) and charges
+  upkeep. If the treasury cannot pay, hired specialists add nothing until a day
+  is paid in full.
+- Construction and missions finish after their configured days, to the minute.
+  Research is a first-in, first-out queue whose goods go to a stash that the
+  party collects. A mission succeeds when `d20 + rating` reaches its difficulty.
+- Benched companions are kept in the stronghold state, and `spawn_party` leaves
+  them there when an area change rebuilds the party. Benching and recall require
+  the party to be in the hub area. A benched companion or hired specialist can
+  hold one post and can be sent on missions.
+- A siege is announced by schedule, by a command, or by a script. If the party
+  is in the hub area, the attackers appear on the next `Advance` and are fought
+  with Phase 4 tactical combat. Victory repels the siege; defeat or flight sacks
+  the keep, which costs gold and lowers the highest building by one tier. A
+  siege nobody attends is settled on its deadline day by `d20 + Security`
+  against its strength.
+- Standing buildings can add party attack and armor class bonuses in combat.
+- The stronghold state is part of `GameSnapshot`. The field has a default, so
+  older saves still load.
+
+### 3. Scripting
+
+- `ctx.stronghold_tier()` returns the highest tier of any building, and
+  `ctx.stronghold_tier("slot")` returns one building's tier. Both return 0 when
+  there is nothing to report.
+- `ctx.trigger_siege()` announces the first siege defined, and
+  `ctx.trigger_siege("id")` a named one. It does not check the siege's
+  scheduling prerequisites. A refusal is reported as `ScriptNotice::Failed`.
+
+### 4. Client (`crates/acrux-client`)
+
+- `stronghold.rs` keeps one `.glb` model per slot in the hub area at the
+  simulation's tier, with collider and occluder, so construction, siege damage,
+  and loaded games need no special handling. Replacing a collider rebakes the
+  NavMesh. It also adds siege attacker visuals and keeps party avatars matched
+  to the party.
+- The Stronghold screen has Overview, Construction and Upgrades, Advisors and
+  Roster, Missions and Events, and Treasury Log tabs. It opens with `K`
+  (`controls.stronghold`) or from the Pause menu, is closed during combat, and
+  is hidden when the campaign has no stronghold. Every command except the siege
+  trigger has a control.
+- `GameCommand::LoadArea` is now sent whenever an area is set up. Before, only
+  the screens plugin sent it, so headless runs never recorded the current area.
+- A load into a different area now applies after the area is synchronized, so it
+  can no longer spawn a fresh party over the loaded one.
+
+### 5. SDK and sample content
+
+- `CampaignMetadata.stronghold` in `campaign.ron` optionally replaces the
+  default `data/stronghold.ron`. It must be a safe campaign-relative path to an
+  existing file.
+- `ContentDatabase` appends a flattened terrain pad for each building slot to an
+  outdoor hub area on load, so client, NavMesh bake, and validator see the same
+  ground. A dungeon hub gets no pads and a validator warning.
+- `Validator::validate_stronghold` checks the hub area, stage models, recipe and
+  reward items, siege monsters, prerequisites (including tiers that can never be
+  built), resources with no source, and overlapping pads.
+- `data/test_campaign` has Ravenwatch Keep in `outdoor_meadow`: three buildings
+  with two tiers each, two specialists, two missions, a potion recipe, a scroll
+  research order, and a goblin raid from day 10. Nine building models were
+  added.
+
+### 6. Verification
+
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`,
+  `cargo nextest run --all-features` (438 tests), and
+  `cargo test --workspace --doc` pass.
+- `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings, and both areas pass `--headless-verify`.
+- A client integration test covers the success criterion: an upgrade deducts
+  resources, completes after its game days, swaps the model, rebakes the
+  NavMesh, and survives save and load.
+
+### 7. Known Limitations
+
+- **Nothing in the client was run in a window.** The screen layout, building and
+  attacker rendering, animations, and health plates are covered only by headless
+  tests.
+- Siege combat is tested to its outcome in the simulation on flat ground. The
+  client test checks that attackers appear, and removes them with an injected
+  result. The validator's NavMesh bake does not include building colliders.
+
+---
+
+## Defect Fixes After Phase 7
+
+- **Area changes keep the party.** `Simulation::spawn_party` builds the party
+  from `party.ron` once. Later calls only move it, so sheets, experience,
+  inventory, conditions, and created or recruited companions survive travel.
+- **Area containers remember their contents.** The client registers them with
+  `register_area_container` under `<area>/<interactable id>`. Changed contents
+  are saved in `GameSnapshot::stored_containers`, so looting survives both
+  leaving the area and loading a save. Container and NPC screens also open again
+  after a save is loaded in the area it was made in.
+- **`LoadArea` ends a conversation** and emits `DialogueEvent::Ended`.
+- **Lasting feat bonuses apply.** Taking a feat with `MaxHpPerLevel`,
+  `SpellPoints`, or `Skill` records it in `CharacterSheet::feat_bonuses`, which
+  level-ups and skill checks read. Feats taken in an older save grant nothing
+  retroactively.
+- **Skill checks count every class.** Dialogue and script checks used only the
+  primary class's skill grants.
+- **New buildings do not trap anyone.** When construction finishes while the
+  party is in the hub, party members and actors on the pad are set down just
+  outside it.
+- **Defeated monsters are removed from view** as well as from the simulation.
+
+- **Defeated monsters stay defeated and doors stay as left.** The client names
+  actors and doors `<area>/<authored id>`; the simulation remembers them across
+  area changes and saves them in `GameSnapshot::defeated` and
+  `GameSnapshot::doors`. A monster killed in a siege or spawned by a script has
+  no authored id and is not recorded.
+- **Loading always reloads the area**, even the one already loaded, so monsters
+  killed or doors moved since the save are put back.
+
+Actors removed by `despawn` in a script still reappear when the area is loaded
+again, and saves from before this change record no defeats or doors. None of
+these fixes has been watched in a windowed run.

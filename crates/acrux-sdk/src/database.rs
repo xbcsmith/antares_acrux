@@ -3,12 +3,14 @@
 
 //! Campaign content database loader for RON manifests, models, and area definitions.
 
-use acrux_domain::areas::{AreaDefinition, AreaError};
+use acrux_domain::areas::{AreaDefinition, AreaError, AreaGenerator};
 use acrux_domain::audio::{AudioManifest, AudioManifestError};
 use acrux_domain::campaign::{CampaignConfigError, CampaignMetadata, GameConfig};
 use acrux_domain::models::{ModelDatabase, ModelDatabaseError};
 use acrux_domain::party::{PartyDefinition, PartyError};
+use acrux_domain::path_security::{PathSecurityError, validate_campaign_relative_path};
 use acrux_domain::rules::{RulesContent, RulesContentError};
+use acrux_domain::stronghold::{StrongholdDefinition, StrongholdError};
 use acrux_domain::types::ContentId;
 use acrux_script::{ScriptError, ScriptLibrary};
 use std::collections::BTreeMap;
@@ -36,6 +38,22 @@ pub enum DatabaseError {
     /// Failed to load a rules database from `data/`.
     #[error("Failed to load rules content: {0}")]
     Rules(#[source] Box<RulesContentError>),
+    /// The `stronghold` path in `campaign.ron` leaves the campaign directory.
+    #[error("Unsafe stronghold path '{path}' in campaign.ron: {source}")]
+    UnsafeStrongholdPath {
+        /// Offending path string.
+        path: String,
+        /// Path security failure.
+        source: PathSecurityError,
+    },
+    /// The stronghold file named by `campaign.ron` is missing or invalid.
+    #[error("Failed to load stronghold file '{path}': {source}")]
+    Stronghold {
+        /// Campaign-relative path.
+        path: String,
+        /// Underlying stronghold load error.
+        source: Box<StrongholdError>,
+    },
     /// Failed to read the `scripts/` directory.
     #[error("Failed to load scripts: {0}")]
     Scripts(#[source] Box<ScriptError>),
@@ -97,6 +115,12 @@ impl ContentDatabase {
     /// `data/audio.ron`, every `*.rhai` script in `scripts/`, and every `*.ron` file in
     /// `data/areas/` sorted deterministically by filename.
     ///
+    /// A `stronghold` path in `campaign.ron` replaces `data/stronghold.ron`; it
+    /// must be a safe campaign-relative path to an existing file. When the
+    /// stronghold's hub area is outdoor, each building slot's flattened terrain
+    /// pad is appended to that area's stamps, so the client, the NavMesh bake,
+    /// and the validator all see the same ground.
+    ///
     /// # Errors
     ///
     /// Returns [`DatabaseError`] if any required manifest is missing, unreadable, fails
@@ -149,13 +173,19 @@ impl ContentDatabase {
             AudioManifest::default()
         };
 
-        let rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
+        let mut rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
             .map_err(|e| DatabaseError::Rules(Box::new(e)))?;
+        if let Some(path) = &metadata.stronghold {
+            rules.stronghold = Some(load_stronghold(campaign_dir, path)?);
+        }
 
         let scripts = ScriptLibrary::load_dir(&campaign_dir.join("scripts"))
             .map_err(|e| DatabaseError::Scripts(Box::new(e)))?;
 
-        let areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
+        let mut areas = load_areas_dir(&campaign_dir.join("data").join("areas"))?;
+        if let Some(stronghold) = &rules.stronghold {
+            flatten_building_pads(stronghold, &mut areas);
+        }
 
         Ok(Self {
             campaign_root: campaign_dir.to_path_buf(),
@@ -180,6 +210,37 @@ impl ContentDatabase {
     #[must_use]
     pub fn starting_area(&self) -> Option<&AreaDefinition> {
         self.areas.get(&self.metadata.starting_area)
+    }
+}
+
+fn load_stronghold(campaign_dir: &Path, path: &str) -> Result<StrongholdDefinition, DatabaseError> {
+    let resolved = validate_campaign_relative_path(campaign_dir, path).map_err(|source| {
+        DatabaseError::UnsafeStrongholdPath {
+            path: path.to_string(),
+            source,
+        }
+    })?;
+    StrongholdDefinition::load_from_file(&resolved).map_err(|source| DatabaseError::Stronghold {
+        path: path.to_string(),
+        source: Box::new(source),
+    })
+}
+
+/// Appends every building pad to the hub area's outdoor stamps. Dungeon hubs
+/// have no terrain to flatten; the validator warns about them.
+fn flatten_building_pads(
+    stronghold: &StrongholdDefinition,
+    areas: &mut BTreeMap<ContentId, AreaDefinition>,
+) {
+    if let Some(area) = areas.get_mut(&stronghold.hub_area)
+        && let AreaGenerator::Outdoor(config) = &mut area.generator
+    {
+        config.stamps.extend(
+            stronghold
+                .building_slots
+                .iter()
+                .map(|slot| slot.pad_stamp()),
+        );
     }
 }
 

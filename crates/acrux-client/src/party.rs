@@ -86,7 +86,7 @@ fn party_spawn_point(
     })
 }
 
-fn spawn_avatar(
+pub(crate) fn spawn_avatar(
     commands: &mut Commands,
     area_id: &ContentId,
     slot: usize,
@@ -190,6 +190,7 @@ fn setup_area_session(
     mut session: ResMut<GameSession>,
     mut log: ResMut<GameLog>,
     mut outgoing: MessageWriter<SimEvent>,
+    mut commands_out: MessageWriter<SimCommand>,
     mut camera: ResMut<CameraState>,
     host: HostWorld,
     model_db: Res<ModelDatabaseResource>,
@@ -279,6 +280,14 @@ fn setup_area_session(
         (None, false) => warn!("Campaign has no data/party.ron; no party to control"),
     }
 
+    // Actors defeated here on an earlier visit are not placed again.
+    let fallen: Vec<&ContentId> = area
+        .actors
+        .iter()
+        .filter(|a| session.0.is_defeated(&format!("{}/{}", area.id, a.id)))
+        .map(|a| &a.id)
+        .collect();
+
     let default_radius = campaign.database.config.controls.interaction_radius_m;
     let mut register = |entity: Entity,
                         name: &str,
@@ -311,8 +320,13 @@ fn setup_area_session(
         uid
     };
     let mut spawned_actors = Vec::new();
+    let mut buried = Vec::new();
     for (entity, actor, transform) in &actors {
         if let Some(def) = area.actors.iter().find(|a| a.id == actor.actor_id) {
+            if fallen.contains(&&def.id) {
+                buried.push(entity);
+                continue;
+            }
             let uid = register(
                 entity,
                 &def.name,
@@ -348,10 +362,15 @@ fn setup_area_session(
         }
     }
 
+    for entity in buried {
+        commands.entity(entity).try_despawn();
+    }
+
     // The simulation wants doors, then actors, then markers.
     for (entity, uid, def, closed, half_width) in spawned_doors {
-        session.0.register_door(
+        let state = session.0.register_area_door(
             uid,
+            format!("{}/{}", area.id, def.id),
             DoorState {
                 open: def.starts_open,
                 locked: def.locked,
@@ -359,13 +378,16 @@ fn setup_area_session(
         );
         let panel = DoorPanel { closed };
         commands.entity(entity).insert(panel);
-        if def.starts_open {
+        if state.open {
             set_door_open(&mut commands, entity, panel, half_width, true);
         }
     }
     let mut scripted_actors: Vec<(EntityUid, &AreaActorSpawn)> = Vec::new();
     for (entity, uid, def, transform) in spawned_actors {
         scripted_actors.push((uid, def));
+        session
+            .0
+            .set_actor_key(uid, format!("{}/{}", area.id, def.id));
         session.0.register_actor(
             uid,
             ActorSpawn {
@@ -424,6 +446,15 @@ fn setup_area_session(
     for event in events {
         log_event(&mut log, &session, &event);
         outgoing.write(SimEvent(event));
+    }
+
+    // Tell the simulation where the party is, so saves, area hooks, and the
+    // stronghold know. A loaded game already records its area, and announcing
+    // it again would rerun the area's entry scripts.
+    if !(state.keep_party && session.0.current_area() == Some(&area_id)) {
+        commands_out.write(SimCommand(GameCommand::LoadArea {
+            area_id: area_id.clone(),
+        }));
     }
 
     camera.focus = spawn;
@@ -528,7 +559,7 @@ fn apply_script_notices(
             ScriptNotice::ActorDespawned { uid } => {
                 for (entity, prop) in &visuals {
                     if prop.uid == *uid {
-                        commands.entity(entity).despawn();
+                        commands.entity(entity).try_despawn();
                     }
                 }
             }
@@ -645,6 +676,21 @@ fn spawn_terrain_anchor(mut commands: Commands) {
     commands.spawn((TerrainFocus, Transform::default()));
 }
 
+/// Removes the bodies of monsters the simulation no longer knows, whether they
+/// fell in a fight or a script took them away.
+fn remove_defeated_monsters(
+    mut commands: Commands,
+    session: Res<GameSession>,
+    visuals: Query<(Entity, &InteractableEntity), With<AreaActorEntity>>,
+) {
+    for (entity, visual) in &visuals {
+        if visual.kind == InteractableKind::Monster && session.0.interactable(visual.uid).is_none()
+        {
+            commands.entity(entity).try_despawn();
+        }
+    }
+}
+
 /// Spawns party avatars and runs the authoritative simulation.
 ///
 /// Add after [`crate::AcruxPhase1Plugin`].
@@ -664,7 +710,12 @@ impl Plugin for PartyPlugin {
                     (sync_crowd_agents, sync_avatars, sync_actors)
                         .chain()
                         .in_set(AcruxSet::Sync),
-                    (apply_door_events, sync_world_focus).in_set(AcruxSet::Sync),
+                    (
+                        apply_door_events,
+                        sync_world_focus,
+                        remove_defeated_monsters,
+                    )
+                        .in_set(AcruxSet::Sync),
                 ),
             );
     }

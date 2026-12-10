@@ -85,4 +85,6 @@ pub enum GameCommand {
     Dialogue(crate::dialogue::DialogueCommand),
     /// A character creation, feat, or multiclass command (Phase 6).
     Build(crate::build::BuildCommand),
+    /// A stronghold management command (Phase 7).
+    Stronghold(crate::stronghold::StrongholdCommand),
 }

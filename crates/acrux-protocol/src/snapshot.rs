@@ -12,7 +12,7 @@ use acrux_domain::quest::QuestLog;
 use acrux_domain::reputation::{GlobalFlags, ReputationStore};
 use acrux_domain::types::{ContentId, EntityUid, GameTime};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Current save format version. Loading any other version is refused.
 pub const SAVE_VERSION: u32 = 1;
@@ -33,6 +33,24 @@ pub struct RngState {
     pub seed: [u8; 32],
     /// Words already consumed as `[high, low]` 64-bit halves (RON has no `u128`).
     pub word_pos: [u64; 2],
+}
+
+/// How a door was left.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_protocol::snapshot::SavedDoor;
+///
+/// let door = SavedDoor { open: true, locked: false };
+/// assert!(door.open);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDoor {
+    /// Standing open.
+    pub open: bool,
+    /// Locked.
+    pub locked: bool,
 }
 
 /// Everything needed to resume a game.
@@ -68,6 +86,15 @@ pub struct GameSnapshot {
     pub merchants: BTreeMap<ContentId, MerchantState>,
     /// Container contents keyed by container uid.
     pub containers: BTreeMap<EntityUid, Inventory>,
+    /// Changed area containers keyed by area and authored id.
+    #[serde(default)]
+    pub stored_containers: BTreeMap<String, Inventory>,
+    /// Defeated area actors keyed by area and authored id.
+    #[serde(default)]
+    pub defeated: BTreeSet<String>,
+    /// Doors as they were left, keyed by area and authored id.
+    #[serde(default)]
+    pub doors: BTreeMap<String, SavedDoor>,
     /// Running party buffs.
     pub active_spells: ActiveSpells,
     /// Quest progress.
@@ -83,4 +110,8 @@ pub struct GameSnapshot {
     /// older saves.
     #[serde(default)]
     pub companions: acrux_domain::companion::CompanionProgress,
+    /// Stronghold treasury, buildings, staff, queues, and sieges. Absent in
+    /// older saves.
+    #[serde(default)]
+    pub stronghold: acrux_domain::stronghold::StrongholdState,
 }

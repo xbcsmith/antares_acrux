@@ -426,6 +426,39 @@ pub enum CampaignValidationError {
         /// Comma-separated companion identifiers.
         companion_ids: String,
     },
+    /// The stronghold hub area is a dungeon, so building pads cannot be applied.
+    #[error(
+        "Stronghold '{stronghold_id}' hub area '{area_id}' is not outdoor; \
+         building pads cannot be applied"
+    )]
+    StrongholdHubNotOutdoor {
+        /// Stronghold identifier.
+        stronghold_id: ContentId,
+        /// Dungeon area identifier.
+        area_id: ContentId,
+    },
+    /// A stronghold building prerequisite can never be satisfied.
+    #[error("Stronghold {owner} has an impossible prerequisite: {reason}")]
+    InvalidStrongholdPrerequisite {
+        /// Which entry holds the prerequisite.
+        owner: String,
+        /// Why it cannot be met.
+        reason: String,
+    },
+    /// A stronghold cost uses a resource that nothing grants or produces.
+    #[error("Stronghold resource '{resource_id}' is spent but never granted or produced")]
+    UnobtainableStrongholdResource {
+        /// Resource identifier.
+        resource_id: ContentId,
+    },
+    /// Two building pads overlap.
+    #[error("Stronghold building pads '{first}' and '{second}' overlap")]
+    OverlappingBuildingPads {
+        /// First slot.
+        first: ContentId,
+        /// Second slot.
+        second: ContentId,
+    },
     /// A script exists but nothing binds or calls it.
     #[error("Script '{script_id}' is not referenced by any content")]
     UnreferencedScript {
@@ -446,6 +479,9 @@ impl CampaignValidationError {
             | Self::NavMeshDisconnected { .. }
             | Self::NavMeshCheckSkipped { .. }
             | Self::InvalidFeatValue { .. }
+            | Self::StrongholdHubNotOutdoor { .. }
+            | Self::UnobtainableStrongholdResource { .. }
+            | Self::OverlappingBuildingPads { .. }
             | Self::UnreferencedScript { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
@@ -479,7 +515,8 @@ impl CampaignValidationError {
             | Self::MissingHookFunction { .. }
             | Self::UnknownDialogueScript { .. }
             | Self::MissingDialogueFunction { .. }
-            | Self::DuplicateCompanionCharacter { .. } => Severity::Error,
+            | Self::DuplicateCompanionCharacter { .. }
+            | Self::InvalidStrongholdPrerequisite { .. } => Severity::Error,
         }
     }
 }

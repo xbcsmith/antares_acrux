@@ -10,6 +10,7 @@
 
 mod actors;
 mod ai;
+mod area_memory;
 mod builds;
 mod combat;
 mod companions;
@@ -22,6 +23,7 @@ mod route;
 mod save_game;
 mod scripting;
 mod simulation;
+mod stronghold;
 
 pub use actors::{ActorSpawn, ActorState, CrowdIntent, SimTrigger, SimWaypoint};
 pub use ai::{

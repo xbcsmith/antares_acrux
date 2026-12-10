@@ -99,12 +99,16 @@ pub fn level_up(
     sheet.level += 1;
     let die = roll(class.hit_die).clamp(1, class.hit_die.max(1));
     let hp = (i32::from(die) + sheet.stats.endurance.modifier()).max(1);
-    let hp_gained = u16::try_from(hp).unwrap_or(1);
+    let hp_gained = u16::try_from(hp)
+        .unwrap_or(1)
+        .saturating_add(sheet.feat_bonuses.hp_per_level);
     sheet.hp.base = sheet.hp.base.saturating_add(hp_gained);
     sheet.hp.current = sheet.hp.current.saturating_add(hp_gained);
     let sp_gained = class.caster.as_ref().map_or(0, |caster| {
         let total = caster.spell_points(sheet.level, sheet.stats.get(caster.stat).current);
-        total.saturating_sub(sheet.sp.base)
+        total
+            .saturating_add(sheet.feat_bonuses.spell_points)
+            .saturating_sub(sheet.sp.base)
     });
     sheet.sp.base = sheet.sp.base.saturating_add(sp_gained);
     sheet.sp.current = sheet.sp.current.saturating_add(sp_gained);

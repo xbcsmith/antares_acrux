@@ -65,6 +65,8 @@ pub mod screens;
 pub mod session;
 /// Day/night sky gradient, sun lighting, and procedural celestial meshes.
 pub mod sky;
+/// Stronghold buildings, siege attackers, and roster avatars in the 3D world.
+pub mod stronghold;
 /// WGSL triplanar PBR terrain splatmap material extension.
 pub mod terrain_material;
 /// Chunked procedural terrain streaming, `avian3d` colliders, and biome scatter spawning.
@@ -119,6 +121,16 @@ pub struct AcruxPhase4Plugin;
 impl Plugin for AcruxPhase4Plugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(combat::CombatPlugin);
+    }
+}
+
+/// Plugin group for Phase 7 stronghold presentation. Add after
+/// [`AcruxPhase2Plugin`].
+pub struct AcruxPhase7Plugin;
+
+impl Plugin for AcruxPhase7Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(stronghold::StrongholdVisualsPlugin);
     }
 }
 

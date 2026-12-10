@@ -19,6 +19,8 @@ pub struct SkillBreakdown {
     pub race: i32,
     /// Trained ranks.
     pub trained: i32,
+    /// From taken feats.
+    pub feat: i32,
     /// Sum clamped to `0..=max_rank`.
     pub total: i32,
 }
@@ -28,6 +30,15 @@ fn grant_total(grants: &[SkillGrant], skill: &SkillDefinition, level: u32) -> i3
         .iter()
         .filter(|g| g.skill_id == skill.id)
         .fold(0, |sum, g| sum.saturating_add(g.bonus_at(level)))
+}
+
+fn feat_bonus(sheet: &CharacterSheet, skill: &SkillDefinition) -> i32 {
+    sheet
+        .feat_bonuses
+        .skills
+        .get(&skill.id)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Resolves a character's value in `skill`.
@@ -42,16 +53,19 @@ pub fn effective_skill(
     let class = grant_total(&class.skill_grants, skill, sheet.level);
     let race = grant_total(&race.skill_grants, skill, sheet.level);
     let trained = i32::from(sheet.trained_rank(&skill.id));
+    let feat = feat_bonus(sheet, skill);
     let total = scaling
         .saturating_add(class)
         .saturating_add(race)
         .saturating_add(trained)
+        .saturating_add(feat)
         .clamp(0, i32::from(skill.max_rank));
     SkillBreakdown {
         scaling,
         class,
         race,
         trained,
+        feat,
         total,
     }
 }
@@ -76,16 +90,19 @@ pub fn effective_skill_multi(
         });
     let race = grant_total(&race.skill_grants, skill, sheet.level);
     let trained = i32::from(sheet.trained_rank(&skill.id));
+    let feat = feat_bonus(sheet, skill);
     let total = scaling
         .saturating_add(class)
         .saturating_add(race)
         .saturating_add(trained)
+        .saturating_add(feat)
         .clamp(0, i32::from(skill.max_rank));
     SkillBreakdown {
         scaling,
         class,
         race,
         trained,
+        feat,
         total,
     }
 }

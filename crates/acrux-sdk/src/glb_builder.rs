@@ -309,7 +309,7 @@ const TEST_RIGGED_MODELS: [(&str, [f32; 4]); 10] = [
     ("monster_wight", [0.62, 0.70, 0.72, 1.0]),
 ];
 
-const TEST_STATIC_MODELS: [StaticModelSpec; 14] = [
+const TEST_STATIC_MODELS: [StaticModelSpec; 23] = [
     StaticModelSpec {
         name: "oak_door",
         half_extents: [1.00, 1.25, 0.15],
@@ -408,11 +408,75 @@ const TEST_STATIC_MODELS: [StaticModelSpec; 14] = [
         roughness: 0.85,
         metallic: 0.05,
     },
+    StaticModelSpec {
+        name: "keep_gate_ruined",
+        half_extents: [1.60, 0.45, 0.60],
+        color: [0.34, 0.30, 0.25, 1.00],
+        roughness: 0.95,
+        metallic: 0.0,
+    },
+    StaticModelSpec {
+        name: "keep_gate_tier1",
+        half_extents: [1.70, 1.40, 0.60],
+        color: [0.48, 0.33, 0.18, 1.00],
+        roughness: 0.85,
+        metallic: 0.0,
+    },
+    StaticModelSpec {
+        name: "keep_gate_tier2",
+        half_extents: [1.80, 2.40, 0.70],
+        color: [0.58, 0.56, 0.52, 1.00],
+        roughness: 0.8,
+        metallic: 0.05,
+    },
+    StaticModelSpec {
+        name: "keep_barracks_ruined",
+        half_extents: [1.70, 0.35, 1.40],
+        color: [0.38, 0.28, 0.22, 1.00],
+        roughness: 0.95,
+        metallic: 0.0,
+    },
+    StaticModelSpec {
+        name: "keep_barracks_tier1",
+        half_extents: [1.70, 1.10, 1.40],
+        color: [0.55, 0.38, 0.24, 1.00],
+        roughness: 0.85,
+        metallic: 0.0,
+    },
+    StaticModelSpec {
+        name: "keep_barracks_tier2",
+        half_extents: [1.80, 1.80, 1.50],
+        color: [0.62, 0.34, 0.28, 1.00],
+        roughness: 0.8,
+        metallic: 0.05,
+    },
+    StaticModelSpec {
+        name: "keep_library_ruined",
+        half_extents: [1.30, 0.55, 1.30],
+        color: [0.30, 0.30, 0.36, 1.00],
+        roughness: 0.95,
+        metallic: 0.0,
+    },
+    StaticModelSpec {
+        name: "keep_library_tier1",
+        half_extents: [1.30, 1.60, 1.30],
+        color: [0.36, 0.42, 0.60, 1.00],
+        roughness: 0.8,
+        metallic: 0.05,
+    },
+    StaticModelSpec {
+        name: "keep_library_tier2",
+        half_extents: [1.40, 2.80, 1.40],
+        color: [0.42, 0.52, 0.80, 1.00],
+        roughness: 0.7,
+        metallic: 0.1,
+    },
 ];
 
-/// Generates all 24 `.glb` model files required by the `data/test_campaign/` fixture suite.
+/// Generates all 33 `.glb` model files required by the `data/test_campaign/` fixture suite.
 ///
-/// Writes the rigged avatars followed by the static meshes into
+/// Writes the rigged avatars followed by the static meshes (including the
+/// stronghold's ruined, tier 1, and tier 2 building stages) into
 /// `<campaign_dir>/assets/models/` and returns the written paths in deterministic
 /// order.
 ///

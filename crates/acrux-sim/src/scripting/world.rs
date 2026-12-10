@@ -6,7 +6,6 @@
 use crate::Simulation;
 use acrux_domain::dialogue::{DialogueContext, SkillCheckScope};
 use acrux_domain::party::Character;
-use acrux_domain::skill_resolver::effective_skill;
 use acrux_domain::types::ContentId;
 use acrux_script::ScriptWorld;
 
@@ -65,17 +64,9 @@ impl<'a> SimDialogueContext<'a> {
     }
 
     fn member_skill(&self, member: &Character, skill: &ContentId) -> i32 {
-        let rules = &self.sim.rules;
-        let (Some(sheet), Some(def)) = (member.sheet.as_ref(), rules.skills.get(skill)) else {
-            return 0;
-        };
-        let (Some(class), Some(race)) = (
-            rules.classes.get(&sheet.class_id),
-            rules.races.get(&sheet.race_id),
-        ) else {
-            return 0;
-        };
-        effective_skill(def, sheet, class, race).total
+        self.sim
+            .skill_breakdown(member, skill)
+            .map_or(0, |b| b.total)
     }
 
     fn best_skill(&self, skill: &ContentId) -> i32 {
@@ -114,6 +105,10 @@ impl ScriptWorld for SimDialogueContext<'_> {
     /// The best value among party members.
     fn skill_value(&self, skill: &ContentId) -> i32 {
         self.best_skill(skill)
+    }
+
+    fn stronghold_tier(&self, slot: Option<&ContentId>) -> u32 {
+        self.sim.stronghold_tier(slot)
     }
 }
 

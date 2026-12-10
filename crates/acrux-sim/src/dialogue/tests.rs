@@ -292,6 +292,20 @@ fn test_dialogue_session_gates_movement_and_clock_until_ended() {
 }
 
 #[test]
+fn test_load_area_during_a_conversation_ends_it() {
+    let (mut sim, _, _, npc) = setup(1);
+    begin(&mut sim, npc);
+    let events = sim.step(GameCommand::LoadArea {
+        area_id: id("elsewhere"),
+    });
+    assert!(matches!(
+        dialogue(&events).as_slice(),
+        [DialogueEvent::Ended { .. }]
+    ));
+    assert!(!sim.dialogue_active());
+}
+
+#[test]
 fn test_interact_with_npc_having_dialogue_starts_session() {
     let (mut sim, roland, _, npc) = setup(1);
     let events = sim.step(GameCommand::Interact { target_uid: npc });
@@ -300,4 +314,25 @@ fn test_interact_with_npc_having_dialogue_starts_session() {
         Some(DialogueEvent::Started { npc_uid: Some(uid), .. }) if *uid == npc
     ));
     assert_eq!(sim.dialogue_speaker(), Some(roland));
+}
+
+#[test]
+fn test_skill_checks_count_grants_from_a_second_class() {
+    let (mut sim, roland, _, _) = setup(1);
+    let sheet = sim
+        .party
+        .as_mut()
+        .and_then(|p| p.members_mut().iter_mut().find(|m| m.uid == roland))
+        .and_then(|m| m.sheet.as_mut())
+        .expect("sheet");
+    sheet.level = 2;
+    sheet
+        .extra_classes
+        .push(acrux_domain::character::ClassLevel {
+            class_id: id("cleric"),
+            levels: 1,
+        });
+    let member = sim.party().and_then(|p| p.member(roland)).expect("member");
+    let breakdown = sim.skill_breakdown(member, &id("persuasion"));
+    assert_eq!(breakdown.map(|b| b.class), Some(6));
 }

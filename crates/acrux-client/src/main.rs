@@ -13,7 +13,9 @@ use acrux_client::headless::{headless_app, verify};
 use acrux_client::screens::{SaveDirectory, ScreensPlugin, default_save_dir};
 use acrux_client::session::{InteractableEntity, PartyAvatar};
 use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
-use acrux_client::{AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin};
+use acrux_client::{
+    AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin, AcruxPhase7Plugin,
+};
 use acrux_domain::types::ContentId;
 use acrux_sdk::{ContentDatabase, Validator};
 use avian3d::prelude::{Collider, PhysicsPlugins};
@@ -182,6 +184,7 @@ fn main() -> ExitCode {
         AcruxPhase2Plugin,
         AcruxPhase3Plugin,
         AcruxPhase4Plugin,
+        AcruxPhase7Plugin,
     ));
     app.add_plugins(ScreensPlugin);
     app.add_plugins((

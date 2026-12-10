@@ -108,6 +108,13 @@ impl Simulation {
                     .feats
                     .take_feat(sheet, &feat_id, &rules)
                     .map_err(|e| e.to_string())?;
+                if let Some(character) = self
+                    .party
+                    .as_mut()
+                    .and_then(|p| p.members_mut().iter_mut().find(|m| m.uid == member))
+                {
+                    sync_hp(character);
+                }
                 Ok(vec![BuildEvent::FeatTaken { member, feat_id }])
             }
             BuildCommand::LevelUpInClass { member, class_id } => {

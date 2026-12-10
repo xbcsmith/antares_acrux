@@ -6,11 +6,13 @@
 use super::draw_build::{draw_creation, draw_levelup};
 use super::draw_common::DrawCtx;
 use super::draw_inventory::draw_inventory;
+use super::draw_stronghold::draw_stronghold;
 use super::draw_system::{draw_container, draw_pause, draw_rest, draw_spellbook};
 use super::draw_town::draw_npc;
 use super::routing::Screen;
 use super::state::{ScreenAction, ScreenState, SpellSelected};
-use crate::session::{GameSession, SimCommand, UiPointerState};
+use super::view_stronghold::stronghold_view;
+use crate::session::{ClientSettings, GameSession, SimCommand, UiPointerState};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use std::cell::RefCell;
@@ -23,6 +25,7 @@ fn title(screen: &Screen, session: &GameSession) -> String {
         Screen::Pause => "Paused".to_string(),
         Screen::Creation => "Create Character".to_string(),
         Screen::LevelUp => "Level Up".to_string(),
+        Screen::Stronghold => "Stronghold".to_string(),
         Screen::Npc { npc_id, role } => session.0.rules().npcs.get(npc_id).map_or_else(
             || role.title().to_string(),
             |n| format!("{} - {}", n.name, role.title()),
@@ -38,6 +41,7 @@ fn default_size(screen: &Screen) -> [f32; 2] {
         Screen::Rest | Screen::SpellBook => [480.0, 360.0],
         Screen::Creation | Screen::LevelUp => [560.0, 460.0],
         Screen::Npc { .. } => [600.0, 420.0],
+        Screen::Stronghold => [940.0, 560.0],
     }
 }
 
@@ -45,6 +49,7 @@ fn default_size(screen: &Screen) -> [f32; 2] {
 pub fn draw_screens(
     mut contexts: EguiContexts,
     session: Res<GameSession>,
+    settings: Res<ClientSettings>,
     mut state: ResMut<ScreenState>,
     mut pointer: ResMut<UiPointerState>,
     mut commands_out: MessageWriter<SimCommand>,
@@ -61,6 +66,11 @@ pub fn draw_screens(
     let screens = state.stack.screens().to_vec();
     let mut slot_name = std::mem::take(&mut state.slot_name);
     let mut actions = Vec::new();
+    let keep = screens
+        .contains(&Screen::Stronghold)
+        .then(|| stronghold_view(&session.0))
+        .flatten();
+    let keep_key = format!("{:?}", settings.0.controls.stronghold);
     {
         let rules = session.0.rules();
         for screen in &screens {
@@ -78,6 +88,8 @@ pub fn draw_screens(
                     Screen::Container { uid } => session.0.container(*uid),
                     _ => None,
                 },
+                stronghold: keep.as_ref(),
+                stronghold_key: &keep_key,
                 actions: RefCell::new(Vec::new()),
             };
             let mut open = true;
@@ -93,6 +105,7 @@ pub fn draw_screens(
                     Screen::Pause => draw_pause(ui, &draw, &mut slot_name),
                     Screen::Creation => draw_creation(ui, &draw),
                     Screen::LevelUp => draw_levelup(ui, &draw),
+                    Screen::Stronghold => draw_stronghold(ui, &draw),
                     Screen::Npc { npc_id, role } => draw_npc(ui, &draw, npc_id, *role),
                     Screen::Container { uid } => draw_container(ui, &draw, *uid),
                 });

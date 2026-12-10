@@ -20,6 +20,7 @@
 //! | Make camp                | `R`                                                |
 //! | Character creation       | `N`                                                |
 //! | Multiclass level-up      | `U`                                                |
+//! | Stronghold management    | `K` (campaigns with a stronghold)                  |
 //! | Close screen / pause     | `Escape` (closes a screen, else cancels orders, else pauses) |
 //! | Merchant, inn, and so on | interact with the NPC                              |
 //!
@@ -30,6 +31,7 @@ mod creation;
 mod draw_build;
 mod draw_common;
 mod draw_inventory;
+mod draw_stronghold;
 mod draw_system;
 mod draw_town;
 mod egui_system;
@@ -39,11 +41,13 @@ mod levelup;
 mod routing;
 mod saves;
 mod state;
+mod stronghold_feedback;
 mod systems;
 #[cfg(test)]
 mod test_support;
 mod view_items;
 mod view_saves;
+mod view_stronghold;
 mod view_town;
 
 pub use creation::{
@@ -60,6 +64,7 @@ pub use routing::{
 };
 pub use saves::{SaveDirectory, default_save_dir, save_dir_from};
 pub use state::{ActionOutcome, MerchantTab, ScreenAction, ScreenState, SpellSelected};
+pub use stronghold_feedback::describe_stronghold_event;
 pub use systems::ScreenTargets;
 pub use view_items::{
     InventoryView, ItemRow, SheetSummary, SlotRow, equip_status, inventory_view, item_kind_label,
@@ -67,6 +72,11 @@ pub use view_items::{
 };
 pub use view_saves::{
     SaveSlotRow, display_timestamp, next_slot_name, slot_rows, validate_slot_name,
+};
+pub use view_stronghold::{
+    AgentChoice, BenchRow, BuildingRow, ConstructionProgress, DEFAULT_TREASURY_AMOUNT, LedgerRow,
+    MissionRow, NextTierRow, PartyRow, QueueRow, RecipeRow, RoleRow, SiegeStatus, SpecialistRow,
+    StrongholdTab, StrongholdView, stronghold_view,
 };
 pub use view_town::{
     BuyRow, ContainerView, MemberChoice, MerchantView, RestView, SellRow, ServiceRow, SpellRow,
@@ -98,11 +108,14 @@ impl Plugin for ScreensLogicPlugin {
                     systems::handle_hotkeys.before(AcruxSet::Input),
                     systems::enforce_combat_gating.before(AcruxSet::Input),
                     systems::block_world_pointer.before(AcruxSet::Input),
-                    systems::apply_loaded_game.before(AcruxSet::Simulate),
+                    // After the area loader, so an area is never set up
+                    // between its loading and the party being marked as kept.
+                    systems::apply_loaded_game
+                        .after(crate::area_loader::sync_active_area)
+                        .before(AcruxSet::Simulate),
                     (systems::open_from_interactions, systems::observe_events)
                         .after(AcruxSet::Simulate),
                     systems::register_targets.in_set(AcruxSet::Sync),
-                    systems::announce_area.in_set(AcruxSet::Present),
                 ),
             );
     }

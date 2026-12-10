@@ -24,6 +24,10 @@ pub struct CampaignMetadata {
     pub description: String,
     /// Default starting area ID when launching this campaign.
     pub starting_area: ContentId,
+    /// Campaign-relative stronghold file, when it is not the default
+    /// `data/stronghold.ron`.
+    #[serde(default)]
+    pub stronghold: Option<String>,
 }
 
 /// Per-campaign runtime configuration loaded from `config.ron`.

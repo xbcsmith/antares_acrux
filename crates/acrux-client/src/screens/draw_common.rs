@@ -4,6 +4,7 @@
 //! Shared drawing context and widgets for the management screens.
 
 use super::state::{ScreenAction, ScreenState};
+use super::view_stronghold::StrongholdView;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::npc::MerchantState;
 use acrux_domain::party::Party;
@@ -29,6 +30,10 @@ pub struct DrawCtx<'a> {
     pub merchant: Option<&'a MerchantState>,
     /// Contents of the container being shown, if any.
     pub container: Option<&'a Inventory>,
+    /// The stronghold, when its screen is showing.
+    pub stronghold: Option<&'a StrongholdView>,
+    /// Key that opens and closes the stronghold screen.
+    pub stronghold_key: &'a str,
     /// Actions recorded this frame.
     pub actions: RefCell<Vec<ScreenAction>>,
 }
