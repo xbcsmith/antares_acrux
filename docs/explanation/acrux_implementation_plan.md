@@ -782,12 +782,16 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] `StrongholdDefinition` schema and simulation state machine
+- [x] `StrongholdDefinition` schema and simulation state machine (completed)
 - [ ] Dynamic `.glb` building-tier swapping in the 3D stronghold hub area
-- [ ] Roster companion and specialist staff role assignments and mission queues
-- [ ] Periodic `GameTime` economy ticks and tactical Keep Siege encounter flow
+      (implemented and tested headlessly; not verified in a window)
+- [x] Roster companion and specialist staff role assignments and mission queues
+      (completed)
+- [x] Periodic `GameTime` economy ticks and tactical Keep Siege encounter flow
+      (completed)
 - [ ] Multi-column `bevy_egui` Stronghold Management UI and Rhai bindings
-- [ ] `docs/explanation/implementation.md` updated for Phase 7
+      (implemented and tested headlessly; UI not verified in a window)
+- [x] `docs/explanation/implementation.md` updated for Phase 7 (completed)
 
 #### 7.6 Success Criteria
 

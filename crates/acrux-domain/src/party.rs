@@ -414,6 +414,44 @@ impl Party {
         Ok(())
     }
 
+    /// Removes a member, passing the lead to the first remaining one if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::UnknownMember`] for a stranger and
+    /// [`PartyError::InvalidSize`] when it would leave the party empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::party::{Party, PartyDefinition};
+    /// # use acrux_domain::types::WorldPos;
+    /// # let def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// #     (id: "b", name: "Bo", model_id: "hero"),
+    /// # ])"#).expect("valid RON");
+    /// let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0).expect("valid party");
+    /// let ada = party.remove_member(party.lead_member_uid()).expect("two members");
+    /// assert_eq!(ada.name, "Ada");
+    /// assert_eq!(party.lead().name, "Bo");
+    /// assert!(party.remove_member(party.lead_member_uid()).is_err());
+    /// ```
+    pub fn remove_member(&mut self, uid: EntityUid) -> Result<Character, PartyError> {
+        let index = self
+            .members
+            .iter()
+            .position(|m| m.uid == uid)
+            .ok_or(PartyError::UnknownMember(uid))?;
+        if self.members.len() <= 1 {
+            return Err(PartyError::InvalidSize(0));
+        }
+        let member = self.members.remove(index);
+        if self.lead_member_uid == uid {
+            self.lead_member_uid = self.members[0].uid;
+        }
+        Ok(member)
+    }
+
     /// Looks up a member by runtime identifier.
     ///
     /// # Examples

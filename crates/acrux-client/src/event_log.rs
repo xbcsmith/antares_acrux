@@ -135,6 +135,7 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
         | GameEvent::Combat(_)
         | GameEvent::Economy(_)
         | GameEvent::Build(_)
+        | GameEvent::Stronghold(_)
         | GameEvent::Save(_) => return,
     };
     log.push(line);

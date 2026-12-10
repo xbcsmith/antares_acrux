@@ -21,6 +21,28 @@ pub struct ClassLevel {
     pub levels: u32,
 }
 
+/// Passive feat bonuses that outlast the moment the feat is taken.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::character::FeatBonuses;
+///
+/// assert_eq!(FeatBonuses::default().hp_per_level, 0);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatBonuses {
+    /// Extra hit points gained with every level.
+    #[serde(default)]
+    pub hp_per_level: u16,
+    /// Spell points on top of what the character's classes give.
+    #[serde(default)]
+    pub spell_points: u16,
+    /// Bonus per skill.
+    #[serde(default)]
+    pub skills: BTreeMap<ContentId, i32>,
+}
+
 /// Rules-side state of a character: build, pools, belongings, and training.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CharacterSheet {
@@ -69,6 +91,9 @@ pub struct CharacterSheet {
     /// primary class holds `level` minus the sum of these levels.
     #[serde(default)]
     pub extra_classes: Vec<ClassLevel>,
+    /// What taken feats keep granting as the character grows.
+    #[serde(default)]
+    pub feat_bonuses: FeatBonuses,
 }
 
 impl CharacterSheet {
@@ -125,6 +150,7 @@ impl CharacterSheet {
             alignment: Alignment::default(),
             feats: BTreeSet::new(),
             extra_classes: Vec::new(),
+            feat_bonuses: FeatBonuses::default(),
         }
     }
 

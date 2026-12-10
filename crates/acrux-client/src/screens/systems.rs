@@ -9,16 +9,17 @@ use super::feedback::describe_event;
 use super::routing::{EscapeAction, Hotkey, Screen, escape_action, npc_roles, press_hotkey};
 use super::saves::SaveDirectory;
 use super::state::ScreenState;
+use super::stronghold_feedback::describe_stronghold_event;
 use crate::area_loader::{ActiveCampaign, AreaActorEntity, AreaInteractableEntity};
 use crate::party::PartySpawnState;
 use crate::session::{
-    ClientSettings, GameLog, GameSession, InteractableEntity, PartyAvatar, SimCommand, SimEvent,
-    UiPointerState, key_code,
+    ClientSettings, GameLog, GameSession, InteractableEntity, SimCommand, SimEvent, UiPointerState,
+    key_code,
 };
 use acrux_domain::interaction::PropKind;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::types::{ContentId, EntityUid};
-use acrux_protocol::{GameCommand, GameEvent};
+use acrux_protocol::GameEvent;
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,13 +53,18 @@ pub fn handle_hotkeys(
     }
     let controls = &settings.0.controls;
     let in_combat = session.0.combat_active();
+    let has_keep = session.0.stronghold_definition().is_some();
     for (key, hotkey) in [
         (controls.open_inventory, Hotkey::Inventory),
         (controls.open_spellbook, Hotkey::SpellBook),
         (controls.rest, Hotkey::Rest),
         (controls.character_creation, Hotkey::Creation),
         (controls.level_up, Hotkey::LevelUp),
+        (controls.stronghold, Hotkey::Stronghold),
     ] {
+        if hotkey == Hotkey::Stronghold && !has_keep {
+            continue;
+        }
         if keys.just_pressed(key_code(key)) && press_hotkey(&mut state.stack, hotkey, in_combat) {
             state.notice = None;
         }
@@ -121,7 +127,33 @@ pub fn open_from_interactions(
     }
 }
 
-/// Logs economy and save events and lets the screens note what changed.
+/// Name of a party member or a companion quartered at the keep.
+fn member_name(session: &GameSession, uid: EntityUid) -> String {
+    let party = session.0.party().and_then(|p| p.member(uid));
+    let benched = || {
+        session
+            .0
+            .stronghold()
+            .and_then(|s| s.bench.iter().find(|c| c.uid == uid))
+    };
+    party
+        .or_else(benched)
+        .map_or_else(|| "Someone".to_string(), |m| m.name.clone())
+}
+
+/// Name of a companion by character id, wherever they are.
+fn companion_name(session: &GameSession, id: &ContentId) -> String {
+    let party = session
+        .0
+        .party()
+        .and_then(|p| p.members().iter().find(|m| &m.id == id));
+    let benched = || session.0.stronghold().and_then(|s| s.benched(id));
+    party
+        .or_else(benched)
+        .map_or_else(|| id.to_string(), |m| m.name.clone())
+}
+
+/// Logs economy, save, and stronghold events and lets the screens note what changed.
 pub fn observe_events(
     mut events: MessageReader<SimEvent>,
     session: Res<GameSession>,
@@ -141,7 +173,20 @@ pub fn observe_events(
                 .and_then(|p| p.member(uid))
                 .map_or_else(|| "Someone".to_string(), |m| m.name.clone())
         };
-        if let Some(line) = describe_event(event, &name_of, session.0.rules()) {
+        let line = match event {
+            GameEvent::Stronghold(stronghold) => {
+                let companion = |id: &ContentId| companion_name(&session, id);
+                let member = |uid: EntityUid| member_name(&session, uid);
+                Some(describe_stronghold_event(
+                    stronghold,
+                    &member,
+                    &companion,
+                    session.0.rules(),
+                ))
+            }
+            _ => describe_event(event, &name_of, session.0.rules()),
+        };
+        if let Some(line) = line {
             log.push(line);
         }
     }
@@ -189,7 +234,8 @@ pub fn register_targets(
                     break;
                 }
             }
-            session.0.register_container(entity.uid, contents);
+            let key = format!("{}/{}", area.id, def.id);
+            session.0.register_area_container(entity.uid, key, contents);
             targets.containers.insert(entity.uid);
         }
     }
@@ -209,20 +255,6 @@ pub fn block_world_pointer(state: Res<ScreenState>, mut pointer: ResMut<UiPointe
     }
 }
 
-/// Tells the simulation which area the party is in, so saves record it.
-pub fn announce_area(
-    spawned: Res<PartySpawnState>,
-    mut last: Local<Option<ContentId>>,
-    mut commands_out: MessageWriter<SimCommand>,
-) {
-    if spawned.spawned_area != *last {
-        last.clone_from(&spawned.spawned_area);
-        if let Some(area_id) = spawned.spawned_area.clone() {
-            commands_out.write(SimCommand(GameCommand::LoadArea { area_id }));
-        }
-    }
-}
-
 /// Points the simulation at the save directory once.
 pub fn configure_save_dir(dir: Option<Res<SaveDirectory>>, mut session: ResMut<GameSession>) {
     if let Some(dir) = dir {
@@ -230,35 +262,26 @@ pub fn configure_save_dir(dir: Option<Res<SaveDirectory>>, mut session: ResMut<G
     }
 }
 
-/// After a load, rebuilds the world around the restored party: switches area
-/// when the save was made elsewhere, then respawns the avatars from the
-/// restored party without spawning a new one.
+/// After a load, rebuilds the world around the restored party. The area is
+/// always loaded afresh, even when the save was made in the current one, so
+/// that monsters and doors are as the save left them. Avatars come back from
+/// the restored party without spawning a new one.
 pub fn apply_loaded_game(
-    mut commands: Commands,
     mut state: ResMut<ScreenState>,
-    mut campaign: Option<ResMut<ActiveCampaign>>,
+    campaign: Option<ResMut<ActiveCampaign>>,
     mut spawn: ResMut<PartySpawnState>,
-    avatars: Query<Entity, With<PartyAvatar>>,
 ) {
-    let Some(requested) = state.reload_area.clone() else {
+    let Some(requested) = state.reload_area.take() else {
         return;
     };
-    let Some(campaign) = campaign.as_deref_mut() else {
-        state.reload_area = None;
+    let Some(mut campaign) = campaign else {
         return;
     };
-    let target = requested.unwrap_or_else(|| campaign.active_area_id.clone());
-    if campaign.active_area_id != target {
-        campaign.active_area_id = target.clone();
+    if let Some(area_id) = requested {
+        campaign.active_area_id = area_id;
     }
-    // Wait until the area itself is in place; the avatars follow.
-    if campaign.loaded_area_id.as_ref() != Some(&target) {
-        return;
-    }
-    for entity in &avatars {
-        commands.entity(entity).despawn();
-    }
+    // The area loader replaces every area entity, avatars included.
+    campaign.loaded_area_id = None;
     spawn.keep_party = true;
     spawn.spawned_area = None;
-    state.reload_area = None;
 }

@@ -289,47 +289,31 @@ fn test_screens_interaction_with_npc_opens_first_service_screen() {
     );
 }
 
-/// After a load the avatars are rebuilt around the restored party, but only
-/// once the saved area is the loaded one.
+/// A load always reloads the saved area, even the current one, and keeps the
+/// restored party.
 #[test]
-fn test_apply_loaded_game_waits_for_area_then_keeps_party() {
+fn test_apply_loaded_game_reloads_the_saved_area_and_keeps_party() {
     use acrux_client::area_loader::ActiveCampaign;
     use acrux_client::party::PartySpawnState;
-    use acrux_client::session::PartyAvatar;
     use acrux_sdk::ContentDatabase;
 
     let root = data_dir().join("..");
     let db = ContentDatabase::load_campaign(&root).expect("campaign loads");
-    let cases = [
-        // (saved area, area currently loaded, avatars rebuilt)
-        ("outdoor_meadow", "outdoor_meadow", true),
-        ("dungeon_crypt", "outdoor_meadow", false),
-    ];
-    for (saved, loaded, rebuilt) in cases {
+    // The area loaded when the save is read back in "outdoor_meadow".
+    for loaded in ["outdoor_meadow", "dungeon_crypt"] {
         let mut campaign =
             ActiveCampaign::new(db.clone(), Some(id(loaded)), None).expect("area exists");
         campaign.loaded_area_id = Some(id(loaded));
         let mut app = logic_app();
         app.insert_resource(campaign);
-        let uid = acrux_domain::types::EntityUid::new();
-        app.world_mut().spawn(PartyAvatar { uid, slot: 0 });
-        app.world_mut().resource_mut::<ScreenState>().reload_area = Some(Some(id(saved)));
+        app.world_mut().resource_mut::<ScreenState>().reload_area =
+            Some(Some(id("outdoor_meadow")));
         app.update();
 
-        let avatars = app
-            .world_mut()
-            .query::<&PartyAvatar>()
-            .iter(app.world())
-            .count();
-        let spawn = app.world().resource::<PartySpawnState>();
-        assert_eq!(spawn.keep_party, rebuilt, "{saved} from {loaded}");
-        assert_eq!(avatars == 0, rebuilt, "{saved} from {loaded}");
-        let pending = app.world().resource::<ScreenState>().reload_area.is_some();
-        assert_eq!(pending, !rebuilt, "{saved} from {loaded}");
-        // Switching areas is requested through the campaign resource.
-        assert_eq!(
-            app.world().resource::<ActiveCampaign>().active_area_id,
-            id(saved)
-        );
+        let campaign = app.world().resource::<ActiveCampaign>();
+        assert_eq!(campaign.active_area_id, id("outdoor_meadow"), "{loaded}");
+        assert_eq!(campaign.loaded_area_id, None, "{loaded}");
+        assert!(app.world().resource::<PartySpawnState>().keep_party);
+        assert!(app.world().resource::<ScreenState>().reload_area.is_none());
     }
 }

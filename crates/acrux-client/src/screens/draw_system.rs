@@ -227,6 +227,9 @@ pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) 
         if gated_button(ui, "Level up", gate) {
             ctx.act(ScreenAction::Open(super::routing::Screen::LevelUp));
         }
+        if ctx.rules.stronghold.is_some() && gated_button(ui, "Stronghold", gate) {
+            ctx.act(ScreenAction::Open(super::routing::Screen::Stronghold));
+        }
     });
     ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {

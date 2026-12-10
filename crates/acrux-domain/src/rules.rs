@@ -65,6 +65,8 @@ pub struct RulesContent {
     pub banter: crate::banter::BanterDatabase,
     /// `feats.ron`.
     pub feats: FeatDatabase,
+    /// `stronghold.ron`; `None` when the campaign has no stronghold.
+    pub stronghold: Option<crate::stronghold::StrongholdDefinition>,
 }
 
 fn load_optional<T: Default>(
@@ -151,6 +153,11 @@ impl RulesContent {
             })?,
             feats: load_optional(data_dir, "feats.ron", |t| {
                 FeatDatabase::from_ron(t).map_err(|x| e(&x))
+            })?,
+            stronghold: load_optional(data_dir, "stronghold.ron", |t| {
+                crate::stronghold::StrongholdDefinition::from_ron(t)
+                    .map(Some)
+                    .map_err(|x| e(&x))
             })?,
         })
     }

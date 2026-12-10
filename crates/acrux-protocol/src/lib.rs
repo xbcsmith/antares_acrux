@@ -13,6 +13,7 @@ mod event;
 pub mod save;
 pub mod script;
 pub mod snapshot;
+pub mod stronghold;
 
 pub use command::GameCommand;
 pub use event::GameEvent;

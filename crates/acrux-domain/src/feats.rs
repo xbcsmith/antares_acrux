@@ -342,6 +342,40 @@ pub struct PassiveTotals {
     pub spell_points: u32,
 }
 
+/// Applies the passives that change the sheet itself (hit points, spell
+/// points, skills). The combat bonuses are read from the feats as needed.
+fn grant_lasting(feat: &FeatDefinition, sheet: &mut CharacterSheet) {
+    for modifier in &feat.passive {
+        match modifier {
+            PassiveModifier::MaxHpPerLevel(v) => {
+                let per_level = *v;
+                let gained = per_level.saturating_mul(u16::try_from(sheet.level).unwrap_or(1));
+                sheet.feat_bonuses.hp_per_level =
+                    sheet.feat_bonuses.hp_per_level.saturating_add(per_level);
+                sheet.hp.base = sheet.hp.base.saturating_add(gained);
+                if sheet.is_alive() {
+                    sheet.hp.current = sheet.hp.current.saturating_add(gained);
+                }
+            }
+            PassiveModifier::SpellPoints(v) => {
+                let points = *v;
+                sheet.feat_bonuses.spell_points =
+                    sheet.feat_bonuses.spell_points.saturating_add(points);
+                sheet.sp.base = sheet.sp.base.saturating_add(points);
+                sheet.sp.current = sheet.sp.current.saturating_add(points);
+            }
+            PassiveModifier::Skill { skill_id, bonus } => {
+                *sheet
+                    .feat_bonuses
+                    .skills
+                    .entry(skill_id.clone())
+                    .or_insert(0) += bonus;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A maneuver a character can use, and the feat that grants it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownManeuver {
@@ -593,6 +627,9 @@ impl FeatDatabase {
     ) -> Result<(), FeatError> {
         self.check(feat_id, sheet, rules)?;
         sheet.feats.insert(feat_id.clone());
+        if let Some(feat) = self.get(feat_id) {
+            grant_lasting(feat, sheet);
+        }
         Ok(())
     }
 
@@ -656,194 +693,4 @@ impl FeatDatabase {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::classes::ClassDatabase;
-    use crate::races::RaceDatabase;
-    use crate::skills::SkillDatabase;
-    use crate::stats::Stats;
-
-    fn id(s: &str) -> Result<ContentId, Box<dyn std::error::Error>> {
-        Ok(ContentId::new(s)?)
-    }
-
-    fn rules() -> Result<RulesContent, Box<dyn std::error::Error>> {
-        Ok(RulesContent {
-            classes: ClassDatabase::from_ron(
-                r#"[(id: "knight", name: "Knight", hit_die: 10),
-                (id: "rogue", name: "Rogue", hit_die: 8)]"#,
-            )?,
-            races: RaceDatabase::from_ron(
-                r#"[(id: "human", name: "Human"), (id: "elf", name: "Elf")]"#,
-            )?,
-            skills: SkillDatabase::from_ron(
-                r#"[(id: "stealth", name: "Stealth", category: Utility, scaling: Linear(per_level: 0), max_rank: 20)]"#,
-            )?,
-            feats: FeatDatabase::from_ron(
-                r#"[
-            (id: "tough", name: "Tough"),
-            (id: "might13", name: "A", prerequisites: [MinAttribute(attribute: Might, value: 13)]),
-            (id: "lvl4", name: "B", prerequisites: [MinLevel(4)]),
-            (id: "rogue_only", name: "C", prerequisites: [Class("rogue")]),
-            (id: "sneaky", name: "D", prerequisites: [MinSkill(skill_id: "stealth", rank: 5)]),
-            (id: "chain", name: "E", prerequisites: [Feat("tough")]),
-            (id: "elven", name: "F", prerequisites: [Race("elf")]),
-            ]"#,
-            )?,
-            ..RulesContent::default()
-        })
-    }
-
-    fn hero(rules: &RulesContent) -> Result<CharacterSheet, Box<dyn std::error::Error>> {
-        let class = rules.classes.get(&id("knight")?).ok_or("class")?;
-        let race = rules.races.get(&id("human")?).ok_or("race")?;
-        Ok(CharacterSheet::create(
-            id("h")?,
-            "H",
-            class,
-            race,
-            Stats::default(),
-        ))
-    }
-
-    #[test]
-    fn test_unmet_prerequisites_by_kind_reports_failures() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let rules = rules()?;
-        let mut sheet = hero(&rules)?;
-        sheet.stats.might = crate::stats::AttributePair::new(13);
-        sheet.level = 4;
-        sheet.extra_classes.push(crate::character::ClassLevel {
-            class_id: id("rogue")?,
-            levels: 1,
-        });
-        sheet.skill_ranks.insert(id("stealth")?, 5);
-        sheet.feats.insert(id("tough")?);
-        let met = ["tough", "might13", "lvl4", "rogue_only", "sneaky", "chain"];
-        for feat in met {
-            assert!(
-                rules
-                    .feats
-                    .unmet_prerequisites(&id(feat)?, &sheet, &rules)
-                    .is_empty(),
-                "{feat}"
-            );
-        }
-        // Race fails, and every other kind fails on a fresh sheet.
-        let fresh = hero(&rules)?;
-        for feat in ["might13", "lvl4", "rogue_only", "sneaky", "chain", "elven"] {
-            assert_eq!(
-                rules
-                    .feats
-                    .unmet_prerequisites(&id(feat)?, &fresh, &rules)
-                    .len(),
-                1,
-                "{feat}"
-            );
-        }
-        assert!(
-            rules
-                .feats
-                .unmet_prerequisites(&id("elven")?, &sheet, &rules)
-                .len()
-                == 1
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn test_take_feat_enforces_slots_and_rules() -> Result<(), Box<dyn std::error::Error>> {
-        let rules = rules()?;
-        let mut sheet = hero(&rules)?;
-        let db = &rules.feats;
-        assert_eq!(
-            db.take_feat(&mut sheet, &id("nope")?, &rules),
-            Err(FeatError::UnknownFeat(id("nope")?))
-        );
-        assert!(matches!(
-            db.take_feat(&mut sheet, &id("lvl4")?, &rules),
-            Err(FeatError::Unmet { .. })
-        ));
-        db.take_feat(&mut sheet, &id("tough")?, &rules)?;
-        assert_eq!(
-            db.take_feat(&mut sheet, &id("tough")?, &rules),
-            Err(FeatError::AlreadyHeld(id("tough")?))
-        );
-        // Level 1 has one slot.
-        assert_eq!(
-            db.take_feat(&mut sheet, &id("chain")?, &rules),
-            Err(FeatError::NoFreeSlot { slots: 1, taken: 1 })
-        );
-        sheet.level = 3;
-        assert!(db.can_take(&id("chain")?, &sheet, &rules));
-        db.take_feat(&mut sheet, &id("chain")?, &rules)?;
-        assert_eq!(sheet.feats.len(), 2);
-        Ok(())
-    }
-
-    #[test]
-    fn test_from_ron_rejects_bad_prerequisite_graphs() {
-        let cases = [
-            (
-                r#"[(id: "a", name: "A", prerequisites: [Feat("a")])]"#,
-                false,
-            ),
-            (
-                r#"[(id: "a", name: "A", prerequisites: [Feat("zzz")])]"#,
-                false,
-            ),
-            (
-                r#"[(id: "a", name: "A", prerequisites: [Feat("b")]),
-                    (id: "b", name: "B", prerequisites: [Feat("c")]),
-                    (id: "c", name: "C", prerequisites: [Feat("a")])]"#,
-                false,
-            ),
-            (
-                r#"[(id: "a", name: "A", prerequisites: [Feat("b"), Feat("c")]),
-                    (id: "b", name: "B", prerequisites: [Feat("c")]),
-                    (id: "c", name: "C")]"#,
-                true,
-            ),
-            (r#"[(id: "a", name: "A"), (id: "a", name: "B")]"#, false),
-            (r#"[(id: "a", name: " ")]"#, false),
-        ];
-        for (text, ok) in cases {
-            assert_eq!(FeatDatabase::from_ron(text).is_ok(), ok, "{text}");
-        }
-    }
-
-    #[test]
-    fn test_feats_wire_format_parses_maneuvers_and_passives()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let db = FeatDatabase::from_ron(
-            r#"[(id: "knockdown", name: "Knockdown", maneuver: Some(Knockdown),
-                 maneuver_condition: Some("prone"),
-                 passive: [AttackBonus(1), MovementM(1.5), Skill(skill_id: "stealth", bonus: 2),
-                           MaxHpPerLevel(1), SpellPoints(3)],
-                 metamagic: Some(Quicken))]"#,
-        )?;
-        let rules = RulesContent {
-            feats: db,
-            ..RulesContent::default()
-        };
-        let mut sheet = hero(&self::rules()?)?;
-        sheet.level = 5;
-        sheet.feats.insert(id("knockdown")?);
-        let totals = rules.feats.passive_totals(&sheet);
-        assert_eq!(
-            (totals.attack, totals.max_hp, totals.spell_points),
-            (1, 5, 3)
-        );
-        assert_eq!(totals.skills.get(&id("stealth")?), Some(&2));
-        let known = rules.feats.maneuvers_known(&sheet);
-        assert_eq!(known.len(), 1);
-        assert_eq!(known[0].kind, ManeuverKind::Knockdown);
-        assert_eq!(known[0].condition, Some(id("prone")?));
-        assert!(known[0].kind.profile().applies_condition);
-        assert_eq!(
-            rules.feats.metamagic_known(&sheet),
-            vec![Metamagic::Quicken]
-        );
-        Ok(())
-    }
-}
+mod tests;

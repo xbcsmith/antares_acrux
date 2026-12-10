@@ -115,7 +115,8 @@ impl Simulation {
                 speed = sheet.stats.speed.current;
                 armor_class += sheet.stats.speed.modifier()
                     + armor_class_bonus(&sheet.equipment, &self.rules.items)
-                    + passive.armor_class;
+                    + passive.armor_class
+                    + self.stronghold_party_bonus().1;
                 resistances = sheet.resistances;
                 if let Some(race) = self.rules.races.get(&sheet.race_id) {
                     base = race.movement_m;
@@ -178,7 +179,7 @@ impl Simulation {
                 name: "Strike".to_string(),
                 damage: DiceRoll::new(1, 6, 0),
                 damage_bonus: 0,
-                attack_bonus: 2 + mods.attack,
+                attack_bonus: 2 + mods.attack + self.stronghold_party_bonus().0,
                 damage_type: DamageType::Physical,
                 reach_m: STANDARD_REACH_M,
                 range_m: None,
@@ -202,7 +203,12 @@ impl Simulation {
         } else {
             0
         };
-        let base = stat.modifier() + level_bonus + mods.attack + passive.attack + stance;
+        let base = stat.modifier()
+            + level_bonus
+            + mods.attack
+            + passive.attack
+            + stance
+            + self.stronghold_party_bonus().0;
         let mut profile = match weapon {
             Some((item, data)) => AttackProfile {
                 name: item.name.clone(),

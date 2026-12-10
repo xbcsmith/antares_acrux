@@ -8,6 +8,7 @@
 
 use super::creation::{CreationDraft, CreationEdit};
 use super::routing::{NpcRole, Screen, ScreenStack};
+use super::view_stronghold::StrongholdTab;
 use acrux_domain::inventory::EquipSlot;
 use acrux_domain::party::Party;
 use acrux_domain::resources::RestDuration;
@@ -16,6 +17,7 @@ use acrux_protocol::build::{BuildCommand, BuildEvent};
 use acrux_protocol::combat::CombatCommand;
 use acrux_protocol::economy::EconomyCommand;
 use acrux_protocol::save::{SaveCommand, SaveEvent, SaveSlotInfo};
+use acrux_protocol::stronghold::StrongholdCommand;
 use acrux_protocol::{GameCommand, GameEvent};
 use bevy::prelude::Resource;
 
@@ -158,6 +160,12 @@ pub enum ScreenAction {
         /// Class advanced.
         class_id: ContentId,
     },
+    /// Show another tab of the stronghold screen.
+    StrongholdTab(StrongholdTab),
+    /// Choose how much gold the treasury buttons move.
+    TreasuryAmount(u64),
+    /// Manage the stronghold.
+    Stronghold(StrongholdCommand),
     /// Take a feat with a free slot.
     TakeFeat {
         /// Member.
@@ -208,6 +216,10 @@ pub struct ScreenState {
     pub reload_area: Option<Option<ContentId>>,
     /// Character creation wizard draft.
     pub creation: CreationDraft,
+    /// Stronghold screen tab.
+    pub stronghold_tab: StrongholdTab,
+    /// Gold the treasury buttons move; `None` uses the default.
+    pub treasury_amount: Option<u64>,
 }
 
 impl ScreenState {
@@ -374,6 +386,8 @@ impl ScreenState {
             ScreenAction::SelectMember(uid) => self.selected = Some(uid),
             ScreenAction::MerchantTab(tab) => self.merchant_tab = tab,
             ScreenAction::SelectTarget(uid) => self.target = Some(uid),
+            ScreenAction::StrongholdTab(tab) => self.stronghold_tab = tab,
+            ScreenAction::TreasuryAmount(amount) => self.treasury_amount = Some(amount),
             ScreenAction::ConfirmDelete(slot) => self.confirm_delete = Some(slot),
             ScreenAction::SwitchRole { npc_id, role } => {
                 out.commands = self.open(Screen::Npc { npc_id, role });
@@ -485,6 +499,10 @@ impl ScreenState {
                 }));
             }
             ScreenAction::Open(screen) => out.commands = self.open(screen),
+            ScreenAction::Stronghold(command) => {
+                self.notice = None;
+                out.commands.push(GameCommand::Stronghold(command));
+            }
             ScreenAction::Creation(edit) => self.creation.edit(edit),
             ScreenAction::CreateCharacter => {
                 let taken = |slug: &str| party.members().iter().any(|m| m.id.as_str() == slug);

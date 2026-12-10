@@ -14,11 +14,13 @@ use acrux_domain::interaction::InteractableKind;
 use acrux_domain::party::PartyDefinition;
 use acrux_domain::resources::RestDuration;
 use acrux_domain::rules::RulesContent;
+use acrux_domain::stronghold::StrongholdDefinition;
 use acrux_domain::types::WorldPos;
 use acrux_protocol::GameCommand;
 use acrux_protocol::ScriptNotice;
 use acrux_protocol::combat::{CombatCommand, CombatEvent};
 use acrux_protocol::economy::EconomyCommand;
+use acrux_protocol::stronghold::StrongholdEvent;
 use acrux_script::ScriptLibrary;
 use std::collections::BTreeMap;
 
@@ -500,6 +502,46 @@ fn test_run_dialogue_script_applies_every_effect_and_survives_a_bad_command() {
     let found = failures(&events);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].2.contains("ghost"));
+}
+
+#[test]
+fn test_dispatch_hook_reads_stronghold_tier_and_announces_a_siege() {
+    const HERALD: &str = r#"
+    fn on_used(ctx, event) {
+        ctx.bark("x", `${ctx.stronghold_tier()} ${ctx.stronghold_tier("gate")}`);
+        ctx.trigger_siege("raid");
+        ctx.trigger_siege();
+    }"#;
+    let mut fx = Fx::new(1, "probe", &[("probe", HERALD)]);
+    let mut rules = fx.sim.rules().clone();
+    rules.stronghold = Some(
+        StrongholdDefinition::from_ron(
+            r#"(id: "keep", name: "Keep", hub_area: "hub",
+            building_slots: [(id: "gate", name: "Gate", position: ((0.0, 0.0, 9.0)),
+                ruined_model_id: "ruin",
+                tiers: [(name: "Timber Gate", model_id: "t1", gold_cost: 100)])],
+            sieges: [(id: "raid", name: "Raid", strength: 10, warning_days: 2,
+                attackers: [(monster_id: "imp", position: ((0.0, 0.0, 14.0)))])])"#,
+        )
+        .expect("stronghold"),
+    );
+    fx.sim.set_rules(rules);
+    fx.sim.stronghold.tiers.insert(id("gate"), 1);
+    let door = fx.door(false, "gate");
+    fx.bind(ScriptSubject::Entity(door), ScriptHook::OnUsed);
+
+    let events = interact(&mut fx, door);
+
+    assert_eq!(barks(&events), ["1 1"]);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameEvent::Stronghold(StrongholdEvent::SiegeAnnounced { siege_id, .. })
+            if *siege_id == id("raid")
+    )));
+    // The second trigger is refused and reported like any bad command.
+    let found = failures(&events);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].2.contains("already under way"));
 }
 
 #[test]

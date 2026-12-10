@@ -480,6 +480,9 @@ impl Simulation {
                 }));
                 Ok(())
             }
+            ScriptCommand::TriggerSiege { siege_id } => {
+                self.trigger_siege(siege_id.as_ref(), events)
+            }
         }
     }
 

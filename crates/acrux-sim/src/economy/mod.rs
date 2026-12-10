@@ -56,6 +56,10 @@ pub(crate) fn refuse<T>(reason: &str) -> Outcome<T> {
 pub struct EconomyState {
     pub(crate) merchants: BTreeMap<ContentId, MerchantState>,
     pub(crate) containers: BTreeMap<EntityUid, Inventory>,
+    /// Authored key of each live area container.
+    pub(crate) container_keys: BTreeMap<EntityUid, String>,
+    /// Contents of area containers the party has changed, by authored key.
+    pub(crate) stored_containers: BTreeMap<String, Inventory>,
     pub(crate) active_spells: ActiveSpells,
     pub(crate) quest_log: QuestLog,
     pub(crate) flags: GlobalFlags,
@@ -237,6 +241,56 @@ impl Simulation {
     /// ```
     pub fn register_container(&mut self, uid: EntityUid, contents: Inventory) {
         self.economy.containers.insert(uid, contents);
+    }
+
+    /// Registers a container placed by an area. `key` names it across area
+    /// changes and saves (uids do not survive either), so contents the party
+    /// has changed come back in place of the authored ones.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::inventory::Inventory;
+    /// use acrux_domain::types::EntityUid;
+    /// use acrux_sim::Simulation;
+    ///
+    /// let mut sim = Simulation::new(1);
+    /// let chest = EntityUid::new();
+    /// sim.register_area_container(chest, "crypt/chest", Inventory::default());
+    /// assert!(sim.container(chest).is_some());
+    /// ```
+    pub fn register_area_container(
+        &mut self,
+        uid: EntityUid,
+        key: impl Into<String>,
+        authored: Inventory,
+    ) {
+        let key = key.into();
+        let contents = self
+            .economy
+            .stored_containers
+            .get(&key)
+            .cloned()
+            .unwrap_or(authored);
+        self.economy.container_keys.insert(uid, key);
+        self.economy.containers.insert(uid, contents);
+    }
+
+    /// Puts a container back after a transfer, remembering area containers.
+    pub(crate) fn keep_container(&mut self, uid: EntityUid, contents: Inventory) {
+        if let Some(key) = self.economy.container_keys.get(&uid) {
+            self.economy
+                .stored_containers
+                .insert(key.clone(), contents.clone());
+        }
+        self.economy.containers.insert(uid, contents);
+    }
+
+    /// Forgets the live containers of the area being left.
+    pub(crate) fn clear_area_containers(&mut self) {
+        for uid in std::mem::take(&mut self.economy.container_keys).into_keys() {
+            self.economy.containers.remove(&uid);
+        }
     }
 
     /// Contents of a registered container.

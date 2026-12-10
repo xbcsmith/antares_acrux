@@ -45,6 +45,7 @@ pub mod skill_checks;
 pub mod skill_resolver;
 pub mod skills;
 pub mod stats;
+pub mod stronghold;
 pub mod tactics;
 pub mod transactions;
 pub mod types;

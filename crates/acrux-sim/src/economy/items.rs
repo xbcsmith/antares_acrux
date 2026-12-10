@@ -160,7 +160,7 @@ impl Simulation {
             container,
             contents: contents.clone(),
         });
-        self.economy.containers.insert(container, contents);
+        self.keep_container(container, contents);
         result?;
         self.push_inventory(member, out);
         Ok(())
@@ -184,7 +184,7 @@ impl Simulation {
             container,
             contents: contents.clone(),
         });
-        self.economy.containers.insert(container, contents);
+        self.keep_container(container, contents);
         result?;
         self.push_inventory(member, out);
         Ok(())

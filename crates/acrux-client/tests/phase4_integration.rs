@@ -5,9 +5,10 @@
 //! tactical encounter, plays party turns through the combat commands, and
 //! checks that the HUD view and camera follow the simulation.
 
-use acrux_client::area_loader::ActiveCampaign;
+use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity};
 use acrux_client::combat::CombatView;
 use acrux_client::headless::{BAKE_TIMEOUT, headless_app, wait_for_navigation};
+use acrux_client::screens::ScreenState;
 use acrux_client::session::{CameraState, GameLog, GameSession, InteractableEntity, SimCommand};
 use acrux_domain::config::CameraMode;
 use acrux_domain::interaction::InteractableKind;
@@ -113,5 +114,52 @@ fn test_phase4_combat_round_trip_keeps_view_camera_and_simulation_in_step() {
             panic!("party must still exist");
         };
         assert_eq!(party.members().len(), 6);
+    }
+}
+
+#[test]
+fn test_monsters_removed_from_the_simulation_lose_their_bodies() {
+    let mut app = app_for("outdoor_meadow");
+    assert!(!monsters(&mut app).is_empty());
+    app.world_mut().resource_mut::<GameSession>().0.clear_area();
+    app.update();
+    assert!(monsters(&mut app).is_empty());
+}
+
+#[test]
+fn test_loading_in_the_same_area_brings_back_monsters_killed_since_the_save() {
+    let mut app = app_for("outdoor_meadow");
+    let alive = monsters(&mut app).len();
+    let Some(monster_id) = app
+        .world_mut()
+        .query::<(&AreaActorEntity, &InteractableEntity)>()
+        .iter(app.world())
+        .find(|(_, i)| i.kind == InteractableKind::Monster)
+        .map(|(a, _)| a.actor_id.clone())
+    else {
+        panic!("the meadow has a monster actor");
+    };
+    let snapshot = app.world().resource::<GameSession>().0.snapshot();
+    app.world_mut().resource_mut::<GameSession>().0.clear_area();
+    app.update();
+    assert!(monsters(&mut app).is_empty());
+
+    // A second save in which one of them had already fallen.
+    let mut later = snapshot.clone();
+    later
+        .defeated
+        .insert(format!("outdoor_meadow/{monster_id}"));
+    for (save, expected) in [(snapshot, alive), (later, alive - 1)] {
+        let restored = app
+            .world_mut()
+            .resource_mut::<GameSession>()
+            .0
+            .restore(save);
+        assert!(restored.is_ok());
+        app.world_mut().resource_mut::<ScreenState>().reload_area = Some(None);
+        for _ in 0..60 {
+            app.update();
+        }
+        assert_eq!(monsters(&mut app).len(), expected);
     }
 }

@@ -255,3 +255,52 @@ fn test_inn_rest_service_charges_gold_and_refuses_when_poor() {
         assert_eq!(sim.party().expect("party").gold, if ok { 0 } else { gold });
     }
 }
+
+#[test]
+fn test_area_change_moves_the_party_without_rebuilding_it() {
+    let (mut sim, uids) = sim_with_party(100);
+    sim.step(GameCommand::Economy(EconomyCommand::Buy {
+        npc_id: id("smith"),
+        member: uids[0],
+        item_id: id("potion"),
+    }));
+    let before = sim.party().expect("party").clone();
+    let definition: PartyDefinition =
+        ron::from_str(r#"(members: [(id: "other", name: "Other", model_id: "hero")])"#)
+            .expect("party");
+    sim.clear_area();
+    let spawn = WorldPos::from_xyz(8.0, 0.0, 8.0);
+    let party = sim
+        .spawn_party(&definition, spawn, 0.0, &FlatGround)
+        .expect("party moves");
+    assert_eq!(party.lead().position, spawn);
+    assert_eq!(party.lead().uid, uids[0]);
+    assert_eq!(party.gold, before.gold);
+    let sheets = |p: &acrux_domain::party::Party| -> Vec<_> {
+        p.members().iter().map(|m| m.sheet.clone()).collect()
+    };
+    assert_eq!(sheets(party), sheets(&before));
+}
+
+#[test]
+fn test_looted_area_container_stays_looted_after_leaving_and_loading() {
+    let (mut sim, uids) = sim_with_party(0);
+    let mut authored = acrux_domain::inventory::Inventory::default();
+    authored.add(id("potion"), 0).expect("room");
+    let chest = EntityUid::new();
+    sim.register_area_container(chest, "crypt/chest", authored.clone());
+    sim.step(GameCommand::Economy(EconomyCommand::TakeFromContainer {
+        container: chest,
+        member: uids[0],
+        container_index: 0,
+    }));
+    assert_eq!(sim.container(chest).map(|c| c.items.len()), Some(0));
+
+    let snapshot = sim.snapshot();
+    sim.clear_area();
+    assert!(sim.container(chest).is_none());
+    sim.restore(snapshot).expect("same version");
+    let again = EntityUid::new();
+    sim.register_area_container(again, "crypt/chest", authored);
+    assert_eq!(sim.container(again).map(|c| c.items.len()), Some(0));
+}

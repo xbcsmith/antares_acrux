@@ -47,8 +47,8 @@ impl<'a> Validator<'a> {
         findings
     }
 
-    /// Runs the campaign, config, model `.glb`, party, audio, and area checks,
-    /// skipping the slower NavMesh bake. None of what it skips is an error.
+    /// Runs the campaign, config, model `.glb`, party, audio, area, rules,
+    /// script, and stronghold checks, skipping the slower NavMesh bake. None of what it skips is an error.
     ///
     /// # Examples
     ///
@@ -75,6 +75,7 @@ impl<'a> Validator<'a> {
         findings.extend(self.validate_areas());
         findings.extend(self.validate_rules());
         findings.extend(self.validate_scripts());
+        findings.extend(self.validate_stronghold());
         findings
     }
 
@@ -158,6 +159,26 @@ impl<'a> Validator<'a> {
     #[must_use]
     pub fn validate_scripts(&self) -> Vec<CampaignValidationError> {
         crate::validation_scripts::validate_scripts(self.db)
+    }
+
+    /// Validates the stronghold definition: its hub area, building models,
+    /// items, siege monsters, quest and building prerequisites, resource
+    /// sources, and building pad overlap. A campaign without a stronghold has
+    /// nothing to report.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sdk::{ContentDatabase, Validator};
+    ///
+    /// let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    /// let db = ContentDatabase::load_campaign(&dir)?;
+    /// assert!(Validator::new(&db).validate_stronghold().is_empty());
+    /// # Ok::<(), acrux_sdk::DatabaseError>(())
+    /// ```
+    #[must_use]
+    pub fn validate_stronghold(&self) -> Vec<CampaignValidationError> {
+        crate::validation_stronghold::validate_stronghold(self.db)
     }
 
     /// Validates every `data/audio.ron` clip: path safety, existence, format, volume.

@@ -19,10 +19,15 @@ pub(crate) fn rules() -> RulesContent {
     RulesContent::load_from_dir(&data_dir()).expect("test campaign rules load")
 }
 
+/// The test campaign's authored party.
+pub(crate) fn test_party_definition() -> PartyDefinition {
+    PartyDefinition::load_from_file(&data_dir().join("party.ron"))
+        .expect("test campaign party loads")
+}
+
 /// The test campaign party with RPG sheets attached.
 pub(crate) fn test_party(rules: &RulesContent) -> Party {
-    let definition = PartyDefinition::load_from_file(&data_dir().join("party.ron"))
-        .expect("test campaign party loads");
+    let definition = test_party_definition();
     let mut party = Party::spawn(&definition, WorldPos::ZERO, 0.0).expect("party spawns");
     party
         .attach_sheets(&definition, rules)

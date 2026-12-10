@@ -885,3 +885,19 @@ mod feats {
         Ok(())
     }
 }
+
+#[test]
+fn test_defeated_area_monster_is_remembered_until_an_earlier_save_is_loaded() -> TestResult {
+    let mut s = scene(&[WorldPos::from_xyz(3.0, 0.0, 0.0)])?;
+    let (roland, goblin) = (s.party[0], s.foes[0]);
+    s.sim.set_actor_key(goblin, "meadow/goblin");
+    let before = s.sim.snapshot();
+    s.start_with_turn(&[goblin], roland);
+    s.sim.combat.monsters.get_mut(&goblin).ok_or("goblin")?.dead = true;
+    s.sim.finish(CombatOutcome::Victory, &mut Vec::new());
+    s.sim.clear_area();
+    assert!(s.sim.is_defeated("meadow/goblin"));
+    s.sim.restore(before)?;
+    assert!(!s.sim.is_defeated("meadow/goblin"));
+    Ok(())
+}

@@ -41,7 +41,7 @@ use acrux_domain::dialogue::{
 use acrux_domain::interaction::InteractableKind;
 use acrux_domain::party::Character;
 use acrux_domain::skill_checks::{PartySkillScope, SkillCheckDifficulty, check_party};
-use acrux_domain::skill_resolver::{SkillBreakdown, effective_skill};
+use acrux_domain::skill_resolver::{SkillBreakdown, effective_skill_multi};
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
 use acrux_protocol::dialogue::{CheckPreview, ChoiceView, DialogueCommand, DialogueEvent};
@@ -156,9 +156,8 @@ impl Simulation {
         let rules = &self.rules;
         let sheet = member.sheet.as_ref()?;
         let def = rules.skills.get(skill)?;
-        let class = rules.classes.get(&sheet.class_id)?;
         let race = rules.races.get(&sheet.race_id)?;
-        Some(effective_skill(def, sheet, class, race))
+        Some(effective_skill_multi(def, sheet, &rules.classes, race))
     }
 
     /// A member's bonus for a check, with its named parts.
@@ -174,7 +173,10 @@ impl Simulation {
                     ("race".to_string(), b.race),
                     ("trained".to_string(), b.trained),
                 ];
-                let sum = b.scaling + b.class + b.race + b.trained;
+                if b.feat != 0 {
+                    parts.push(("feat".to_string(), b.feat));
+                }
+                let sum = b.scaling + b.class + b.race + b.trained + b.feat;
                 if sum != b.total {
                     parts.push(("clamp".to_string(), b.total - sum));
                 }
@@ -260,7 +262,7 @@ impl Simulation {
         SpeakerContext::new(self, member)
     }
 
-    fn end_session(&mut self, events: &mut Vec<GameEvent>) {
+    pub(crate) fn end_session(&mut self, events: &mut Vec<GameEvent>) {
         if let Some(session) = self.dialogue.session.take() {
             events.push(dialogue_event(DialogueEvent::Ended {
                 tree_id: session.tree_id,

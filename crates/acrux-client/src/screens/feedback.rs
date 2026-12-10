@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Game-log lines for inventory, trade, rest, training, and save events.
+//! Game-log lines for inventory, trade, rest, training, save, and stronghold
+//! events.
 
 use acrux_domain::rules::RulesContent;
 use acrux_domain::types::{ContentId, EntityUid};
@@ -23,7 +24,7 @@ fn spell_name(rules: &RulesContent, id: &ContentId) -> String {
         .map_or_else(|| id.to_string(), |s| s.name.clone())
 }
 
-/// The log line for an economy or save event, if it deserves one. Events that
+/// The log line for an economy, save, or stronghold event, if it deserves one. Events that
 /// only refresh numbers (gold, vitals, inventories) return `None`.
 ///
 /// # Examples
@@ -53,6 +54,14 @@ pub fn describe_event(
             SaveEvent::Slots { .. } => return None,
         }),
         GameEvent::Economy(economy) => describe_economy(economy, name_of, rules),
+        GameEvent::Stronghold(stronghold) => {
+            Some(super::stronghold_feedback::describe_stronghold_event(
+                stronghold,
+                name_of,
+                &|id| id.to_string(),
+                rules,
+            ))
+        }
         _ => None,
     }
 }

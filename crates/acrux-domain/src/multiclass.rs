@@ -252,10 +252,13 @@ pub fn level_up_in_class(
     }
     let die = roll(hit_die).clamp(1, hit_die.max(1));
     let hp = (i32::from(die) + sheet.stats.endurance.modifier()).max(1);
-    let hp_gained = u16::try_from(hp).unwrap_or(1);
+    let hp_gained = u16::try_from(hp)
+        .unwrap_or(1)
+        .saturating_add(sheet.feat_bonuses.hp_per_level);
     sheet.hp.base = sheet.hp.base.saturating_add(hp_gained);
     sheet.hp.current = sheet.hp.current.saturating_add(hp_gained);
-    let total = aggregate_spell_points(sheet, &rules.classes);
+    let total = aggregate_spell_points(sheet, &rules.classes)
+        .saturating_add(sheet.feat_bonuses.spell_points);
     let sp_gained = total.saturating_sub(sheet.sp.base);
     sheet.sp.base = sheet.sp.base.saturating_add(sp_gained);
     sheet.sp.current = sheet.sp.current.saturating_add(sp_gained);
