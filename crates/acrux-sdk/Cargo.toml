@@ -7,9 +7,19 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+# The standalone Campaign Builder. Library consumers (`acrux-client`,
+# `acrux-cli`) never enable it.
+gui = ["dep:clap", "dep:dirs", "dep:eframe", "dep:egui", "dep:rfd", "dep:rodio"]
+
+[[bin]]
+name = "acrux-sdk"
+path = "src/main.rs"
+required-features = ["gui"]
+
 [dependencies]
 acrux-domain.workspace = true
-chrono.workspace = true
 flate2.workspace = true
 sha2.workspace = true
 tar.workspace = true
@@ -20,10 +30,18 @@ gltf.workspace = true
 ron.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_norway.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+clap = { workspace = true, optional = true }
+dirs = { workspace = true, optional = true }
+eframe = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+rfd = { workspace = true, optional = true }
+rodio = { workspace = true, optional = true }
 
 [dev-dependencies]
 acrux-protocol.workspace = true
 acrux-sim.workspace = true
-tempfile.workspace = true

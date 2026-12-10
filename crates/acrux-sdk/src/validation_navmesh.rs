@@ -70,7 +70,10 @@ pub(crate) fn validate_area_navmesh(
         (AreaGenerator::Outdoor(_), None) => return,
     };
 
-    match bake(&area_geometry(db, area, &ground), NavConfig::default()) {
+    match bake(
+        &area_geometry(&db.models, area, &ground),
+        NavConfig::default(),
+    ) {
         Ok(world) => evaluate(area_id, &world, &checks, findings),
         Err(err) => findings.push(skipped(err.to_string())),
     }

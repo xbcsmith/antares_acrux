@@ -1,0 +1,27 @@
+// Model manifest. Replace the placeholder .glb files with your own assets.
+[
+    (
+        id: "hero",
+        glb_path: "assets/models/hero.glb",
+        collider: Capsule(radius: 0.35, height: 1.1),
+        sockets: (hand_r: Some("hand_r"), hand_l: Some("hand_l"), head: Some("head"),
+            back: Some("back"), chest: Some("chest")),
+        animations: (idle: Some("idle"), walk: Some("walk"), run: Some("run"),
+            interact: Some("interact"), combat_idle: Some("combat_idle"),
+            attack_melee: Some("attack_melee"), attack_ranged: Some("attack_ranged"),
+            cast: Some("cast"), hit: Some("hit"), die: Some("die")),
+    ),
+    (
+        id: "villager",
+        glb_path: "assets/models/villager.glb",
+        collider: Capsule(radius: 0.35, height: 1.1),
+        sockets: (hand_r: Some("hand_r"), hand_l: Some("hand_l")),
+        animations: (idle: Some("idle"), walk: Some("walk"), run: Some("run"),
+            attack_melee: Some("attack_melee"), hit: Some("hit"), die: Some("die")),
+    ),
+    (
+        id: "boulder",
+        glb_path: "assets/models/boulder.glb",
+        collider: Cuboid(half_extents: (0.8, 0.6, 0.8)),
+    ),
+]

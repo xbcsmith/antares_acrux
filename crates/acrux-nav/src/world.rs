@@ -202,6 +202,23 @@ impl NavWorld {
         self.archipelago.update(0.0);
     }
 
+    /// Every walkable polygon of the baked tiles as world-space corners, for
+    /// debug and editor overlays.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let world = acrux_nav::NavWorld::new(acrux_nav::NavConfig::default());
+    /// assert_eq!(world.polygons().count(), 0);
+    /// ```
+    pub fn polygons(&self) -> impl Iterator<Item = Vec<[f32; 3]>> + '_ {
+        self.raw.values().flat_map(|mesh| {
+            mesh.polygons
+                .iter()
+                .map(|polygon| polygon.iter().map(|&i| mesh.vertices[i]).collect())
+        })
+    }
+
     /// Number of baked tiles, including ones with nothing walkable.
     ///
     /// # Examples

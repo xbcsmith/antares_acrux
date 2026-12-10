@@ -4,8 +4,8 @@
 //! Command-line tool for Acrux campaign validation and asset tooling.
 
 use acrux_sdk::{
-    CampaignPackager, ContentDatabase, Severity, Validator, write_test_campaign_audio,
-    write_test_campaign_glbs,
+    CampaignPackager, CampaignSpec, ContentDatabase, Severity, Validator, init_campaign,
+    write_test_campaign_audio, write_test_campaign_glbs,
 };
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -38,10 +38,27 @@ enum Commands {
 /// Operations under `acrux-cli campaign`.
 #[derive(Subcommand, Debug)]
 enum CampaignAction {
+    /// Scaffold a new playable campaign in an empty directory.
+    Init {
+        /// Directory to create.
+        path: PathBuf,
+        /// Campaign slug (`a-z`, `0-9`, `_`). Defaults to the directory name.
+        #[arg(long)]
+        id: Option<String>,
+        /// Title. Defaults to the slug.
+        #[arg(long)]
+        name: Option<String>,
+        /// Author name.
+        #[arg(long, default_value = "")]
+        author: String,
+    },
     /// Load and validate all RON manifests, `.glb` assets, and area cross-references.
     Validate {
         /// Path to the campaign root directory containing `campaign.ron`.
         path: PathBuf,
+        /// Also fail on warnings, for strict CI.
+        #[arg(long)]
+        deny_warnings: bool,
     },
     /// Generate all deterministic `.glb` fixture models for a test campaign.
     GenerateTestGlbs {
@@ -69,7 +86,39 @@ enum CampaignAction {
     },
 }
 
-fn run_validate(path: &Path) -> ExitCode {
+/// Creates a campaign, deriving the slug and title from the directory name.
+fn run_init(path: &Path, id: Option<String>, name: Option<String>, author: String) -> ExitCode {
+    let id = id.unwrap_or_else(|| {
+        path.file_name()
+            .map(|n| n.to_string_lossy().replace('-', "_").to_lowercase())
+            .unwrap_or_default()
+    });
+    let spec = CampaignSpec {
+        name: name.unwrap_or_else(|| id.clone()),
+        id,
+        author,
+    };
+    match init_campaign(path, &spec) {
+        Ok(files) => {
+            println!(
+                "Created campaign '{}' ({} files) in '{}'.",
+                spec.id,
+                files.len(),
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!(
+                "[ERROR] Failed to create a campaign in '{}': {err}",
+                path.display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_validate(path: &Path, deny_warnings: bool) -> ExitCode {
     let db = match ContentDatabase::load_campaign(path) {
         Ok(db) => db,
         Err(err) => {
@@ -91,7 +140,8 @@ fn run_validate(path: &Path) -> ExitCode {
         }
     }
 
-    if Validator::has_errors(&findings) {
+    let denied = deny_warnings && !findings.is_empty();
+    if Validator::has_errors(&findings) || denied {
         eprintln!(
             "Campaign '{}' validation failed with {} finding(s).",
             db.metadata.id,
@@ -142,7 +192,7 @@ fn report_generated(kind: &str, path: &Path, result: std::io::Result<Vec<PathBuf
 
 /// Packages `path` into `output` unless validation reports errors.
 fn run_package(path: &Path, output: &Path) -> ExitCode {
-    if run_validate(path) != ExitCode::SUCCESS {
+    if run_validate(path, false) != ExitCode::SUCCESS {
         eprintln!("[ERROR] Refusing to package an invalid campaign.");
         return ExitCode::FAILURE;
     }
@@ -181,7 +231,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Commands::Campaign { action } => match action {
-            CampaignAction::Validate { path } => run_validate(&path),
+            CampaignAction::Init {
+                path,
+                id,
+                name,
+                author,
+            } => run_init(&path, id, name, author),
+            CampaignAction::Validate {
+                path,
+                deny_warnings,
+            } => run_validate(&path, deny_warnings),
             CampaignAction::GenerateTestGlbs { path } => {
                 report_generated(".glb", &path, write_test_campaign_glbs(&path))
             }
@@ -209,6 +268,32 @@ mod tests {
             Ok(Commands::Campaign {
                 action: CampaignAction::GenerateTestAudio { path }
             }) if path == Path::new("dir")
+        ));
+    }
+
+    #[test]
+    fn test_cli_parses_init_and_strict_validate() {
+        let init = Cli::try_parse_from(["acrux-cli", "campaign", "init", "dir", "--id", "x"]);
+        assert!(matches!(
+            init.map(|c| c.command),
+            Ok(Commands::Campaign { action: CampaignAction::Init { id: Some(id), .. } })
+                if id == "x"
+        ));
+        let strict = Cli::try_parse_from([
+            "acrux-cli",
+            "campaign",
+            "validate",
+            "dir",
+            "--deny-warnings",
+        ]);
+        assert!(matches!(
+            strict.map(|c| c.command),
+            Ok(Commands::Campaign {
+                action: CampaignAction::Validate {
+                    deny_warnings: true,
+                    ..
+                }
+            })
         ));
     }
 

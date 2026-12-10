@@ -1,0 +1,25 @@
+// Starting party. The first member is the initial Lead Character.
+(
+    starting_gold: 50,
+    members: [
+        (
+            id: "hero",
+            name: "Hero",
+            class_id: Some("adventurer"),
+            race_id: Some("human"),
+            model_id: "hero",
+            max_hp: 20,
+            portrait_color: (0.24, 0.34, 0.54),
+            starting_items: ["short_sword"],
+        ),
+        (
+            id: "friend",
+            name: "Friend",
+            class_id: Some("adventurer"),
+            race_id: Some("human"),
+            model_id: "hero",
+            max_hp: 18,
+            portrait_color: (0.54, 0.34, 0.24),
+        ),
+    ],
+)

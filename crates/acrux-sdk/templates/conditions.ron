@@ -1,0 +1,5 @@
+// Conditions.
+[
+    (id: "poisoned", name: "Poisoned", default_duration: Rounds(3),
+        effects: [DamageOverTime(damage: (count: 1, sides: 4, bonus: 0), damage_type: Poison)]),
+]

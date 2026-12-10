@@ -73,12 +73,20 @@ rand = "0.10.4"
 rand_chacha = "0.10.0"
 thiserror = "2.0.21"
 tracing = "0.1.44"
-chrono = { version = "0.4.45", features = ["serde"] }
+time = "0.3.55"
 flate2 = "1.1.11"
 sha2 = "0.11.0"
 tar = "0.4.46"
 clap = { version = "4.6.10", features = ["derive"] }
 tempfile = "3.20"
+serde_norway = "0.9.42"
+
+# Campaign Builder GUI (`acrux-sdk`, `gui` feature)
+eframe = "0.38.0"
+egui = "0.38.0"
+rfd = "0.18.0"
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav"] }
+dirs = "7.0.0"
 
 # Sandboxed campaign scripting
 rhai = { version = "1.27", default-features = false, features = ["sync", "no_module", "no_time"] }

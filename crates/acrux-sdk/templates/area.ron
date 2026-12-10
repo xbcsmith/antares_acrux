@@ -1,0 +1,48 @@
+// The starting area.
+(
+    id: "start",
+    name: "Starting Meadow",
+    generator: Outdoor((
+        seed: 1,
+        noise: (
+            octaves: 4,
+            frequency: 0.01,
+            lacunarity: 2.0,
+            persistence: 0.5,
+            amplitude: 4.0,
+            base_elevation: 2.0,
+            moisture_frequency: 0.008,
+            temperature_frequency: 0.006,
+        ),
+        biome_splat_layers: [
+            (id: "grass", name: "Grass", albedo_color: (0.28, 0.45, 0.18, 1.0),
+                roughness: 0.9, uv_scale: 0.5, min_elevation: -10.0, max_elevation: 30.0,
+                max_slope_deg: 90.0, min_moisture: 0.0, max_moisture: 1.0),
+        ],
+        stamps: [
+            FlattenCircle(center: (0.0, 0.0), radius: 14.0, falloff: 6.0,
+                target_elevation: 2.0),
+        ],
+    )),
+    placed_structures: [
+        (id: "boulder_1", model_id: "boulder", position: ((9.0, 2.0, 9.0)),
+            snap_to_terrain: true),
+    ],
+    waypoints: [
+        (id: "party_spawn", position: ((0.0, 2.0, 0.0)), tags: ["party_spawn"]),
+        (id: "waypoint_1", position: ((-6.0, 2.0, 6.0))),
+    ],
+    triggers: [
+        (id: "welcome", position: ((0.0, 2.0, 8.0)), shape: Sphere(radius: 2.0)),
+    ],
+    actors: [
+        (
+            id: "villager_ada",
+            name: "Ada",
+            model_id: "villager",
+            position: ((-6.0, 2.0, 4.0)),
+            snap_to_terrain: true,
+            ai_profile: (behavior: Wander(radius_m: 4.0, pause_seconds: 1.0)),
+        ),
+    ],
+)

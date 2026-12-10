@@ -1,0 +1,6 @@
+// Weapon and armor proficiencies.
+[
+    (id: "simple_weapon", name: "Simple Weapons", category: Weapon),
+    (id: "martial_melee", name: "Martial Melee Weapons", category: Weapon),
+    (id: "light_armor", name: "Light Armor", category: Armor),
+]
