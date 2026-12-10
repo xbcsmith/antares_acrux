@@ -47,5 +47,6 @@ pub mod skills;
 pub mod stats;
 pub mod stronghold;
 pub mod tactics;
+pub mod timestamp;
 pub mod transactions;
 pub mod types;

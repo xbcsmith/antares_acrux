@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Advisories ignored by `cargo audit`. Each one is in a dependency of a
+# dependency that this workspace cannot upgrade on its own. Remove an entry as
+# soon as the library that pulls the crate in moves off it. Reviewed 2026-12-10.
+
+[advisories]
+ignore = [
+    # heapless 0.8.0, unsound; fixed in 0.9.4. Pulled in by rstar 0.12 (through
+    # landmass and parry3d), which requires 0.8. These are real memory-safety
+    # bugs; rstar was seen to use only `binary_heap`.
+    "RUSTSEC-2026-0574", # FindMutView::pop use after free
+    "RUSTSEC-2026-0575", # Spsc::peek memory ordering
+    "RUSTSEC-2026-0576", # IndexMap::truncate inconsistent state
+    "RUSTSEC-2026-0577", # panicking Drop implementations
+    "RUSTSEC-2026-0578", # SortedLinkedList::zeroize
+    "RUSTSEC-2026-0579", # Deque::try_from when full
+    "RUSTSEC-2026-0580", # treiber stack race
+    "RUSTSEC-2026-0581", # Deque::make_contiguous
+    "RUSTSEC-2026-0582", # IndexMap::insert at u16::MAX entries
+
+    # Unmaintained, no known defect.
+    "RUSTSEC-2025-0141", # bincode, via bevy_rerecast_core
+    "RUSTSEC-2026-0192", # ttf-parser, via winit window decorations
+    "RUSTSEC-2026-0370", # zvariant, via eframe accessibility on Linux
+    "RUSTSEC-2026-0371", # zbus_names, via eframe accessibility on Linux
+    "RUSTSEC-2026-0372", # zvariant_derive, via eframe accessibility on Linux
+]

@@ -1,0 +1,14 @@
+// Items.
+[
+    (
+        id: "short_sword",
+        name: "Short Sword",
+        item_type: Weapon((damage: (count: 1, sides: 6, bonus: 0), classification: MartialMelee)),
+        base_cost: 10,
+    ),
+    (
+        id: "old_key",
+        name: "Old Key",
+        item_type: Quest((quest_id: "first_steps", is_key_item: true)),
+    ),
+]

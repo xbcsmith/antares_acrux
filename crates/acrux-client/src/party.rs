@@ -53,8 +53,23 @@ pub struct PartySpawnState {
     /// Waypoint where the party arrives after a scripted area change.
     /// Consumed when the party spawns.
     pub spawn_waypoint: Option<String>,
+    /// Exact position for the first party spawn, overriding waypoints. Used by
+    /// the Campaign Builder's playtest (`--spawn`). Consumed when the party
+    /// spawns.
+    pub spawn_point: Option<WorldPos>,
     waited_frames: u32,
     rules_loaded: bool,
+}
+
+impl PartySpawnState {
+    /// State whose first party spawn is at `point`.
+    #[must_use]
+    pub fn with_spawn_point(point: Option<WorldPos>) -> Self {
+        Self {
+            spawn_point: point,
+            ..Self::default()
+        }
+    }
 }
 
 /// Remaining seconds of a one-shot interaction animation.
@@ -215,6 +230,9 @@ fn setup_area_session(
 
     let sampler = host.sampler();
     let (mut spawn, yaw) = party_spawn_point(&waypoints, state.spawn_waypoint.as_deref());
+    if let Some(point) = state.spawn_point {
+        spawn = Vec3::from_array(point.to_array());
+    }
     if let Some(sampler) = &sampler {
         spawn.y = sampler.sample_height(spawn.x, spawn.z);
     }
@@ -462,6 +480,7 @@ fn setup_area_session(
     state.spawned_area = Some(area_id);
     state.keep_party = false;
     state.spawn_waypoint = None;
+    state.spawn_point = None;
     state.waited_frames = 0;
 }
 

@@ -8,11 +8,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-chrono.workspace = true
 ordered-float.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

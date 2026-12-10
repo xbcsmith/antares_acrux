@@ -936,3 +936,102 @@ time drives it, and the client mirrors it.
 Actors removed by `despawn` in a script still reappear when the area is loaded
 again, and saves from before this change record no defeats or doors. None of
 these fixes has been watched in a windowed run.
+
+## Phase 8: SDK v2 and Visual Campaign Builder
+
+`acrux-sdk` is now both the headless content library and a desktop Campaign
+Builder.
+
+```bash
+make run-sdk
+cargo run -p acrux-sdk --features gui -- --campaign path/to/campaign
+```
+
+### 1. Layout
+
+- `crates/acrux-sdk/src/editor/` is the editor model. It has no GUI dependency
+  and is where the behavior is tested.
+- `crates/acrux-sdk/src/gui/` draws that model with `eframe`/`egui` 0.38. It and
+  its dependencies (`clap`, `dirs`, `eframe`, `egui`, `rfd`, `rodio`) exist only
+  with the `gui` feature, which the `acrux-sdk` binary requires.
+- `crates/acrux-sdk/src/scaffold.rs` and `templates/` create new campaigns for
+  both the builder and `acrux-cli campaign init`.
+
+Deviation from the plan: `acrux-terrain` is not behind the `gui` feature. The
+library validator needs it for NavMesh and WFC checks, so headless validation
+and the client depend on it.
+
+### 2. Editor model
+
+- Each campaign file is a document held as `serde_json::Value` and written back
+  through its typed domain struct, so a save can never write content the game
+  cannot read. An invalid document blocks the whole save and is named.
+- `editor/schema/` describes every type declaratively. One form engine draws all
+  database tabs from it, with enum drop-downs and cross-reference pickers.
+- Undo and redo keep before and after snapshots; consecutive edits from one
+  widget collapse into one step.
+- Only modified files are rewritten, atomically. The leading comment block of a
+  RON file is preserved; comments further down a **modified** file are lost.
+- Validation runs the real loader and `Validator` over a scratch copy, so it
+  checks unsaved work.
+
+### 3. Builder tabs
+
+- Database tabs: Metadata, Config, Audio (with playback), Models, Party, Items,
+  Spells, Conditions, Monsters, Classes, Levels, Races, Proficiencies, Skills,
+  Quests, Dialogues, NPCs, Stock Templates, Feats, Companions, Banter, and
+  Stronghold. These are generated from the schema rather than ported line by
+  line from the Antares editor.
+- Areas: a software-rendered 3D preview of terrain or WFC layout; noise and
+  biome sliders; flatten, road, pin, place, waypoint, patrol, and trigger tools;
+  drag and drop from the `.glb` asset list; and a NavMesh walkability overlay.
+- Models: the GLTF inspector lists bones and clips, maps sockets and animations
+  automatically or by drop-down, and previews scale and yaw against a 1.8 m
+  reference.
+- Scripts: highlighted editor, line gutter, live compile errors from
+  `acrux_script::check_syntax`, and the Template Script Wizard (locked door,
+  skill-check trap, ambush, merchant greeting, quest trigger). The wizard writes
+  the script and binds it in one undo step.
+- Validation: findings list, save and package to `.tar.gz`, and install.
+
+### 4. Playtest and command line
+
+"Playtest From Cursor" saves, then starts `acrux-client` with `--campaign`,
+`--area`, `--stream-radius=1`, and `--spawn=x,y,z`. The client gained `--spawn`.
+`acrux-cli` gained `campaign init` and `campaign validate --deny-warnings`.
+
+### 5. Workspace configuration
+
+Settings come from `sdk_config.yaml`, then `ACRUX_SDK_*` environment variables,
+then command line flags. The file is `--config`, else `ACRUX_SDK_CONFIG`, else
+`./sdk_config.yaml`, else `acrux/sdk_config.yaml` in the user configuration
+directory. The repository root has a commented example.
+
+### 6. Verification
+
+- `cargo fmt`, `check`, `clippy -D warnings`, 465 tests under `nextest`, and all
+  doc tests pass; `data/test_campaign` validates with no findings and both areas
+  pass headless verification.
+- Tests cover every schema variant of every document, fixture round trips,
+  undo/redo/save, area tools, execution of every wizard template, `.glb`
+  extraction, settings precedence, a new campaign edited, packaged, installed,
+  and played headlessly, and egui frames that draw every tab, click the
+  viewport, and drop an asset.
+- The Areas, Scripts, Models, Dialogues, Stronghold, and Validation tabs were
+  checked in a real window from screenshots. A fresh campaign also ran in a
+  windowed client with the playtest arguments.
+
+### 7. Known limitations
+
+- `cargo audit --deny warnings` passes only because `.cargo/audit.toml` ignores
+  14 notices by id, each with its reason: `heapless` (unsound, fixed upstream in
+  a release `rstar` cannot use yet), and unmaintained `bincode`, `ttf-parser`,
+  `zvariant`, `zvariant_derive`, and `zbus_names`. None is a reported
+  vulnerability. The `heapless` entries are memory-safety bugs that remain in
+  the build until `rstar` upgrades. `chrono` was replaced with `time`.
+- Not exercised by hand with a mouse: camera orbit and pan, drag to move, the
+  brush tools in the window, native file dialogs, audio playback, and the
+  Playtest button itself.
+- The 3D preview draws painter's-algorithm flat shading without textures or
+  animation, so intersecting geometry can sort wrongly.
+- The preview shows at most 5x5 chunks around a chosen center.

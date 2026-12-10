@@ -7,10 +7,9 @@
 //! never solid, and only closed, locked doors block. Terrain scatter tilt is
 //! ignored, and spheres and capsules are approximated by upright cylinders.
 
-use crate::database::ContentDatabase;
 use acrux_domain::areas::AreaDefinition;
 use acrux_domain::interaction::PropKind;
-use acrux_domain::models::ColliderSpec;
+use acrux_domain::models::{ColliderSpec, ModelDatabase};
 use acrux_domain::types::{ContentId, WorldPos};
 use acrux_nav::NavGeometry;
 use acrux_terrain::{ChunkCoord, TerrainSampler, WfcDungeonLayout, generate_chunk_scatter};
@@ -40,13 +39,13 @@ pub(crate) fn snapped(
 }
 
 pub(crate) fn area_geometry(
-    db: &ContentDatabase,
+    models: &ModelDatabase,
     area: &AreaDefinition,
     ground: &Ground,
 ) -> NavGeometry {
     let mut geometry = NavGeometry::default();
     let mut add = |model_id: &ContentId, position: WorldPos, yaw_rad: f32, scale: [f32; 3]| {
-        if let Some(model) = db.models.get(model_id) {
+        if let Some(model) = models.get(model_id) {
             add_collider(&mut geometry, &model.collider, position, yaw_rad, scale);
         }
     };

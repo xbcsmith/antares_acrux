@@ -1,0 +1,5 @@
+// Skills.
+[
+    (id: "perception", name: "Perception", category: Exploration),
+    (id: "stealth", name: "Stealth", category: Utility),
+]

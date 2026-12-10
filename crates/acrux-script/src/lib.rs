@@ -16,6 +16,6 @@ pub mod library;
 pub use context::{
     ScriptCommand, ScriptContext, ScriptEvent, ScriptOutcome, ScriptValue, ScriptWorld,
 };
-pub use engine::{SandboxLimits, sandboxed_engine};
+pub use engine::{SandboxLimits, SyntaxDiagnostic, check_syntax, sandboxed_engine};
 pub use error::ScriptError;
 pub use library::ScriptLibrary;

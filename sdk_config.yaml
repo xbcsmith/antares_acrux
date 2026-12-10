@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# acrux-sdk workspace settings. Every key is optional. ACRUX_SDK_* environment
+# variables override this file, and command line flags override both.
+
+# Campaign opened at startup (--campaign, ACRUX_SDK_CAMPAIGN).
+# campaign: data/test_campaign
+
+# Client used by "Playtest From Cursor" (--client, ACRUX_SDK_CLIENT). Defaults
+# to acrux-client beside the acrux-sdk binary, then on PATH.
+# client_path: target/debug/acrux-client
+
+# Terrain preview radius in chunks, 0 to 2 (--preview-radius,
+# ACRUX_SDK_PREVIEW_RADIUS).
+preview_radius_chunks: 1
+
+# Interface zoom, 0.5 to 3.0 (--ui-scale, ACRUX_SDK_UI_SCALE).
+ui_scale: 1.0

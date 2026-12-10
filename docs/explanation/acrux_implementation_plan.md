@@ -132,21 +132,21 @@ technical debt:
 
 ### Verified Latest Crate Stack (December 2026)
 
-| Category                          | Crate                                                                   | Version                                                                    | Role in Acrux                                                                     |
-| --------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| **Game Engine**                   | `bevy`                                                                  | `0.20.1`                                                                   | 3D PBR rendering, GLTF 2.0 scenes, skeletal `AnimationGraph`, ECS, picking, audio |
-| **In-Game UI**                    | `bevy_egui`                                                             | `0.43.1`                                                                   | Multi-column RPG management screens (inventory, spellbook, merchant, stronghold)  |
-| **Builder GUI**                   | `eframe` / `egui`                                                       | `0.38.0`                                                                   | Standalone desktop Campaign Builder application (`acrux-sdk`, `gui` feature)      |
-| **Physics / Spatial**             | `avian3d`                                                               | `0.8.0`                                                                    | Terrain/GLB colliders, 3D raycasts and shapecasts for LOS, cover, and triggers    |
-| **NavMesh Generation**            | `bevy_rerecast` / `avian_rerecast`                                      | `0.6.1` / `0.7.1`                                                          | Voxelized 3D polygon + detail NavMesh generation across slopes, stairs, and GLBs  |
-| **Steering / Crowd AI**           | `bevy_landmass` / `landmass_rerecast`                                   | `0.13.0` / `0.4.0`                                                         | 3D pathfinding, desired velocity steering, local agent avoidance, formations      |
-| **WFC Dungeons**                  | `bevy_procedural_tilemaps`                                              | `0.5.1`                                                                    | Wave Function Collapse / Model Synthesis assembling 3D `.glb` dungeon kits        |
-| **Procedural Noise**              | `noiz` / `noise`                                                        | `0.6.0` / `0.9.0`                                                          | Deterministic seeded multi-octave terrain elevation, moisture, and biome masks    |
-| **Scripting**                     | `rhai`                                                                  | `1.27.0`                                                                   | Sandboxed embedded scripting VM with AST caching and operation gas limits         |
-| **Data / Serialization**          | `serde` / `ron` / `serde_yaml`                                          | `1.0.229` / `0.12.3` / `0.9`                                               | `.ron` for all game/campaign data; `.yaml` for tool/service configuration         |
-| **Determinism / IDs**             | `uuid` (`v7`) / `rand` / `rand_chacha` / `ordered-float`                | `1.29.3` / `0.10.4` / `0.10.0` / `5.5.1`                                   | UUIDv7 entity IDs, seeded `ChaCha8Rng` simulation, deterministic float ordering   |
-| **CLI / Packaging / Diagnostics** | `clap` / `thiserror` / `tracing` / `sha2` / `tar` / `flate2` / `chrono` | `4.6.10` / `2.0.21` / `0.1.44` / `0.11.3` / `0.4.46` / `1.1.11` / `0.4.45` | CLI tooling, structured errors, RFC-3339 timestamps, `.tar.gz` SHA-256 archives   |
-| **Builder Media / IO**            | `gltf` / `rfd` / `rodio` / `dirs`                                       | `1.4.1` / `0.18.0` / `0.23.0` / `7.0.0`                                    | Offline `.glb` socket/clip inspection, native file dialogs, audio preview         |
+| Category                          | Crate                                                                 | Version                                                                    | Role in Acrux                                                                     |
+| --------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Game Engine**                   | `bevy`                                                                | `0.20.1`                                                                   | 3D PBR rendering, GLTF 2.0 scenes, skeletal `AnimationGraph`, ECS, picking, audio |
+| **In-Game UI**                    | `bevy_egui`                                                           | `0.43.1`                                                                   | Multi-column RPG management screens (inventory, spellbook, merchant, stronghold)  |
+| **Builder GUI**                   | `eframe` / `egui`                                                     | `0.38.0`                                                                   | Standalone desktop Campaign Builder application (`acrux-sdk`, `gui` feature)      |
+| **Physics / Spatial**             | `avian3d`                                                             | `0.8.0`                                                                    | Terrain/GLB colliders, 3D raycasts and shapecasts for LOS, cover, and triggers    |
+| **NavMesh Generation**            | `bevy_rerecast` / `avian_rerecast`                                    | `0.6.1` / `0.7.1`                                                          | Voxelized 3D polygon + detail NavMesh generation across slopes, stairs, and GLBs  |
+| **Steering / Crowd AI**           | `bevy_landmass` / `landmass_rerecast`                                 | `0.13.0` / `0.4.0`                                                         | 3D pathfinding, desired velocity steering, local agent avoidance, formations      |
+| **WFC Dungeons**                  | `bevy_procedural_tilemaps`                                            | `0.5.1`                                                                    | Wave Function Collapse / Model Synthesis assembling 3D `.glb` dungeon kits        |
+| **Procedural Noise**              | `noiz` / `noise`                                                      | `0.6.0` / `0.9.0`                                                          | Deterministic seeded multi-octave terrain elevation, moisture, and biome masks    |
+| **Scripting**                     | `rhai`                                                                | `1.27.0`                                                                   | Sandboxed embedded scripting VM with AST caching and operation gas limits         |
+| **Data / Serialization**          | `serde` / `ron` / `serde_yaml`                                        | `1.0.229` / `0.12.3` / `0.9`                                               | `.ron` for all game/campaign data; `.yaml` for tool/service configuration         |
+| **Determinism / IDs**             | `uuid` (`v7`) / `rand` / `rand_chacha` / `ordered-float`              | `1.29.3` / `0.10.4` / `0.10.0` / `5.5.1`                                   | UUIDv7 entity IDs, seeded `ChaCha8Rng` simulation, deterministic float ordering   |
+| **CLI / Packaging / Diagnostics** | `clap` / `thiserror` / `tracing` / `sha2` / `tar` / `flate2` / `time` | `4.6.10` / `2.0.21` / `0.1.44` / `0.11.3` / `0.4.46` / `1.1.11` / `0.3.55` | CLI tooling, structured errors, RFC-3339 timestamps, `.tar.gz` SHA-256 archives   |
+| **Builder Media / IO**            | `gltf` / `rfd` / `rodio` / `dirs`                                     | `1.4.1` / `0.18.0` / `0.23.0` / `7.0.0`                                    | Offline `.glb` socket/clip inspection, native file dialogs, audio preview         |
 
 ### Workspace Crate Graph
 
@@ -855,15 +855,17 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] Ported `acrux-sdk` (`eframe 0.38`) core database tabs with undo/redo
-- [ ] 3D Area editor with procedural terrain stamps, WFC pinning, `.glb`
-      placement, waypoints, triggers, and NavMesh overlay
-- [ ] `.glb` bone-socket and animation-clip inspector tab
-- [ ] Rhai Script Editor with live AST validation and point-and-click Script
-      Wizard
-- [ ] Feats, Companions/Banter, Stronghold tabs, and "Playtest From Cursor"
-      integration
-- [ ] `docs/explanation/implementation.md` updated for Phase 8
+- [x] Ported `acrux-sdk` (`eframe 0.38`) core database tabs with undo/redo
+      (completed)
+- [x] 3D Area editor with procedural terrain stamps, WFC pinning, `.glb`
+      placement, waypoints, triggers, and NavMesh overlay (completed; rendering
+      checked in a window, editing tested headlessly, not exercised by mouse)
+- [x] `.glb` bone-socket and animation-clip inspector tab (completed)
+- [x] Rhai Script Editor with live AST validation and point-and-click Script
+      Wizard (completed)
+- [x] Feats, Companions/Banter, Stronghold tabs, and "Playtest From Cursor"
+      integration (completed; the button itself was not clicked in a window)
+- [x] `docs/explanation/implementation.md` updated for Phase 8 (completed)
 
 #### 8.6 Success Criteria
 

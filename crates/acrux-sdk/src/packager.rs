@@ -196,7 +196,7 @@ impl CampaignPackager {
             campaign_id: header.id,
             name: header.name,
             version: header.version,
-            created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            created_at: acrux_domain::timestamp::utc_now_rfc3339(),
             files: BTreeMap::new(),
         };
         let mut tar = tar::Builder::new(GzEncoder::new(

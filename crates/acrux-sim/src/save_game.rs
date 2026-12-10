@@ -5,10 +5,10 @@
 
 use crate::simulation::Simulation;
 use acrux_domain::path_security::{PathSecurityError, validate_identifier};
+use acrux_domain::timestamp::utc_now_rfc3339;
 use acrux_protocol::GameEvent;
 use acrux_protocol::save::{SaveCommand, SaveEvent, SaveSlotInfo};
 use acrux_protocol::snapshot::{GameSnapshot, RngState, SAVE_VERSION};
-use chrono::{SecondsFormat, Utc};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use serde::Deserialize;
@@ -224,7 +224,7 @@ impl Simulation {
     pub fn snapshot(&self) -> GameSnapshot {
         GameSnapshot {
             version: SAVE_VERSION,
-            saved_at: Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true),
+            saved_at: utc_now_rfc3339(),
             area_id: self.economy.area_id.clone(),
             time: self.time,
             rng: RngState {

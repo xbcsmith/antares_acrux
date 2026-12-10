@@ -78,3 +78,43 @@ pub fn sandboxed_engine(limits: &SandboxLimits) -> Engine {
     engine.set_max_map_size(limits.max_map_size);
     engine
 }
+
+/// A syntax error found by [`check_syntax`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxDiagnostic {
+    /// 1-based source line, or 1 when the parser reports no position.
+    pub line: usize,
+    /// 1-based column, when known.
+    pub column: Option<usize>,
+    /// What the parser rejected.
+    pub message: String,
+}
+
+/// Compiles `source` under the sandbox limits without running it.
+///
+/// # Errors
+///
+/// Returns the first [`SyntaxDiagnostic`] when the source does not compile.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_script::check_syntax;
+///
+/// assert!(check_syntax("fn on_used(ctx, event) {}").is_ok());
+/// let error = check_syntax("fn on_used(ctx, event) {\n    let = 1;\n}").unwrap_err();
+/// assert_eq!(error.line, 2);
+/// ```
+pub fn check_syntax(source: &str) -> Result<(), SyntaxDiagnostic> {
+    sandboxed_engine(&SandboxLimits::default())
+        .compile(source)
+        .map(|_| ())
+        .map_err(|err| {
+            let position = err.position();
+            SyntaxDiagnostic {
+                line: position.line().unwrap_or(1),
+                column: position.position(),
+                message: err.err_type().to_string(),
+            }
+        })
+}

@@ -43,7 +43,7 @@ run-dungeon: ; $(info $(M) launching acrux-client (dungeon_crypt)...) @ ## Run a
 	$Q $(CARGO) run -p acrux-client -- --campaign data/test_campaign --area dungeon_crypt
 
 run-sdk: ; $(info $(M) launching acrux-sdk...) @ ## Run the Acrux SDK campaign editor
-	$Q $(CARGO) run -p acrux-sdk
+	$Q $(CARGO) run -p acrux-sdk --features gui -- --campaign data/test_campaign
 
 verify-headless: ; $(info $(M) running headless client verification...) @ ## Verify loading outdoor and dungeon test areas headlessly
 	$Q $(CARGO) run -p acrux-client -- --campaign data/test_campaign --area outdoor_meadow --headless-verify

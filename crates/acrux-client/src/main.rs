@@ -10,13 +10,14 @@
 
 use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity, WfcPieceEntity};
 use acrux_client::headless::{headless_app, verify};
+use acrux_client::party::PartySpawnState;
 use acrux_client::screens::{SaveDirectory, ScreensPlugin, default_save_dir};
 use acrux_client::session::{InteractableEntity, PartyAvatar};
 use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
 use acrux_client::{
     AcruxPhase1Plugin, AcruxPhase2Plugin, AcruxPhase3Plugin, AcruxPhase4Plugin, AcruxPhase7Plugin,
 };
-use acrux_domain::types::ContentId;
+use acrux_domain::types::{ContentId, WorldPos};
 use acrux_sdk::{ContentDatabase, Validator};
 use avian3d::prelude::{Collider, PhysicsPlugins};
 use bevy::prelude::*;
@@ -35,6 +36,10 @@ struct CliArgs {
     /// Optional area identifier to load instead of the campaign starting area.
     #[arg(long)]
     area: Option<String>,
+    /// Optional party position `x,y,z` in meters, overriding the area's spawn
+    /// waypoint. The Campaign Builder's "Playtest From Cursor" passes it.
+    #[arg(long, value_parser = parse_spawn, allow_hyphen_values = true)]
+    spawn: Option<WorldPos>,
     /// Optional outdoor chunk streaming radius override (`1` = `3x3`, `2` = `5x5`).
     #[arg(long)]
     stream_radius: Option<u32>,
@@ -44,6 +49,19 @@ struct CliArgs {
     /// Run a headless startup verification without opening a window and exit.
     #[arg(long)]
     headless_verify: bool,
+}
+
+/// Parses `x,y,z` in meters.
+fn parse_spawn(text: &str) -> Result<WorldPos, String> {
+    let parts: Vec<f32> = text
+        .split(',')
+        .map(|part| part.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("expected x,y,z: {e}"))?;
+    match parts[..] {
+        [x, y, z] if parts.iter().all(|v| v.is_finite()) => Ok(WorldPos::from_xyz(x, y, z)),
+        _ => Err("expected three finite numbers: x,y,z".to_string()),
+    }
 }
 
 fn run_headless_verify(active_campaign: ActiveCampaign) -> ExitCode {
@@ -175,6 +193,7 @@ fn main() -> ExitCode {
     }));
     app.add_plugins(PhysicsPlugins::default());
     app.insert_resource(active_campaign);
+    app.insert_resource(PartySpawnState::with_spawn_point(args.spawn));
     app.insert_resource(SaveDirectory(
         args.save_dir
             .unwrap_or_else(|| default_save_dir(&campaign_root)),
@@ -194,4 +213,27 @@ fn main() -> ExitCode {
     app.run();
 
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_spawn_accepts_only_three_finite_numbers() {
+        let cases = [
+            ("1,2,3", Some([1.0, 2.0, 3.0])),
+            ("-4.5, 0, -2", Some([-4.5, 0.0, -2.0])),
+            ("1,2", None),
+            ("1,2,nan", None),
+            ("a,b,c", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                parse_spawn(text).ok().map(|p| p.to_array()),
+                expected,
+                "{text:?}"
+            );
+        }
+    }
 }

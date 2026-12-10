@@ -1,0 +1,6 @@
+// Character classes.
+[
+    (id: "adventurer", name: "Adventurer", hit_die: 8,
+     proficiencies: ["simple_weapon", "martial_melee", "light_armor"],
+     skill_grants: [(skill_id: "perception", flat_bonus: 2)]),
+]

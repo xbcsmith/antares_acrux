@@ -1,0 +1,8 @@
+// Monsters.
+[
+    (
+        id: "bandit", name: "Bandit", model_id: "villager", level: 1,
+        max_hp: 12, armor_class: 12,
+        attacks: [(name: "Club", damage: (count: 1, sides: 6, bonus: 0), attack_bonus: 2)],
+    ),
+]
