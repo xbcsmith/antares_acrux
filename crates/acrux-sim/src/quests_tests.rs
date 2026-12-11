@@ -43,7 +43,7 @@ fn sim_with_quest_rewarding(
     ))?;
     let mut sim = Simulation::new(5);
     sim.set_rules(rules);
-    let def = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+    let def = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
     sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)?;
     sim.step(GameCommand::LoadArea {
         area_id: id("outdoor_meadow")?,

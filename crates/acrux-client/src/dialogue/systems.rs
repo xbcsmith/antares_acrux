@@ -140,7 +140,7 @@ pub(crate) fn dialogue_keys(
     if !view.active {
         return;
     }
-    let cancel = crate::session::key_code(settings.0.controls.cancel);
+    let cancel = crate::session::key_code(settings.0.controls.keys.cancel);
     if keys.just_pressed(cancel) {
         keys.clear_just_pressed(cancel);
         commands_out.write(SimCommand(GameCommand::Dialogue(DialogueCommand::End)));

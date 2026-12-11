@@ -374,5 +374,27 @@ impl Simulation {
         if target.kind == InteractableKind::GroundItem {
             self.pick_up(target_uid, events);
         }
+        if target.kind == InteractableKind::Body {
+            self.take_purse(target_uid, events);
+        }
+    }
+}
+
+impl Simulation {
+    /// Hands the party the coin and gems a searched body carried, once.
+    fn take_purse(&mut self, uid: EntityUid, events: &mut Vec<GameEvent>) {
+        let Some(purse) = self.bodies.get_mut(&uid).map(std::mem::take) else {
+            return;
+        };
+        let Some(party) = self.party.as_mut() else {
+            return;
+        };
+        party.gold = party.gold.saturating_add(u64::from(purse.gold));
+        party.gems = party.gems.saturating_add(purse.gems);
+        if purse.gold > 0 || purse.gems > 0 {
+            events.push(GameEvent::Economy(
+                acrux_protocol::economy::EconomyEvent::GoldChanged { gold: party.gold },
+            ));
+        }
     }
 }

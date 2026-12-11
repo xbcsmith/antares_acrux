@@ -54,6 +54,7 @@ fn kind_name(kind: InteractableKind) -> &'static str {
         InteractableKind::Door => "door",
         InteractableKind::Container => "container",
         InteractableKind::GroundItem => "ground_item",
+        InteractableKind::Body => "body",
     }
 }
 

@@ -108,7 +108,7 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
             InteractableKind::Npc => CUE_INTERACT_NPC,
             InteractableKind::Monster => CUE_INTERACT_MONSTER,
             InteractableKind::Door => CUE_INTERACT_DOOR,
-            InteractableKind::Container => CUE_INTERACT_CONTAINER,
+            InteractableKind::Container | InteractableKind::Body => CUE_INTERACT_CONTAINER,
             InteractableKind::GroundItem => CUE_INTERACT_ITEM,
         }),
         GameEvent::AreaLoaded { .. }

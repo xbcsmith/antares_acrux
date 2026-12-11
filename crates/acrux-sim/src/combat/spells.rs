@@ -90,16 +90,17 @@ impl Simulation {
     /// Attribute modifier of a party member or monster.
     fn attribute_modifier(&self, uid: EntityUid, attribute: Attribute) -> i32 {
         if let Some(member) = self.party.as_ref().and_then(|p| p.member(uid)) {
-            return member
-                .sheet
-                .as_ref()
-                .map_or(0, |s| s.stats.get(attribute).modifier());
+            return member.sheet.as_ref().map_or(0, |s| {
+                self.rules.levels.system.bonus(s.stats.get(attribute))
+            });
         }
         self.combat
             .monsters
             .get(&uid)
             .and_then(|r| self.rules.monsters.get(&r.monster_id))
-            .map_or(0, |d| d.stats.get(attribute).modifier())
+            .map_or(0, |d| {
+                self.rules.levels.system.bonus(d.stats.get(attribute))
+            })
     }
 
     /// A party member casts a spell they know, paying spell points.
@@ -540,6 +541,7 @@ impl Simulation {
             };
             let used = use_item(&mut backpack, index, &rules.items, &mut target, true)
                 .map_err(|e| e.to_string());
+            rules.levels.system.stats.clamp_stats(target.stats);
             let hp_now = u32::from(target.hp.current);
             member.hp = hp_now;
             used
@@ -619,7 +621,7 @@ mod tests {
         for (kind, (armor, attack, fire)) in cases {
             let mut sim = Simulation::new(1);
             sim.set_rules(RulesContent::load_from_dir(&data)?);
-            let def = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+            let def = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
             sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)?;
             let uid = sim.party().ok_or("party")?.lead_member_uid();
             let before = defenses(&sim, uid).ok_or("lead")?;

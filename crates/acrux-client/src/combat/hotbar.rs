@@ -6,7 +6,7 @@
 //!
 //! | Input | Effect |
 //! | --- | --- |
-//! | `F1` to `F5` (`controls.maneuver_hotbar`) | Use the nth maneuver. Over a hostile it attacks at once; otherwise click a hostile next. A stance toggles. |
+//! | `F1` to `F5` (`controls.keys.maneuver_hotbar`) | Use the nth maneuver. Over a hostile it attacks at once; otherwise click a hostile next. A stance toggles. |
 //! | Click a maneuver button | Same, always aiming first (the cursor is on the bar) |
 //! | Click a metamagic button | Toggle it for the next spell cast |
 //! | `Esc` or right click | Cancel aiming |
@@ -456,7 +456,7 @@ pub(super) fn update_hotbar(
             *uid,
             &state,
             view.bars.get(uid),
-            &settings.0.controls.maneuver_hotbar,
+            &settings.0.controls.keys.maneuver_hotbar,
         );
         let toggles: Vec<(Metamagic, bool)> = metamagic
             .iter()
@@ -575,7 +575,7 @@ pub(super) fn hotbar_keys(
     let Some((uid, maneuvers, _)) = current_abilities(&session, &view) else {
         return;
     };
-    let bindings = settings.0.controls.maneuver_hotbar;
+    let bindings = settings.0.controls.keys.maneuver_hotbar;
     let Some(slot) = key_slot(&bindings, |k| keys.just_pressed(key_code(k))) else {
         return;
     };

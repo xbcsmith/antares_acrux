@@ -147,6 +147,8 @@ pub struct CameraConfig {
     pub default_mode: CameraMode,
     /// Duration of the interpolated mode transition in seconds.
     pub transition_secs: f32,
+    /// Turn rate while a rotate key is held, in degrees per second.
+    pub key_rotate_deg_per_sec: f32,
     /// Isometric Tactical settings.
     pub isometric: IsometricCameraConfig,
     /// Third-Person settings.
@@ -158,6 +160,7 @@ impl Default for CameraConfig {
         Self {
             default_mode: CameraMode::ThirdPerson,
             transition_secs: 0.6,
+            key_rotate_deg_per_sec: 90.0,
             isometric: IsometricCameraConfig::default(),
             third_person: ThirdPersonCameraConfig::default(),
         }
@@ -208,6 +211,7 @@ pub enum InputKey {
     F12,
     Tab,
     Space,
+    Enter,
     Escape,
     Home,
     ShiftLeft,
@@ -218,10 +222,69 @@ pub enum InputKey {
     ArrowRight,
 }
 
-/// Key bindings and locomotion tuning.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl InputKey {
+    /// Every bindable key.
+    pub const ALL: [Self; 49] = [
+        Self::A,
+        Self::B,
+        Self::C,
+        Self::D,
+        Self::E,
+        Self::F,
+        Self::G,
+        Self::H,
+        Self::I,
+        Self::J,
+        Self::K,
+        Self::L,
+        Self::M,
+        Self::N,
+        Self::O,
+        Self::P,
+        Self::Q,
+        Self::R,
+        Self::S,
+        Self::T,
+        Self::U,
+        Self::V,
+        Self::W,
+        Self::X,
+        Self::Y,
+        Self::Z,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::Tab,
+        Self::Space,
+        Self::Enter,
+        Self::Escape,
+        Self::Home,
+        Self::ShiftLeft,
+        Self::ControlLeft,
+        Self::ArrowUp,
+        Self::ArrowDown,
+        Self::ArrowLeft,
+        Self::ArrowRight,
+    ];
+}
+
+/// Every bindable key, shared by the campaign and the player.
+///
+/// A campaign stores its key map in `campaign.ron`. The player may change keys
+/// in game; those changes are kept in the save game and never written back to
+/// the campaign.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ControlsConfig {
+pub struct KeyMap {
     /// Move forward / pan up.
     pub move_forward: InputKey,
     /// Move backward / pan down.
@@ -230,6 +293,10 @@ pub struct ControlsConfig {
     pub move_left: InputKey,
     /// Strafe or pan right.
     pub move_right: InputKey,
+    /// Rotate the camera to the left.
+    pub rotate_left: InputKey,
+    /// Rotate the camera to the right.
+    pub rotate_right: InputKey,
     /// Hold to walk instead of run.
     pub walk_modifier: InputKey,
     /// Switch between Third-Person and Isometric cameras.
@@ -258,28 +325,30 @@ pub struct ControlsConfig {
     pub level_up: InputKey,
     /// Open the stronghold management screen outside combat.
     pub stronghold: InputKey,
+    /// Dash in combat.
+    pub combat_dash: InputKey,
+    /// Disengage in combat.
+    pub combat_disengage: InputKey,
+    /// End the turn in combat.
+    pub combat_end_turn: InputKey,
+    /// Flee from combat.
+    pub combat_flee: InputKey,
     /// Keys using hotbar maneuvers `1..=5` during a party turn in combat.
     /// They take priority over `select_member` while a fight is under way.
     pub maneuver_hotbar: [InputKey; 5],
     /// Keys selecting party slots `1..=6`.
     pub select_member: [InputKey; 6],
-    /// Two presses of a slot key within this window snap the camera to that member.
-    pub double_tap_secs: f32,
-    /// Distance in meters at which an interaction can be performed.
-    pub interaction_radius_m: f32,
-    /// Walking speed in meters per second.
-    pub walk_speed_mps: f32,
-    /// Running speed in meters per second.
-    pub run_speed_mps: f32,
 }
 
-impl Default for ControlsConfig {
+impl Default for KeyMap {
     fn default() -> Self {
         Self {
             move_forward: InputKey::W,
             move_backward: InputKey::S,
             move_left: InputKey::A,
             move_right: InputKey::D,
+            rotate_left: InputKey::Q,
+            rotate_right: InputKey::E,
             walk_modifier: InputKey::ShiftLeft,
             toggle_camera: InputKey::V,
             cycle_lead: InputKey::Tab,
@@ -294,6 +363,10 @@ impl Default for ControlsConfig {
             character_creation: InputKey::N,
             level_up: InputKey::U,
             stronghold: InputKey::K,
+            combat_dash: InputKey::Z,
+            combat_disengage: InputKey::X,
+            combat_end_turn: InputKey::Enter,
+            combat_flee: InputKey::B,
             maneuver_hotbar: [
                 InputKey::F1,
                 InputKey::F2,
@@ -309,6 +382,266 @@ impl Default for ControlsConfig {
                 InputKey::F5,
                 InputKey::F6,
             ],
+        }
+    }
+}
+
+/// A single bindable action. Escape (cancel), the maneuver hotbar, and the
+/// party slot keys are not listed because they are fixed groups, not single
+/// rebindable actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(missing_docs)] // Variants are named by their label.
+pub enum KeyAction {
+    MoveForward,
+    MoveBackward,
+    MoveLeft,
+    MoveRight,
+    WalkModifier,
+    RotateLeft,
+    RotateRight,
+    ToggleCamera,
+    SnapToLead,
+    CycleLead,
+    CycleFormation,
+    ToggleGroup,
+    ToggleHold,
+    OpenInventory,
+    OpenSpellbook,
+    Rest,
+    CharacterCreation,
+    LevelUp,
+    Stronghold,
+    CombatDash,
+    CombatDisengage,
+    CombatEndTurn,
+    CombatFlee,
+}
+
+impl KeyAction {
+    /// Every rebindable action, grouped as shown on the controls screen.
+    pub const ALL: [Self; 23] = [
+        Self::MoveForward,
+        Self::MoveBackward,
+        Self::MoveLeft,
+        Self::MoveRight,
+        Self::WalkModifier,
+        Self::RotateLeft,
+        Self::RotateRight,
+        Self::ToggleCamera,
+        Self::SnapToLead,
+        Self::CycleLead,
+        Self::CycleFormation,
+        Self::ToggleGroup,
+        Self::ToggleHold,
+        Self::OpenInventory,
+        Self::OpenSpellbook,
+        Self::Rest,
+        Self::CharacterCreation,
+        Self::LevelUp,
+        Self::Stronghold,
+        Self::CombatDash,
+        Self::CombatDisengage,
+        Self::CombatEndTurn,
+        Self::CombatFlee,
+    ];
+
+    /// What the action is called on the controls screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::KeyAction;
+    ///
+    /// assert_eq!(KeyAction::RotateLeft.label(), "Rotate camera left");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MoveForward => "Move forward",
+            Self::MoveBackward => "Move backward",
+            Self::MoveLeft => "Move left",
+            Self::MoveRight => "Move right",
+            Self::WalkModifier => "Hold to walk",
+            Self::RotateLeft => "Rotate camera left",
+            Self::RotateRight => "Rotate camera right",
+            Self::ToggleCamera => "Switch camera",
+            Self::SnapToLead => "Center on lead",
+            Self::CycleLead => "Next lead character",
+            Self::CycleFormation => "Next formation",
+            Self::ToggleGroup => "Group or lone lead",
+            Self::ToggleHold => "Hold companions",
+            Self::OpenInventory => "Inventory",
+            Self::OpenSpellbook => "Spellbook",
+            Self::Rest => "Make camp",
+            Self::CharacterCreation => "Create character",
+            Self::LevelUp => "Level up",
+            Self::Stronghold => "Stronghold",
+            Self::CombatDash => "Dash",
+            Self::CombatDisengage => "Disengage",
+            Self::CombatEndTurn => "End turn",
+            Self::CombatFlee => "Flee",
+        }
+    }
+
+    /// The heading the action is listed under.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::KeyAction;
+    ///
+    /// assert_eq!(KeyAction::CombatDash.group(), "Combat");
+    /// ```
+    #[must_use]
+    pub const fn group(self) -> &'static str {
+        match self {
+            Self::MoveForward => "Movement",
+            Self::MoveBackward => "Movement",
+            Self::MoveLeft => "Movement",
+            Self::MoveRight => "Movement",
+            Self::WalkModifier => "Movement",
+            Self::RotateLeft => "Camera",
+            Self::RotateRight => "Camera",
+            Self::ToggleCamera => "Camera",
+            Self::SnapToLead => "Camera",
+            Self::CycleLead => "Party",
+            Self::CycleFormation => "Party",
+            Self::ToggleGroup => "Party",
+            Self::ToggleHold => "Party",
+            Self::OpenInventory => "Screens",
+            Self::OpenSpellbook => "Screens",
+            Self::Rest => "Screens",
+            Self::CharacterCreation => "Screens",
+            Self::LevelUp => "Screens",
+            Self::Stronghold => "Screens",
+            Self::CombatDash => "Combat",
+            Self::CombatDisengage => "Combat",
+            Self::CombatEndTurn => "Combat",
+            Self::CombatFlee => "Combat",
+        }
+    }
+}
+
+impl KeyMap {
+    /// The key bound to `action`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::{InputKey, KeyAction, KeyMap};
+    ///
+    /// assert_eq!(KeyMap::default().key(KeyAction::RotateRight), InputKey::E);
+    /// ```
+    #[must_use]
+    pub const fn key(&self, action: KeyAction) -> InputKey {
+        match action {
+            KeyAction::MoveForward => self.move_forward,
+            KeyAction::MoveBackward => self.move_backward,
+            KeyAction::MoveLeft => self.move_left,
+            KeyAction::MoveRight => self.move_right,
+            KeyAction::WalkModifier => self.walk_modifier,
+            KeyAction::RotateLeft => self.rotate_left,
+            KeyAction::RotateRight => self.rotate_right,
+            KeyAction::ToggleCamera => self.toggle_camera,
+            KeyAction::SnapToLead => self.snap_to_lead,
+            KeyAction::CycleLead => self.cycle_lead,
+            KeyAction::CycleFormation => self.cycle_formation,
+            KeyAction::ToggleGroup => self.toggle_group,
+            KeyAction::ToggleHold => self.toggle_hold,
+            KeyAction::OpenInventory => self.open_inventory,
+            KeyAction::OpenSpellbook => self.open_spellbook,
+            KeyAction::Rest => self.rest,
+            KeyAction::CharacterCreation => self.character_creation,
+            KeyAction::LevelUp => self.level_up,
+            KeyAction::Stronghold => self.stronghold,
+            KeyAction::CombatDash => self.combat_dash,
+            KeyAction::CombatDisengage => self.combat_disengage,
+            KeyAction::CombatEndTurn => self.combat_end_turn,
+            KeyAction::CombatFlee => self.combat_flee,
+        }
+    }
+
+    const fn slot_mut(&mut self, action: KeyAction) -> &mut InputKey {
+        match action {
+            KeyAction::MoveForward => &mut self.move_forward,
+            KeyAction::MoveBackward => &mut self.move_backward,
+            KeyAction::MoveLeft => &mut self.move_left,
+            KeyAction::MoveRight => &mut self.move_right,
+            KeyAction::WalkModifier => &mut self.walk_modifier,
+            KeyAction::RotateLeft => &mut self.rotate_left,
+            KeyAction::RotateRight => &mut self.rotate_right,
+            KeyAction::ToggleCamera => &mut self.toggle_camera,
+            KeyAction::SnapToLead => &mut self.snap_to_lead,
+            KeyAction::CycleLead => &mut self.cycle_lead,
+            KeyAction::CycleFormation => &mut self.cycle_formation,
+            KeyAction::ToggleGroup => &mut self.toggle_group,
+            KeyAction::ToggleHold => &mut self.toggle_hold,
+            KeyAction::OpenInventory => &mut self.open_inventory,
+            KeyAction::OpenSpellbook => &mut self.open_spellbook,
+            KeyAction::Rest => &mut self.rest,
+            KeyAction::CharacterCreation => &mut self.character_creation,
+            KeyAction::LevelUp => &mut self.level_up,
+            KeyAction::Stronghold => &mut self.stronghold,
+            KeyAction::CombatDash => &mut self.combat_dash,
+            KeyAction::CombatDisengage => &mut self.combat_disengage,
+            KeyAction::CombatEndTurn => &mut self.combat_end_turn,
+            KeyAction::CombatFlee => &mut self.combat_flee,
+        }
+    }
+
+    /// Binds `key` to `action`. When another action already uses `key`, the
+    /// two swap keys, so no key is left doing nothing by accident. Returns the
+    /// action that took the old key, if any.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::{InputKey, KeyAction, KeyMap};
+    ///
+    /// let mut map = KeyMap::default();
+    /// let swapped = map.rebind(KeyAction::RotateLeft, InputKey::E);
+    /// assert_eq!(swapped, Some(KeyAction::RotateRight));
+    /// assert_eq!(map.key(KeyAction::RotateLeft), InputKey::E);
+    /// assert_eq!(map.key(KeyAction::RotateRight), InputKey::Q);
+    /// assert_eq!(map.rebind(KeyAction::Rest, InputKey::J), None);
+    /// ```
+    pub fn rebind(&mut self, action: KeyAction, key: InputKey) -> Option<KeyAction> {
+        let old = self.key(action);
+        let other = KeyAction::ALL
+            .into_iter()
+            .find(|a| *a != action && self.key(*a) == key);
+        if let Some(other) = other {
+            *self.slot_mut(other) = old;
+        }
+        *self.slot_mut(action) = key;
+        other
+    }
+}
+
+/// Locomotion tuning, plus the key map in effect.
+///
+/// Only the tuning is read from `config.ron`; the keys come from the campaign
+/// metadata and the player's saved changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlsConfig {
+    /// Key bindings in effect. Not stored in `config.ron`.
+    #[serde(skip)]
+    pub keys: KeyMap,
+    /// Two presses of a slot key within this window snap the camera to that member.
+    pub double_tap_secs: f32,
+    /// Distance in meters at which an interaction can be performed.
+    pub interaction_radius_m: f32,
+    /// Walking speed in meters per second.
+    pub walk_speed_mps: f32,
+    /// Running speed in meters per second.
+    pub run_speed_mps: f32,
+}
+
+impl Default for ControlsConfig {
+    fn default() -> Self {
+        Self {
+            keys: KeyMap::default(),
             double_tap_secs: 0.35,
             interaction_radius_m: 2.0,
             walk_speed_mps: 2.0,
@@ -592,7 +925,7 @@ mod tests {
             ..ControlsConfig::default()
         };
         assert!(controls.validate().is_err());
-        assert!(ron::from_str::<ControlsConfig>("(toggle_camera: Banana)").is_err());
+        assert!(ron::from_str::<KeyMap>("(toggle_camera: Banana)").is_err());
     }
 
     #[test]

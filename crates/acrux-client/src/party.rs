@@ -12,7 +12,7 @@ use crate::area_loader::{
     ActiveCampaign, AreaActorEntity, AreaEntity, AreaInteractableEntity, AreaWaypointEntity,
     spawn_area_actor,
 };
-use crate::combat_anim::{CombatPose, expire_combat_poses, start_combat_poses};
+use crate::combat_anim::{CombatPose, expire_combat_poses, lay_down_bodies, start_combat_poses};
 use crate::doors::{DoorPanel, apply_door_events, set_door_open};
 use crate::event_log::log_event;
 use crate::gltf_avatar::{
@@ -40,7 +40,7 @@ use acrux_terrain::TerrainSampler;
 use avian3d::prelude::{CollisionLayers, LayerMask};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
-use visuals::{remove_defeated_monsters, sync_equipment_models};
+use visuals::{remove_defeated_monsters, sync_body_visuals, sync_equipment_models};
 
 /// Frames to wait for floor colliders before spawning the party anyway.
 const MAX_PHYSICS_WAIT_FRAMES: u32 = 30;
@@ -299,7 +299,7 @@ fn setup_area_session(
             }
             Err(err) => error!("Failed to spawn party: {err}"),
         },
-        (None, false) => warn!("Campaign has no data/party.ron; no party to control"),
+        (None, false) => warn!("Campaign has no data/characters.ron; no party to control"),
     }
 
     // Actors defeated here on an earlier visit are not placed again.
@@ -320,6 +320,38 @@ fn setup_area_session(
         .collect();
 
     let default_radius = campaign.database.config.controls.interaction_radius_m;
+    // Bodies left on an earlier visit lie where they fell, instead of the actor.
+    let mut laid_down: Vec<Entity> = Vec::new();
+    for (entity, actor, transform) in &actors {
+        let Some(def) = area.actors.iter().find(|a| a.id == actor.actor_id) else {
+            continue;
+        };
+        if !fallen.contains(&&def.id) {
+            continue;
+        }
+        let key = format!("{}/{}", area.id, def.id);
+        let Some((uid, saved)) = session.0.register_area_body(&key, default_radius) else {
+            continue;
+        };
+        let half_extents = model_db
+            .0
+            .get(&def.model_id)
+            .and_then(|m| spec_half_extents(&m.collider))
+            .unwrap_or(Vec3::splat(0.35));
+        commands.entity(entity).insert((
+            InteractableEntity {
+                uid,
+                name: saved.name,
+                kind: InteractableKind::Body,
+                half_extents,
+            },
+            Transform {
+                translation: Vec3::from_array(saved.position.to_array()),
+                ..*transform
+            },
+        ));
+        laid_down.push(entity);
+    }
     let mut register = |entity: Entity,
                         name: &str,
                         kind: InteractableKind,
@@ -353,6 +385,9 @@ fn setup_area_session(
     let mut spawned_actors = Vec::new();
     let mut buried = Vec::new();
     for (entity, actor, transform) in &actors {
+        if laid_down.contains(&entity) {
+            continue;
+        }
         if let Some(def) = area.actors.iter().find(|a| a.id == actor.actor_id) {
             if fallen.contains(&&def.id) {
                 buried.push(entity);
@@ -750,6 +785,7 @@ impl Plugin for PartyPlugin {
                         apply_door_events,
                         sync_world_focus,
                         remove_defeated_monsters,
+                        sync_body_visuals,
                         sync_equipment_models,
                     )
                         .in_set(AcruxSet::Sync),
@@ -758,7 +794,9 @@ impl Plugin for PartyPlugin {
                         .before(sync_actors)
                         .before(remove_defeated_monsters)
                         .in_set(AcruxSet::Sync),
-                    expire_combat_poses.in_set(AcruxSet::Sync),
+                    (lay_down_bodies, expire_combat_poses)
+                        .chain()
+                        .in_set(AcruxSet::Sync),
                 ),
             );
     }

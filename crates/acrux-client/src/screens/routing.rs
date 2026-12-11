@@ -78,6 +78,8 @@ pub enum Screen {
     Rest,
     /// Pause menu with save and load.
     Pause,
+    /// Key bindings.
+    Controls,
     /// Character creation wizard.
     Creation,
     /// Multiclass level-up wizard.
@@ -114,7 +116,10 @@ impl Screen {
     /// ```
     #[must_use]
     pub const fn allowed_in_combat(&self) -> bool {
-        matches!(self, Self::Inventory | Self::SpellBook | Self::Pause)
+        matches!(
+            self,
+            Self::Inventory | Self::SpellBook | Self::Pause | Self::Controls
+        )
     }
 }
 

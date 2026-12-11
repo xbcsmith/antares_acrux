@@ -547,6 +547,7 @@ pub fn preview_sheet(draft: &CreationDraft, rules: &RulesContent) -> Option<Char
         &draft.stats(),
         &CreationDraft::rules(),
         draft.alignment,
+        &rules.levels,
     )
     .ok()
 }

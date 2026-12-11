@@ -210,13 +210,10 @@ impl Simulation {
                 resistances: &mut sheet.resistances,
                 is_dead: dead,
             };
-            Ok(use_item(
-                backpack,
-                index,
-                &rules.items,
-                &mut aim,
-                in_combat,
-            )?)
+            let used = use_item(backpack, index, &rules.items, &mut aim, in_combat);
+            // Potions and the like cannot push an attribute past the campaign's limits.
+            rules.levels.system.stats.clamp_stats(aim.stats);
+            Ok(used?)
         })?;
         let effect = match used.outcome {
             ConsumableOutcome::Healed(n) => ItemEffect::Healed(n),

@@ -78,6 +78,7 @@ fn spawn_lead(app: &mut App, at: Vec3) {
             stats: None,
             starting_items: Vec::new(),
             known_spells: Vec::new(),
+            in_party: true,
         }],
     };
     let world = ClientMovementWorld {

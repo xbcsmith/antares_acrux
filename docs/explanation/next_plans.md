@@ -1,30 +1,51 @@
 # Next Plans
 
-Features we want to add. Nothing here is implemented yet.
+Features we want to add. Items marked done are implemented; the rest are not.
 
 ## Camera and movement
 
-- **Rotate the camera with Q and E.** Q rotates left and E rotates right, so the
-  player can see what the party is getting into. WASD movement stays as it is,
-  and R still opens rest. Today the view is rotated by dragging with the middle
-  mouse button.
-- **Key bindings are configurable per campaign.** The campaign's key map is part
-  of the campaign metadata and is saved to disk with the campaign. It includes
-  the two rotation keys. Today the keys are in the `controls` section of
-  `config.ron`, so they move to the metadata. The combat keys for dash,
-  disengage, end turn, and flee are fixed in code and join the key map too.
+- **Rotate the camera with Q and E (done).** Q rotates left and E rotates right,
+  so the player can see what the party is getting into. WASD movement stays as
+  it is, and R still opens rest. Dragging with the middle mouse button still
+  works.
+- **Key bindings are configurable per campaign (done).** The campaign's key map
+  is part of the campaign metadata and is saved to disk with the campaign. It
+  includes the two rotation keys and the combat keys for dash, disengage, end
+  turn, and flee. The keys no longer live in the `controls` section of
+  `config.ron`.
+
+COMPLETE
 
 ## Bodies
 
-- **Bodies stay after a fight.** Slain monsters remain where they fell, held on
-  the last frame of the death clip so they look dead. Today they are removed
-  when the fight ends.
-- **Bodies can be searched for loot.** The party can search a body and take what
-  it carries. Today experience, coin, and items go to the party as soon as the
-  fight is won.
-- **Searchable loot is a campaign setting.** Each campaign chooses in its
+- **Bodies stay after a fight (done).** Slain monsters remain where they fell,
+  held on the last frame of the death clip so they look dead. Bodies are
+  remembered across area visits and saves.
+- **Bodies can be searched for loot (done).** The party can search a body and
+  take what it carries.
+- **Searchable loot is a campaign setting (done).** Each campaign chooses in its
   configuration whether loot is searched for on bodies or goes to the party when
   the fight is won.
+
+## Characters file
+
+Do this before the SDK navigation work, because the Characters tab edits this
+file.
+
+- **Rename `party.ron` to `characters.ron` (done).** The file lists every
+  character the campaign has, not only the party, so the name should say so. The
+  game, the campaign builder, the scaffold for new campaigns, the validator, and
+  the test campaign all use the new name.
+- **One list with an "in party" flag (done).** Today the file has a `members`
+  list (the starting party) and a separate `recruits` list. Replace both with
+  one `characters` list where each character has `in_party`. Those marked in
+  party, in file order, are the starting party and the first is the Lead
+  Character. The rest are recruitable. `starting_gold` and `starting_gems` stay
+  in the file.
+- **Old files (done).** A campaign that still has `party.ron` is converted when
+  it is loaded.
+
+COMPLETE
 
 ## SDK navigation
 
@@ -32,27 +53,67 @@ Most of the campaign builder is consistent and feels clean, so leave the other
 tabs alone. Only the Party and Stronghold tabs break the convention: each is one
 long form instead of two columns.
 
-- **Characters tab.** Rename the Party tab to Characters. List every available
-  character in the left column and edit the selected one in the right. Each
-  character has an "in party" check box that puts them in the starting party, as
-  on the Antares characters tab. The others are recruitable: the player meets
-  them in the world, and the party is managed at inns.
-- **Stronghold tab.** Use the same two-column layout as the other tabs: a list
-  on the left and the selected item on the right.
+- **Characters tab (done).** Rename the Party tab to Characters. List every
+  available character in the left column and edit the selected one in the right.
+  Each character has an "in party" check box that puts them in the starting
+  party, as on the Antares characters tab. The others are recruitable: the
+  player meets them in the world, and the party is managed at inns.
+- **Stronghold tab (done).** Use the same two-column layout as the other tabs: a
+  list on the left and the selected item on the right.
 
 ## Pause menu
 
-- **Exit game button.** The Esc menu can save and load but cannot quit the game.
-  Ask for confirmation before quitting.
-- **Audio settings.** The player can set master, music, ambient, effects, and
-  interface volume from the Esc menu, and the choice is remembered. Today the
-  volumes come only from the campaign's `config.ron`.
-- **Display settings.** The player can choose fullscreen or windowed, the window
-  size, and the interface scale, and the choice is remembered.
-- **Controls screen.** List what each key does and let the player change it in
-  game. A new game starts with the campaign's key map. The player's changes are
-  stored in the save game, and loading that save restores them. They never
-  change the campaign on disk.
+- **Exit game button (done).** The Esc menu can save and load but cannot quit
+  the game. Ask for confirmation before quitting.
+- **Audio settings (done).** The player can set master, music, ambient, effects,
+  and interface volume from the Esc menu, and the choice is remembered. The
+  campaign's `config.ron` sets the starting volumes.
+- **Display settings (done).** The player can choose fullscreen or windowed, the
+  window size, and the interface scale, and the choice is remembered.
+- **Controls screen (done).** List what each key does and let the player change
+  it in game. A new game starts with the campaign's key map. The player's
+  changes are stored in the save game, and loading that save restores them. They
+  never change the campaign on disk.
+
+COMPLETE
+
+## Stat and level rules
+
+We want the engine to support as many tabletop variants as it can, so the
+numbers that are fixed in code today become campaign settings. They live in a
+`rules` section of `campaign.ron`, and every default matches today's behavior,
+so existing campaigns play the same. The stat names stay the Might and Magic
+ones (Might, Intellect, Personality, Endurance, Speed, Accuracy, Luck) and are
+not renamed to the Dungeons and Dragons names.
+
+### Stats
+
+- **Stat limits (done).** The campaign sets the smallest and largest value an
+  attribute can have and the default for a new character. The default range is 0
+  to 255 with a default of 10. Racial modifiers, buffs, debuffs, and level-up
+  changes stay inside the range.
+- **Stat modifier formula (done).** The modifier is
+  `floor((value - base) / divisor)`. The default base is 10 and the default
+  divisor is 2, which is the formula used today. A divisor of 0 means stats give
+  no modifier. This covers games that use the raw value or no bonus at all.
+- **Validation (done).** The validator warns when a character's authored stats
+  fall outside the campaign's range.
+
+### Leveling
+
+- **Starting level (done).** New characters begin at the campaign's starting
+  level (default 1). Hit points and spell points are worked out for that level.
+- **Maximum level (done).** The campaign sets the highest level (default 200).
+- **Level-up mode (done).** The campaign chooses automatic level-ups or an NPC
+  trainer, and sets the trainer's base cost.
+- **Experience curve (done).** The fallback curve for classes with no table in
+  `levels.ron` uses the campaign's base experience and multiplier (defaults 1000
+  and 1.5). A class table still wins.
+- **Hit points per level (done).** The campaign chooses whether a level-up rolls
+  the hit die, takes the average, or takes the maximum, and whether the
+  Endurance modifier is added (default: roll, with the modifier).
+- **Builder (done).** The campaign builder edits all of this on the Metadata
+  tab.
 
 ## Main menu and saving
 

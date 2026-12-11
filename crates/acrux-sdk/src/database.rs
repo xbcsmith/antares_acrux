@@ -29,8 +29,8 @@ pub enum DatabaseError {
     /// Failed to load `data/models.ron`.
     #[error("Failed to load model database: {0}")]
     Models(#[source] Box<ModelDatabaseError>),
-    /// Failed to load `data/party.ron`.
-    #[error("Failed to load data/party.ron: {0}")]
+    /// Failed to load `data/characters.ron`.
+    #[error("Failed to load data/characters.ron: {0}")]
     Party(#[source] Box<PartyError>),
     /// Failed to load `data/audio.ron`.
     #[error("Failed to load data/audio.ron: {0}")]
@@ -96,7 +96,7 @@ pub struct ContentDatabase {
     pub models: ModelDatabase,
     /// All area definitions loaded from `data/areas/*.ron`, keyed by [`ContentId`].
     pub areas: BTreeMap<ContentId, AreaDefinition>,
-    /// Starting party from `data/party.ron`, if the campaign declares one.
+    /// Starting party from `data/characters.ron`, if the campaign declares one.
     pub party: Option<PartyDefinition>,
     /// Audio clips from `data/audio.ron` (empty when absent).
     pub audio: AudioManifest,
@@ -111,7 +111,7 @@ impl ContentDatabase {
     /// Loads a campaign directory into a [`ContentDatabase`].
     ///
     /// Reads `campaign.ron`, `config.ron` (falling back to [`GameConfig::default()`] when
-    /// absent), `data/models.ron`, the optional `data/party.ron` and
+    /// absent), `data/models.ron`, the optional `data/characters.ron` and
     /// `data/audio.ron`, every `*.rhai` script in `scripts/`, and every `*.ron` file in
     /// `data/areas/` sorted deterministically by filename.
     ///
@@ -144,18 +144,26 @@ impl ContentDatabase {
             .map_err(|e| DatabaseError::CampaignMetadata(Box::new(e)))?;
 
         let config_path = campaign_dir.join("config.ron");
-        let config = if config_path.exists() {
+        let mut config = if config_path.exists() {
             GameConfig::load_from_file(&config_path)
                 .map_err(|e| DatabaseError::GameConfig(Box::new(e)))?
         } else {
             GameConfig::default()
         };
+        // The key map belongs to the campaign metadata, not `config.ron`.
+        config.controls.keys = metadata.key_map.clone();
 
         let models_path = campaign_dir.join("data").join("models.ron");
         let models = ModelDatabase::load_from_file(&models_path)
             .map_err(|e| DatabaseError::Models(Box::new(e)))?;
 
-        let party_path = campaign_dir.join("data").join("party.ron");
+        // A campaign from before the rename still has `party.ron`; it is read
+        // as if it were `characters.ron`.
+        let party_path = ["characters.ron", "party.ron"]
+            .into_iter()
+            .map(|name| campaign_dir.join("data").join(name))
+            .find(|path| path.exists())
+            .unwrap_or_else(|| campaign_dir.join("data").join("characters.ron"));
         let party = if party_path.exists() {
             Some(
                 PartyDefinition::load_from_file(&party_path)
@@ -175,6 +183,8 @@ impl ContentDatabase {
 
         let mut rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
             .map_err(|e| DatabaseError::Rules(Box::new(e)))?;
+        // The stat and leveling rules belong to the campaign metadata.
+        rules.levels.system = metadata.rules;
         if let Some(path) = &metadata.stronghold {
             rules.stronghold = Some(load_stronghold(campaign_dir, path)?);
         }

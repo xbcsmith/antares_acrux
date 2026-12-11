@@ -51,6 +51,66 @@ pub static METADATA: Shape = Shape::Struct(&[
     ("description", &MULTILINE),
     ("starting_area", &AREA),
     ("stronghold", &OPT_TEXT),
+    ("key_map", &KEY_MAP),
+    ("rules", &SYSTEM_RULES),
+]);
+
+static STAT_MAX: Shape = Shape::Int {
+    default: 255,
+    min: 0,
+    max: 255,
+};
+static STAT_DEFAULT: Shape = Shape::Int {
+    default: 10,
+    min: 0,
+    max: 255,
+};
+static MODIFIER_BASE: Shape = Shape::Int {
+    default: 10,
+    min: 0,
+    max: 255,
+};
+static MODIFIER_DIVISOR: Shape = Shape::Int {
+    default: 2,
+    min: 0,
+    max: 255,
+};
+static LEVEL_ONE: Shape = Shape::Int {
+    default: 1,
+    min: 1,
+    max: 4_294_967_295,
+};
+static LEVEL_MAX: Shape = Shape::Int {
+    default: 200,
+    min: 1,
+    max: 4_294_967_295,
+};
+static BASE_XP: Shape = Shape::Int {
+    default: 1000,
+    min: 0,
+    max: 9_007_199_254_740_991,
+};
+static LEVEL_UP_MODE: Shape = Shape::Choice(&["Auto", "NpcTrainer"]);
+static HP_GAIN: Shape = Shape::Choice(&["Roll", "Average", "Max"]);
+static STAT_RULES: Shape =
+    Shape::Struct(&[("min", &U8), ("max", &STAT_MAX), ("default", &STAT_DEFAULT)]);
+static MODIFIER_RULE: Shape =
+    Shape::Struct(&[("base", &MODIFIER_BASE), ("divisor", &MODIFIER_DIVISOR)]);
+static LEVEL_RULES: Shape = Shape::Struct(&[
+    ("starting_level", &LEVEL_ONE),
+    ("max_level", &LEVEL_MAX),
+    ("mode", &LEVEL_UP_MODE),
+    ("trainer_base_cost", &OPT_U32),
+    ("base_xp", &BASE_XP),
+    ("xp_multiplier", &Shape::Float(1.5)),
+    ("hp_gain", &HP_GAIN),
+    ("hp_uses_modifier", &YES),
+]);
+/// `SystemRules` (the `rules` section of `campaign.ron`).
+static SYSTEM_RULES: Shape = Shape::Struct(&[
+    ("stats", &STAT_RULES),
+    ("modifier", &MODIFIER_RULE),
+    ("leveling", &LEVEL_RULES),
 ]);
 
 static INPUT_KEY: Shape = Shape::Choice(&[
@@ -94,6 +154,7 @@ static INPUT_KEY: Shape = Shape::Choice(&[
     "F12",
     "Tab",
     "Space",
+    "Enter",
     "Escape",
     "Home",
     "ShiftLeft",
@@ -141,14 +202,17 @@ static CAMERA_MODE: Shape = Shape::Choice(&["ThirdPerson", "Isometric"]);
 static CAMERA: Shape = Shape::Struct(&[
     ("default_mode", &CAMERA_MODE),
     ("transition_secs", &F_0_5),
+    ("key_rotate_deg_per_sec", &F_90),
     ("isometric", &ISOMETRIC),
     ("third_person", &THIRD_PERSON),
 ]);
-static CONTROLS: Shape = Shape::Struct(&[
+static KEY_MAP: Shape = Shape::Struct(&[
     ("move_forward", &INPUT_KEY),
     ("move_backward", &INPUT_KEY),
     ("move_left", &INPUT_KEY),
     ("move_right", &INPUT_KEY),
+    ("rotate_left", &INPUT_KEY),
+    ("rotate_right", &INPUT_KEY),
     ("walk_modifier", &INPUT_KEY),
     ("toggle_camera", &INPUT_KEY),
     ("cycle_lead", &INPUT_KEY),
@@ -163,8 +227,14 @@ static CONTROLS: Shape = Shape::Struct(&[
     ("character_creation", &INPUT_KEY),
     ("level_up", &INPUT_KEY),
     ("stronghold", &INPUT_KEY),
+    ("combat_dash", &INPUT_KEY),
+    ("combat_disengage", &INPUT_KEY),
+    ("combat_end_turn", &INPUT_KEY),
+    ("combat_flee", &INPUT_KEY),
     ("maneuver_hotbar", &MANEUVER_KEYS),
     ("select_member", &MEMBER_KEYS),
+]);
+static CONTROLS: Shape = Shape::Struct(&[
     ("double_tap_secs", &F_0_4),
     ("interaction_radius_m", &F_2),
     ("walk_speed_mps", &F_2),
@@ -198,6 +268,7 @@ pub static CONFIG: Shape = Shape::Struct(&[
     ("camera", &CAMERA),
     ("controls", &CONTROLS),
     ("audio", &AUDIO_CONFIG),
+    ("search_bodies", &NO),
 ]);
 
 static AUDIO_BUS: Shape = Shape::Choice(&["Music", "Ambient", "Sfx", "Ui"]);
@@ -291,15 +362,19 @@ static MEMBER: Shape = Shape::Struct(&[
     ("stats", &OPT_STATS),
     ("starting_items", &ITEMS),
     ("known_spells", &SPELLS),
+    ("in_party", &NO),
 ]);
 static MEMBERS: Shape = Shape::List(&MEMBER);
 
-/// `PartyDefinition` (`party.ron`).
+/// The fields of `characters.ron` that are not the character list.
+pub static PARTY_SETTINGS: Shape =
+    Shape::Struct(&[("starting_gold", &U64), ("starting_gems", &U64)]);
+
+/// `CharactersFile` (`characters.ron`).
 pub static PARTY: Shape = Shape::Struct(&[
     ("starting_gold", &U64),
     ("starting_gems", &U64),
-    ("members", &MEMBERS),
-    ("recruits", &MEMBERS),
+    ("characters", &MEMBERS),
 ]);
 
 static STRONGHOLD_KIND: Shape = Shape::Choice(&["Keep", "Guildhall", "Bastion"]);
@@ -433,6 +508,18 @@ static ECONOMY: Shape = Shape::Struct(&[
     ("weekly_rent", &U32),
     ("daily_resources", &RESOURCES),
     ("companion_upkeep_per_day", &U32),
+]);
+
+/// The fields of `stronghold.ron` that are not record lists.
+pub static STRONGHOLD_SETTINGS: Shape = Shape::Struct(&[
+    ("id", &ID),
+    ("name", &NAME),
+    ("kind", &STRONGHOLD_KIND),
+    ("hub_area", &AREA),
+    ("starting_treasury", &U32),
+    ("starting_resources", &RESOURCES),
+    ("base_stats", &BASE_STATS),
+    ("economy", &ECONOMY),
 ]);
 
 /// `StrongholdDefinition` (`stronghold.ron`).

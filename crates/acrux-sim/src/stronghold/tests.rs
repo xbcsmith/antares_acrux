@@ -50,7 +50,7 @@ fn keep() -> Result<Simulation, Box<dyn std::error::Error>> {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
     let mut rules = RulesContent::load_from_dir(&data)?;
     rules.stronghold = Some(StrongholdDefinition::from_ron(KEEP)?);
-    let party = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+    let party = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
     let mut sim = Simulation::new(5);
     sim.set_rules(rules);
     sim.spawn_party(&party, WorldPos::ZERO, 0.0, &FlatGround)?;
@@ -177,7 +177,7 @@ fn test_bench_and_recall_move_members_between_party_and_keep() -> TestResult {
 
     // An area change rebuilds the party from the definition without Wren.
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
-    let party = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+    let party = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
     sim.spawn_party(&party, WorldPos::ZERO, 0.0, &FlatGround)?;
     assert_eq!(size(&sim), Some(5));
 

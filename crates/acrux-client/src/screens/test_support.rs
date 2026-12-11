@@ -21,7 +21,7 @@ pub(crate) fn rules() -> RulesContent {
 
 /// The test campaign's authored party.
 pub(crate) fn test_party_definition() -> PartyDefinition {
-    PartyDefinition::load_from_file(&data_dir().join("party.ron"))
+    PartyDefinition::load_from_file(&data_dir().join("characters.ron"))
         .expect("test campaign party loads")
 }
 

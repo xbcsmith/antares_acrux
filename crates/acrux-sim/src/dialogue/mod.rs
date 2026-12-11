@@ -190,10 +190,9 @@ impl Simulation {
                 (b.total, parts)
             }
             CheckKind::Stat { attribute } => {
-                let modifier = member
-                    .sheet
-                    .as_ref()
-                    .map_or(0, |s| s.stats.get(*attribute).modifier());
+                let modifier = member.sheet.as_ref().map_or(0, |s| {
+                    self.rules.levels.system.bonus(s.stats.get(*attribute))
+                });
                 (modifier, vec![("stat".to_string(), modifier)])
             }
         }

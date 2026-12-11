@@ -31,7 +31,10 @@ const FILES: [(&str, &str); 11] = [
         include_str!("../templates/monsters.ron"),
     ),
     ("data/quests.ron", include_str!("../templates/quests.ron")),
-    ("data/party.ron", include_str!("../templates/party.ron")),
+    (
+        "data/characters.ron",
+        include_str!("../templates/characters.ron"),
+    ),
     ("data/models.ron", include_str!("../templates/models.ron")),
 ];
 
@@ -139,6 +142,8 @@ pub fn init_campaign(dir: &Path, spec: &CampaignSpec) -> Result<Vec<PathBuf>, Sc
         description: "A new Acrux campaign.".to_string(),
         starting_area: area_id,
         stronghold: None,
+        key_map: acrux_domain::config::KeyMap::default(),
+        rules: acrux_domain::system_rules::SystemRules::default(),
     };
 
     let mut written = vec![

@@ -165,6 +165,27 @@ pub fn drag_orbit(
     )
 }
 
+/// Turns `yaw` for one frame of the rotate keys. Left turns the view
+/// counterclockwise (the same direction as dragging the mouse left); holding
+/// both cancels out.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::camera::orbit::key_rotate;
+///
+/// let left = key_rotate(0.0, (true, false), 90.0, 1.0);
+/// let right = key_rotate(0.0, (false, true), 90.0, 1.0);
+/// assert!((left - 90.0_f32.to_radians()).abs() < 1e-5);
+/// assert!((right + 90.0_f32.to_radians()).abs() < 1e-5);
+/// assert!((key_rotate(0.3, (true, true), 90.0, 1.0) - 0.3).abs() < 1e-5);
+/// ```
+#[must_use]
+pub fn key_rotate(yaw: f32, (left, right): (bool, bool), deg_per_sec: f32, dt: f32) -> f32 {
+    let turn = f32::from(u8::from(left)) - f32::from(u8::from(right));
+    wrap_angle(yaw + turn * deg_per_sec.to_radians() * dt)
+}
+
 /// Frame-rate independent blend weight for exponential smoothing.
 ///
 /// A non-positive `rate` disables smoothing.

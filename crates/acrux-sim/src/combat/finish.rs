@@ -5,13 +5,17 @@
 
 use super::combatant::SimDice;
 use super::{Participant, Simulation};
+use crate::simulation::BodyPurse;
 use acrux_domain::combat::loot::LootDrop;
 use acrux_domain::combat::math::roll_initiative;
 use acrux_domain::combat::turn::TurnResources;
 use acrux_domain::conditions::end_combat;
+use acrux_domain::interaction::InteractableKind;
+use acrux_domain::inventory::Inventory;
 use acrux_domain::quest::QuestEvent;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::combat::{CombatEvent, CombatOutcome, CombatSummary};
+use std::collections::BTreeMap;
 
 impl Simulation {
     /// Ends the encounter when one side is gone. Returns whether it ended.
@@ -52,9 +56,11 @@ impl Simulation {
             .map(|(uid, _)| *uid)
             .filter(|uid| self.combat.monsters.get(uid).is_some_and(|r| r.dead))
             .collect();
-        if outcome == CombatOutcome::Victory {
-            self.reward(&dead, &mut summary);
-        }
+        let mut carried = if outcome == CombatOutcome::Victory {
+            self.reward(&dead, &mut summary)
+        } else {
+            BTreeMap::new()
+        };
         for uid in dead {
             if let Some(monster) = self.combat.monsters.get(&uid) {
                 self.quest_events.push(QuestEvent::MonsterKilled {
@@ -64,7 +70,7 @@ impl Simulation {
             self.remember_defeat(uid);
             self.combat.monsters.remove(&uid);
             self.actors.retain(|a| a.uid != uid);
-            self.interactables.remove(&uid);
+            self.leave_body(uid, carried.remove(&uid).unwrap_or_default());
         }
         if let Some(party) = &mut self.party {
             for member in party.members_mut() {
@@ -81,8 +87,16 @@ impl Simulation {
         });
     }
 
-    fn reward(&mut self, dead: &[EntityUid], summary: &mut CombatSummary) {
+    /// Pays out a won fight. Experience always goes to the party. Coin, gems,
+    /// and items go to the party too, unless the campaign has them carried on
+    /// the bodies, in which case what each monster carried is returned.
+    fn reward(
+        &mut self,
+        dead: &[EntityUid],
+        summary: &mut CombatSummary,
+    ) -> BTreeMap<EntityUid, LootDrop> {
         let mut total = LootDrop::default();
+        let mut carried = BTreeMap::new();
         for uid in dead {
             let Some(runtime) = self.combat.monsters.get(uid) else {
                 continue;
@@ -90,8 +104,20 @@ impl Simulation {
             let Some(def) = self.rules.monsters.get(&runtime.monster_id) else {
                 continue;
             };
-            total.merge(def.loot.roll(&mut SimDice(&mut self.rng)));
+            let mut drop = def.loot.roll(&mut SimDice(&mut self.rng));
+            if self.search_bodies {
+                total.experience = total.experience.saturating_add(drop.experience);
+                drop.experience = 0;
+                carried.insert(*uid, drop);
+            } else {
+                total.merge(drop);
+            }
         }
+        self.pay_party(total, summary);
+        carried
+    }
+
+    fn pay_party(&mut self, total: LootDrop, summary: &mut CombatSummary) {
         summary.experience = total.experience;
         summary.gold = total.gold;
         summary.items.clone_from(&total.items);
@@ -117,6 +143,32 @@ impl Simulation {
                 summary.items.retain(|i| i != item);
             }
         }
+    }
+
+    /// Leaves a slain monster where it fell as a body that can be searched.
+    /// What it carried waits in the body's container.
+    fn leave_body(&mut self, uid: EntityUid, carried: LootDrop) {
+        let Some(target) = self.interactables.get_mut(&uid) else {
+            return;
+        };
+        target.kind = InteractableKind::Body;
+        target.name = format!("Body of {}", target.name);
+        let mut contents = Inventory::default();
+        for item in carried.items {
+            // A body holds as many items as a backpack; a drop never nears that.
+            if contents.add(item, 0).is_err() {
+                break;
+            }
+        }
+        self.economy.containers.insert(uid, contents);
+        self.note_body(uid);
+        self.bodies.insert(
+            uid,
+            BodyPurse {
+                gold: carried.gold,
+                gems: carried.gems,
+            },
+        );
     }
 
     /// Pulls roaming monsters into the fight once the party is within their

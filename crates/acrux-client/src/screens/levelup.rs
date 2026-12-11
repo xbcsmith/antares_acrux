@@ -152,7 +152,8 @@ pub fn levelup_view(member: &Character, rules: &RulesContent) -> Option<LevelUpV
             let mut trial: CharacterSheet = sheet.clone();
             let sp_gain = level_up_in_class(&mut trial, &class_id, rules, &mut |s| s)
                 .map_or(0, |up| up.sp_gained);
-            let avg = i32::from(class.hit_die) / 2 + 1 + sheet.stats.endurance.modifier();
+            let avg =
+                i32::from(class.hit_die) / 2 + 1 + rules.levels.system.bonus(sheet.stats.endurance);
             Some(ClassChoice {
                 name: class.name.clone(),
                 hit_die: format!("d{}", class.hit_die),

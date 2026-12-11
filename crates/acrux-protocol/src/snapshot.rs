@@ -117,6 +117,29 @@ pub struct GameSnapshot {
     /// Characters waiting at inns. Absent in older saves.
     #[serde(default)]
     pub lodgers: Vec<Lodger>,
+    /// The player's own key map, when they changed any key. `None` means the
+    /// campaign's key map. Absent in older saves.
+    #[serde(default)]
+    pub key_map: Option<acrux_domain::config::KeyMap>,
+    /// Bodies of slain area monsters keyed by area and authored id. Absent in
+    /// older saves.
+    #[serde(default)]
+    pub bodies: BTreeMap<String, SavedBody>,
+}
+
+/// A slain monster's body, remembered by the area it lies in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedBody {
+    /// Name shown for the body.
+    pub name: String,
+    /// Where it lies.
+    pub position: acrux_domain::types::WorldPos,
+    /// Coin still on it.
+    pub gold: u32,
+    /// Gems still on it.
+    pub gems: u32,
+    /// Items still on it.
+    pub items: acrux_domain::inventory::Inventory,
 }
 
 /// A character waiting at an inn.

@@ -1199,5 +1199,147 @@ downed party members held the death pose, and the monster stays in the
 simulation until the encounter ends. `Simulation::is_down` now covers both, so
 the body stays on the ground until the fight ends and it is removed.
 
-There is no body looting: experience, coin, and items go to the party when the
-fight is won.
+Bodies and looting are described in "Bodies and Searchable Loot" below.
+
+## Pause Menu: Exit, Audio, and Display
+
+The Esc menu now has an Exit game button that asks "Quit without saving?" before
+closing the game, with Yes and No. Quitting is allowed during combat.
+
+It also has Audio and Display sections. Audio has sliders for master, music,
+ambient, effects, and interface volume. Display has fullscreen, window size from
+a short list, and interface scale (0.75 to 2.0, applied to both the egui screens
+and the Bevy HUD).
+
+The choices are player preferences, not campaign data. They are saved to
+`<data>/acrux/preferences.ron` in the per-user data directory (beside the save
+folders) and apply to every campaign. They are read before the window opens, so
+the window starts at the chosen size. A missing or damaged file gives the
+defaults, and values out of range are clamped. Volumes stay at the campaign's
+values until the player moves a slider.
+
+The Controls screen is described below.
+
+## Camera Rotation, Key Maps, and the Controls Screen
+
+Q and E now rotate the camera left and right in both camera modes, at
+`camera.key_rotate_deg_per_sec` (default 90) from `config.ron`. The mouse drag
+still works.
+
+All bindable keys are now one `KeyMap` in `acrux-domain`. It adds the two
+rotation keys and the four combat keys (dash, disengage, end turn, flee), which
+were fixed in code, and `Enter` joins the bindable keys. The campaign's key map
+is the `key_map` section of `campaign.ron`. The `controls` section of
+`config.ron` keeps only the tuning (speeds, interaction radius, double-tap
+time); key entries left in an old `config.ron` are ignored. The campaign
+builder's schema follows: keys are on the campaign metadata form, not the config
+form. Combat hotkeys are looked up through the key map by `hotkey_command`.
+
+The pause menu has a Controls button that opens a list of actions grouped as
+Movement, Camera, Party, Screens, and Combat. Click an action, press a key, and
+it is bound; Esc cancels. A key another action already uses swaps with it. "Use
+campaign keys" drops the player's changes. Esc, the maneuver hotbar, and the
+party slot keys are fixed and listed as such.
+
+The player's keys are the `key_map` field of the save game (absent or empty
+means the campaign's keys), so loading a save restores the keys it was saved
+with and a new game starts from the campaign's. Old saves still load. Nothing
+the player does changes the campaign on disk.
+
+## Bodies and Searchable Loot
+
+A monster killed in a fight now stays where it fell. The simulation keeps its
+interactable but changes it to the new `Body` kind, named "Body of Goblin", with
+the verb "Search". The client updates the visual to match, and the death pose is
+held for good (`Simulation::is_down` is true for a body), so the last frame of
+the death clip stays on screen. A body can no longer be attacked.
+
+The campaign chooses what happens to loot with `search_bodies` in `config.ron`.
+When it is `false` (the default), coin, gems, and items go to the party when the
+fight is won, as before. When it is `true`, experience still comes at once, but
+each monster's items wait in its body's container and its coin and gems are
+handed over the first time the body is searched. Searching opens the same
+container screen as a chest, so the party takes items one at a time. The test
+campaign sets it to `true`.
+
+Bodies are remembered. A body of an authored area monster is kept in the area
+memory by the monster's key, with its name, position, remaining coin and gems,
+and remaining items, and it is part of the save game (`bodies`, absent in older
+saves). When the area is set up again, whether after a visit elsewhere or a
+load, the monster is not placed; its body is, where it fell, with the loot not
+yet taken. The client lays it down at once by playing the death clip at high
+speed, then holds the last frame. Monsters that were not placed by an area have
+no key, so their bodies last only until the area is left.
+
+## Characters File
+
+`data/party.ron` is now `data/characters.ron`. It has one `characters` list
+instead of `members` and `recruits`, and each character has `in_party`. Those
+marked in party, in file order, are the starting party and the first is the Lead
+Character; the others are recruitable. `starting_gold` and `starting_gems` stay
+in the file. The file type is `CharactersFile`; the game still works with the
+split `PartyDefinition` it converts to, so nothing outside loading changed.
+
+Old campaigns are converted. Loading a campaign that has only `party.ron` reads
+it in the old form (`PartyDefinition::from_ron` accepts both). Opening such a
+campaign in the campaign builder writes `characters.ron` and renames the old
+file to `party.ron.old`, so nothing is deleted. A campaign with both files uses
+`characters.ron`. The campaign builder's tab is still called Party; renaming it
+to Characters is part of the SDK navigation work.
+
+## SDK Navigation: Characters and Stronghold Tabs
+
+The Party tab is now the Characters tab, and it and the Stronghold tab use the
+same two-column layout as the other list tabs.
+
+- Both files are single structs that hold record lists, so they keep their
+  layout. `Table::settings()` names the shape of the fields that are not lists
+  (`PARTY_SETTINGS`, `STRONGHOLD_SETTINGS` in `editor/schema/world.rs`), and
+  that is what marks a tab as split.
+- `gui/records.rs::split` draws the left column from the file's own shape: a
+  Settings entry, then each list field (characters; or building slots,
+  specialists, missions, recipes, sieges) with Add and Delete and its items. The
+  right column edits the selected item or the settings.
+- Characters are listed with "(in party)" when `in_party` is set; the flag is an
+  ordinary check box in the character form.
+- New items get an id no other item in that list uses.
+- Other tabs are unchanged.
+
+## Stat and Level Rules
+
+Stat limits, the stat modifier formula, and leveling are campaign settings in
+the `rules` section of `campaign.ron`
+(`acrux_domain::system_rules::SystemRules`, a field of `CampaignMetadata`).
+Every default is the old hardcoded behavior, so a campaign without a `rules`
+section plays as before. The stat names are still the Might and Magic ones.
+
+- **`StatRules`**: `min` (0), `max` (255), and `default` (10). Racial modifiers
+  and starting stats are clamped to the range when a character is created, and
+  potions or spells that boost an attribute are clamped after they are used. A
+  character with no authored `stats` starts with every attribute at `default`.
+- **`ModifierRule`**: the bonus is `floor((value - base) / divisor)`, with base
+  10 and divisor 2 by default. A divisor of 0 gives no bonus. Combat (attack,
+  damage, armor class), spell damage, skill checks in dialogue, hit points, and
+  the level-up screen use it through `SystemRules::bonus`.
+- **`LevelRules`**: `starting_level`, `max_level`, `mode` (automatic or NPC
+  trainer), `trainer_base_cost` (replaces each NPC's fee when set), `base_xp`
+  and `xp_multiplier` for the fallback curve
+  `base_xp * (level - 1) ^ xp_multiplier`, `hp_gain` (`Roll`, `Average`, or
+  `Max`), and `hp_uses_modifier`. A class's table in `levels.ron` still wins
+  over the fallback curve.
+- **Where it lives at runtime**: `LevelDatabase` holds a `system: SystemRules`,
+  set by `ContentDatabase::load_campaign` from the metadata. Because the
+  database is already passed to `level_up`, `award_experience`, and
+  `level_up_in_class`, their signatures did not change; the level cap and hit
+  points come from it. `CharacterSheet::create_with` and `create_character` take
+  the database and apply the starting level (levels above 1 add the average hit
+  die, so a new character is the same every time) and the experience for it.
+  `CharacterSheet::create` keeps the default rules for convenience.
+- **Validator**: `SystemRules::problems` reports an inverted range, a default
+  outside it, a negative divisor, a starting level above the cap, and a
+  non-positive curve exponent. Authored character stats outside the range are
+  reported against the character. The feat level check uses the campaign's cap.
+- **Builder**: the Metadata tab has a `rules` form.
+
+Not covered: the stronghold's companion rating still uses the default modifier
+formula, and `MAX_LEVEL` and `formula_xp` remain as the default values.

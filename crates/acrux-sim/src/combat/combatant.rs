@@ -113,7 +113,7 @@ impl Simulation {
             if let Some(sheet) = &member.sheet {
                 let passive = self.rules.feats.passive_totals(sheet);
                 speed = sheet.stats.speed.current;
-                armor_class += sheet.stats.speed.modifier()
+                armor_class += self.rules.levels.system.bonus(sheet.stats.speed)
                     + armor_class_bonus(&sheet.equipment, &self.rules.items)
                     + passive.armor_class
                     + self.stronghold_party_bonus().1;
@@ -212,7 +212,7 @@ impl Simulation {
         } else {
             0
         };
-        let base = stat.modifier()
+        let base = self.rules.levels.system.bonus(*stat)
             + level_bonus
             + mods.attack
             + passive.attack
@@ -223,7 +223,8 @@ impl Simulation {
             Some((item, data)) => AttackProfile {
                 name: item.name.clone(),
                 damage: data.damage,
-                damage_bonus: sheet.stats.might.modifier() + i32::from(data.bonus),
+                damage_bonus: self.rules.levels.system.bonus(sheet.stats.might)
+                    + i32::from(data.bonus),
                 attack_bonus: base + i32::from(data.bonus),
                 damage_type: data.damage_type,
                 reach_m: data.reach_m,
@@ -236,7 +237,7 @@ impl Simulation {
             None => AttackProfile {
                 name: "Unarmed".to_string(),
                 damage: DiceRoll::new(1, 2, 0),
-                damage_bonus: sheet.stats.might.modifier().max(0),
+                damage_bonus: self.rules.levels.system.bonus(sheet.stats.might).max(0),
                 attack_bonus: base,
                 damage_type: DamageType::Physical,
                 reach_m: STANDARD_REACH_M,
@@ -356,7 +357,7 @@ impl Simulation {
     /// ```
     #[must_use]
     pub fn is_down(&self, uid: EntityUid) -> bool {
-        self.combatant(uid).is_some_and(|c| !c.alive())
+        self.combatant(uid).is_some_and(|c| !c.alive()) || self.bodies.contains_key(&uid)
     }
 
     /// Subtracts hit points and reports the new total plus whether this killed.

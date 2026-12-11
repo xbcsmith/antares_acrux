@@ -9,7 +9,6 @@
 
 use crate::character::{CharacterSheet, ClassLevel};
 use crate::classes::ClassDatabase;
-use crate::levels::MAX_LEVEL;
 use crate::progression::ProgressionError;
 use crate::rules::RulesContent;
 use crate::stats::Attribute;
@@ -218,7 +217,7 @@ pub fn level_up_in_class(
     if !sheet.is_alive() {
         return Err(ProgressionError::CharacterDead.into());
     }
-    if sheet.level >= MAX_LEVEL {
+    if sheet.level >= rules.levels.system.leveling.max_level {
         return Err(ProgressionError::MaxLevelReached.into());
     }
     can_multiclass(sheet, class_id, rules)?;
@@ -250,8 +249,11 @@ pub fn level_up_in_class(
             }),
         }
     }
-    let die = roll(hit_die).clamp(1, hit_die.max(1));
-    let hp = (i32::from(die) + sheet.stats.endurance.modifier()).max(1);
+    let system = &rules.levels.system;
+    let hp =
+        system
+            .leveling
+            .hp_for_level(hit_die, roll(hit_die), system.bonus(sheet.stats.endurance));
     let hp_gained = u16::try_from(hp)
         .unwrap_or(1)
         .saturating_add(sheet.feat_bonuses.hp_per_level);

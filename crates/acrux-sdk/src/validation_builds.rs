@@ -7,7 +7,6 @@
 use crate::database::ContentDatabase;
 use crate::validation_error::CampaignValidationError;
 use acrux_domain::feats::{FeatPrerequisite, PassiveModifier};
-use acrux_domain::levels::MAX_LEVEL;
 use acrux_domain::types::ContentId;
 
 type Findings = Vec<CampaignValidationError>;
@@ -58,8 +57,11 @@ pub(crate) fn validate_feats(db: &ContentDatabase, out: &mut Findings) {
                 FeatPrerequisite::Feat(f) if rules.feats.get(f).is_none() => {
                     missing.push(("prerequisites", "feat", f.clone()));
                 }
-                FeatPrerequisite::MinLevel(level) if !(1..=MAX_LEVEL).contains(level) => {
-                    warn(format!("MinLevel {level} is outside 1..={MAX_LEVEL}"));
+                FeatPrerequisite::MinLevel(level)
+                    if !(1..=rules.levels.system.leveling.max_level).contains(level) =>
+                {
+                    let max = rules.levels.system.leveling.max_level;
+                    warn(format!("MinLevel {level} is outside 1..={max}"));
                 }
                 FeatPrerequisite::MinAttribute { value, .. } if !(1..=100).contains(value) => {
                     warn(format!("MinAttribute value {value} is outside 1..=100"));

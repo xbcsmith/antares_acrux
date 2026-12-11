@@ -257,6 +257,8 @@ impl Simulation {
             companions: self.economy.companions.clone(),
             stronghold: self.stronghold.clone(),
             lodgers: self.lodgers.clone(),
+            key_map: self.key_overrides.clone(),
+            bodies: self.saved_bodies(),
         }
     }
 
@@ -298,7 +300,7 @@ impl Simulation {
         self.economy.containers = snapshot.containers;
         self.economy.container_keys.clear();
         self.economy.stored_containers = snapshot.stored_containers;
-        self.restore_area_memory(snapshot.defeated, snapshot.doors);
+        self.restore_area_memory(snapshot.defeated, snapshot.doors, snapshot.bodies);
         self.economy.active_spells = snapshot.active_spells;
         self.economy.quest_log = snapshot.quest_log;
         self.economy.flags = snapshot.flags;
@@ -308,6 +310,7 @@ impl Simulation {
         self.economy.banter_clock = 0.0;
         self.stronghold = snapshot.stronghold;
         self.lodgers = snapshot.lodgers;
+        self.key_overrides = snapshot.key_map;
         self.siege_attackers.clear();
         self.found_stronghold();
         self.steer = [0.0; 2];

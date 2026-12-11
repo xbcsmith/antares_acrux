@@ -7,9 +7,10 @@
 #![allow(clippy::expect_used)] // Integration test over checked-in fixtures.
 
 use acrux_client::screens::{
-    MerchantTab, Screen, ScreenAction, ScreenState, ScreenTargets, ScreensLogicPlugin,
+    MerchantTab, ResetKeyMap, Screen, ScreenAction, ScreenState, ScreenTargets, ScreensLogicPlugin,
 };
-use acrux_client::session::{GameSession, SimEvent};
+use acrux_client::session::{ClientSettings, GameSession, SimEvent};
+use acrux_domain::config::{InputKey, KeyAction};
 use acrux_domain::inventory::EquipSlot;
 use acrux_domain::npc::ServiceEffect;
 use acrux_domain::party::PartyDefinition;
@@ -36,7 +37,7 @@ fn id(slug: &str) -> ContentId {
 fn new_sim(save_dir: &std::path::Path) -> Simulation {
     let rules = RulesContent::load_from_dir(&data_dir()).expect("rules load");
     let definition =
-        PartyDefinition::load_from_file(&data_dir().join("party.ron")).expect("party loads");
+        PartyDefinition::load_from_file(&data_dir().join("characters.ron")).expect("party loads");
     let mut sim = Simulation::new(7);
     sim.set_rules(rules);
     sim.set_save_dir(save_dir);
@@ -204,7 +205,7 @@ fn logic_app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, ScreensLogicPlugin));
     let definition =
-        PartyDefinition::load_from_file(&data_dir().join("party.ron")).expect("party loads");
+        PartyDefinition::load_from_file(&data_dir().join("characters.ron")).expect("party loads");
     let rules = RulesContent::load_from_dir(&data_dir()).expect("rules load");
     {
         let mut session = app.world_mut().resource_mut::<GameSession>();
@@ -316,4 +317,58 @@ fn test_apply_loaded_game_reloads_the_saved_area_and_keeps_party() {
         assert!(app.world().resource::<PartySpawnState>().keep_party);
         assert!(app.world().resource::<ScreenState>().reload_area.is_none());
     }
+}
+
+#[test]
+fn test_controls_rebind_swaps_saves_and_resets() {
+    let mut app = logic_app();
+    let rest = |app: &App| {
+        app.world()
+            .resource::<ClientSettings>()
+            .0
+            .controls
+            .keys
+            .rest
+    };
+    let rebind = |app: &mut App, action| {
+        app.world_mut().resource_mut::<ScreenState>().rebinding = Some(action);
+    };
+    assert_eq!(rest(&app), InputKey::R);
+
+    // A free key binds, and the keypress does not also act as a hotkey.
+    rebind(&mut app, KeyAction::Rest);
+    press(&mut app, KeyCode::KeyJ);
+    assert_eq!(rest(&app), InputKey::J);
+    assert!(app.world().resource::<ScreenState>().rebinding.is_none());
+
+    // A key in use swaps with its owner.
+    rebind(&mut app, KeyAction::RotateLeft);
+    press(&mut app, KeyCode::KeyE);
+    let keys = app
+        .world()
+        .resource::<ClientSettings>()
+        .0
+        .controls
+        .keys
+        .clone();
+    assert_eq!(keys.rotate_left, InputKey::E);
+    assert_eq!(keys.rotate_right, InputKey::Q);
+
+    // Escape cancels without binding.
+    rebind(&mut app, KeyAction::Rest);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(rest(&app), InputKey::J);
+
+    // The player's keys travel with the save and come back on load.
+    let snapshot = app.world().resource::<GameSession>().0.snapshot();
+    app.world_mut().write_message(ResetKeyMap);
+    app.update();
+    assert_eq!(rest(&app), InputKey::R);
+    app.world_mut()
+        .resource_mut::<GameSession>()
+        .0
+        .restore(snapshot)
+        .expect("same version");
+    app.update();
+    assert_eq!(rest(&app), InputKey::J);
 }

@@ -7,6 +7,7 @@ use super::EditorError;
 use super::document::{DocKey, Layout, Table, parse_area, record_id, render_area};
 use super::history::{Change, History};
 use super::schema::{RefKind, Shape};
+use acrux_domain::party::migrate_party_file;
 use acrux_domain::path_security::validate_campaign_relative_path;
 use acrux_domain::types::ContentId;
 use serde_json::Value;
@@ -145,6 +146,12 @@ impl EditorProject {
         if !root.join("campaign.ron").is_file() {
             return Err(EditorError::NotACampaign(root.display().to_string()));
         }
+        // A campaign from before `party.ron` became `characters.ron` is
+        // converted so it opens and saves under the new name.
+        migrate_party_file(&root.join("data")).map_err(|e| EditorError::Parse {
+            file: "data/party.ron".to_string(),
+            message: e.to_string(),
+        })?;
         let mut project = Self {
             root: root.to_path_buf(),
             docs: BTreeMap::new(),

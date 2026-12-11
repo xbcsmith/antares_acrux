@@ -10,6 +10,7 @@
 use crate::character::CharacterSheet;
 use crate::classes::ClassDefinition;
 use crate::items::types::Alignment;
+use crate::levels::LevelDatabase;
 use crate::races::RaceDefinition;
 use crate::stats::{Attribute, AttributePair, Stats};
 use crate::types::ContentId;
@@ -188,6 +189,7 @@ impl PointBuyRules {
 /// ```
 /// use acrux_domain::classes::ClassDatabase;
 /// use acrux_domain::items::types::Alignment;
+/// use acrux_domain::levels::LevelDatabase;
 /// use acrux_domain::point_buy::{create_character, PointBuyRules};
 /// use acrux_domain::races::RaceDatabase;
 /// use acrux_domain::stats::Stats;
@@ -198,10 +200,12 @@ impl PointBuyRules {
 /// let class = classes.iter().next().ok_or("class")?;
 /// let race = races.iter().next().ok_or("race")?;
 /// let hero = create_character(ContentId::new("ada")?, "Ada", class, race,
-///     &Stats::default(), &PointBuyRules::default(), Alignment::default())?;
+///     &Stats::default(), &PointBuyRules::default(), Alignment::default(),
+///     &LevelDatabase::default())?;
 /// assert_eq!(hero.stats.endurance.base, 12);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[allow(clippy::too_many_arguments)] // Identity, build, point-buy rules, and the campaign rules are all inputs.
 pub fn create_character(
     id: ContentId,
     name: impl Into<String>,
@@ -210,13 +214,14 @@ pub fn create_character(
     allocation: &Stats,
     rules: &PointBuyRules,
     alignment: Alignment,
+    levels: &LevelDatabase,
 ) -> Result<CharacterSheet, PointBuyError> {
     rules.validate_allocation(allocation)?;
     let mut stats = *allocation;
     for attribute in ATTRIBUTES {
         *stats.get_mut(attribute) = AttributePair::new(allocation.get(attribute).base);
     }
-    let mut sheet = CharacterSheet::create(id, name, class, race, stats);
+    let mut sheet = CharacterSheet::create_with(id, name, class, race, stats, levels);
     sheet.alignment = alignment;
     Ok(sheet)
 }
@@ -294,6 +299,7 @@ mod tests {
             &stats([8, 8, 8, 14, 8, 8, 8]),
             &rules,
             Alignment::default(),
+            &LevelDatabase::default(),
         )?;
         assert_eq!(
             (hero.stats.endurance.base, hero.stats.endurance.current),
@@ -309,6 +315,7 @@ mod tests {
             &stats([15; 7]),
             &rules,
             Alignment::default(),
+            &LevelDatabase::default(),
         );
         assert!(matches!(over, Err(PointBuyError::OverBudget { .. })));
         Ok(())

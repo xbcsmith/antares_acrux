@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Party members (`data/party.ron`) and the runtime party with its Lead Character.
+//! Characters (`data/characters.ron`) and the runtime party with its Lead Character.
 //!
 //! This is the subset of the Phase 0 character model that spatial play needs.
 //! Attributes, classes, and inventory are added by the later domain port.
@@ -65,9 +65,94 @@ pub struct PartyMemberDef {
     /// Spells in `spells.ron` the member knows at the start.
     #[serde(default)]
     pub known_spells: Vec<ContentId>,
+    /// In `characters.ron`: whether the character starts in the party. The
+    /// ones that do not can be recruited in the world.
+    #[serde(default)]
+    pub in_party: bool,
 }
 
-/// Starting party loaded from `data/party.ron`.
+/// Every character of a campaign as `data/characters.ron` stores them: one
+/// list, where `in_party` marks the starting party.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CharactersFile {
+    /// Shared party gold.
+    #[serde(default)]
+    pub starting_gold: u64,
+    /// Shared party gems at the start.
+    #[serde(default)]
+    pub starting_gems: u32,
+    /// Every character. Those with `in_party` set, in order, are the starting
+    /// party and the first is the initial Lead Character.
+    pub characters: Vec<PartyMemberDef>,
+}
+
+impl CharactersFile {
+    /// Splits the list into the starting party and the recruits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::CharactersFile;
+    ///
+    /// let file: CharactersFile = ron::from_str(r#"(characters: [
+    ///     (id: "a", name: "Ada", model_id: "hero", in_party: true),
+    ///     (id: "b", name: "Bo", model_id: "hero"),
+    /// ])"#).expect("valid RON");
+    /// let party = file.into_definition();
+    /// assert_eq!(party.members.len(), 1);
+    /// assert_eq!(party.recruits[0].name, "Bo");
+    /// ```
+    #[must_use]
+    pub fn into_definition(self) -> PartyDefinition {
+        let (members, recruits) = self
+            .characters
+            .into_iter()
+            .partition(|character| character.in_party);
+        PartyDefinition {
+            starting_gold: self.starting_gold,
+            starting_gems: self.starting_gems,
+            members,
+            recruits,
+        }
+    }
+
+    /// Joins a party definition into one list, starting party first.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::{CharactersFile, PartyDefinition};
+    ///
+    /// let party: PartyDefinition = ron::from_str(r#"(
+    ///     members: [(id: "a", name: "Ada", model_id: "hero")],
+    ///     recruits: [(id: "b", name: "Bo", model_id: "hero")],
+    /// )"#).expect("valid RON");
+    /// let file = CharactersFile::from_definition(party);
+    /// let flags: Vec<bool> = file.characters.iter().map(|c| c.in_party).collect();
+    /// assert_eq!(flags, [true, false]);
+    /// ```
+    #[must_use]
+    pub fn from_definition(definition: PartyDefinition) -> Self {
+        let flagged = |list: Vec<PartyMemberDef>, in_party| {
+            list.into_iter()
+                .map(move |character| PartyMemberDef {
+                    in_party,
+                    ..character
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut characters = flagged(definition.members, true);
+        characters.extend(flagged(definition.recruits, false));
+        Self {
+            starting_gold: definition.starting_gold,
+            starting_gems: definition.starting_gems,
+            characters,
+        }
+    }
+}
+
+/// The party the game starts with, and the characters waiting to be recruited.
+/// Built from [`CharactersFile`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartyDefinition {
     /// Shared party gold.
@@ -113,6 +198,14 @@ pub enum PartyError {
         member: ContentId,
         /// Missing race id.
         race: ContentId,
+    },
+    /// Failed to write the characters file.
+    #[error("Failed to write characters file '{path}': {message}")]
+    Write {
+        /// File path.
+        path: String,
+        /// What went wrong.
+        message: String,
     },
     /// Failed to read the party file.
     #[error("Failed to read party file '{path}': {source}")]
@@ -166,7 +259,7 @@ impl PartyDefinition {
     /// ```
     /// use acrux_domain::party::{PartyDefinition, PartyError};
     ///
-    /// let missing = std::env::temp_dir().join("acrux_no_such_dir/party.ron");
+    /// let missing = std::env::temp_dir().join("acrux_no_such_dir/characters.ron");
     /// let result = PartyDefinition::load_from_file(&missing);
     /// assert!(matches!(result, Err(PartyError::Io { .. })));
     /// ```
@@ -175,10 +268,83 @@ impl PartyDefinition {
             path: path.display().to_string(),
             source,
         })?;
-        let party: Self = ron::from_str(&text)?;
+        let party = Self::from_ron(&text)?;
         party.validate()?;
         Ok(party)
     }
+
+    /// Reads `characters.ron` text. Text in the older `party.ron` form, with
+    /// separate `members` and `recruits` lists, is converted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::Parse`] when the text is in neither form. The
+    /// error describes the current form.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::PartyDefinition;
+    ///
+    /// let current = r#"(characters: [(id: "a", name: "A", model_id: "m", in_party: true)])"#;
+    /// let older = r#"(members: [(id: "a", name: "A", model_id: "m")])"#;
+    /// for text in [current, older] {
+    ///     let party = PartyDefinition::from_ron(text).expect("both forms read");
+    ///     assert_eq!(party.members.len(), 1);
+    ///     assert!(party.members[0].in_party);
+    /// }
+    /// assert!(PartyDefinition::from_ron("(oops: 1)").is_err());
+    /// ```
+    pub fn from_ron(text: &str) -> Result<Self, PartyError> {
+        match ron::from_str::<CharactersFile>(text) {
+            Ok(file) => Ok(file.into_definition()),
+            Err(current) => ron::from_str::<Self>(text)
+                .map(|older| CharactersFile::from_definition(older).into_definition())
+                .map_err(|_| PartyError::Parse(current)),
+        }
+    }
+}
+
+/// Converts a campaign's `data/party.ron` into `data/characters.ron`, leaving
+/// the old file as `party.ron.old`. Does nothing, and returns `false`, when
+/// there is no `party.ron` or a `characters.ron` already exists.
+///
+/// # Errors
+///
+/// Returns [`PartyError`] when the old file cannot be read or understood, or
+/// the new one cannot be written.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::party::migrate_party_file;
+///
+/// let dir = std::env::temp_dir().join("acrux_no_such_campaign_data");
+/// assert!(!migrate_party_file(&dir).expect("nothing to do"));
+/// ```
+pub fn migrate_party_file(data_dir: &Path) -> Result<bool, PartyError> {
+    let (old, new) = (data_dir.join("party.ron"), data_dir.join("characters.ron"));
+    if new.exists() || !old.is_file() {
+        return Ok(false);
+    }
+    let party = PartyDefinition::load_from_file(&old)?;
+    let text = ron::ser::to_string_pretty(
+        &CharactersFile::from_definition(party),
+        ron::ser::PrettyConfig::default(),
+    )
+    .map_err(|e| PartyError::Write {
+        path: new.display().to_string(),
+        message: e.to_string(),
+    })?;
+    let write = |from: &Path, to: &Path| {
+        std::fs::write(to, &text)
+            .and_then(|()| std::fs::rename(from, data_dir.join("party.ron.old")))
+    };
+    write(&old, &new).map_err(|e| PartyError::Write {
+        path: new.display().to_string(),
+        message: e.to_string(),
+    })?;
+    Ok(true)
 }
 
 /// One spawned party member with its own world transform.
@@ -186,7 +352,7 @@ impl PartyDefinition {
 pub struct Character {
     /// Runtime UUIDv7 identifier.
     pub uid: EntityUid,
-    /// Authored identifier from `party.ron`.
+    /// Authored identifier from `characters.ron`.
     pub id: ContentId,
     /// Display name.
     pub name: String,
@@ -300,12 +466,14 @@ impl Party {
                     member: def.id.clone(),
                     race: race_id.clone(),
                 })?;
-            let mut sheet = CharacterSheet::create(
+            let mut sheet = CharacterSheet::create_with(
                 def.id.clone(),
                 def.name.clone(),
                 class,
                 race,
-                def.stats.unwrap_or_default(),
+                def.stats
+                    .unwrap_or_else(|| rules.levels.system.stats.default_stats()),
+                &rules.levels,
             );
             for item_id in class.starting_items.iter().chain(&def.starting_items) {
                 // A full backpack only drops the surplus starting kit.
@@ -703,6 +871,7 @@ mod tests {
                     stats: None,
                     starting_items: Vec::new(),
                     known_spells: Vec::new(),
+                    in_party: true,
                 })
             })
             .collect();
@@ -764,7 +933,7 @@ mod tests {
     fn test_visible_equipment_follows_worn_items() -> Result<(), Box<dyn std::error::Error>> {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
         let rules = RulesContent::load_from_dir(&data)?;
-        let definition = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+        let definition = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
         let mut party = Party::spawn(&definition, WorldPos::ZERO, 0.0)?;
         party.attach_sheets(&definition, &rules)?;
         let roland = &mut party.members_mut()[0];
@@ -777,6 +946,27 @@ mod tests {
         let sheet = roland.sheet.as_mut().ok_or("sheet")?;
         assert!(sheet.equipment.take(EquipSlot::Weapon).is_some());
         assert_eq!(shown(roland), None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_migrate_party_file_converts_once_and_keeps_the_old_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let old = r#"(
+            starting_gold: 7,
+            members: [(id: "a", name: "A", model_id: "m")],
+            recruits: [(id: "b", name: "B", model_id: "m")],
+        )"#;
+        std::fs::write(dir.path().join("party.ron"), old)?;
+        assert!(migrate_party_file(dir.path())?);
+        let party = PartyDefinition::load_from_file(&dir.path().join("characters.ron"))?;
+        assert_eq!(party.starting_gold, 7);
+        assert_eq!(party.members[0].id.as_str(), "a");
+        assert_eq!(party.recruits[0].id.as_str(), "b");
+        assert!(dir.path().join("party.ron.old").is_file());
+        assert!(!dir.path().join("party.ron").exists());
+        assert!(!migrate_party_file(dir.path())?, "nothing left to convert");
         Ok(())
     }
 }

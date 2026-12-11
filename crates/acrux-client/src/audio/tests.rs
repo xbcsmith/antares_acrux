@@ -348,6 +348,7 @@ fn test_footsteps_sound_only_while_the_lead_moves() {
             stats: None,
             starting_items: Vec::new(),
             known_spells: Vec::new(),
+            in_party: true,
         }],
     };
     let spawned = app

@@ -100,6 +100,7 @@ fn member(id: &str) -> PartyMemberDef {
         stats: None,
         starting_items: Vec::new(),
         known_spells: Vec::new(),
+        in_party: true,
     }
 }
 

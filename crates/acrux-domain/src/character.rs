@@ -6,8 +6,10 @@
 use crate::classes::ClassDefinition;
 use crate::inventory::{Equipment, Inventory};
 use crate::items::types::Alignment;
+use crate::levels::LevelDatabase;
 use crate::races::RaceDefinition;
 use crate::stats::{AttributePair16, Resistances, Stats};
+use crate::system_rules::{HpGain, LevelRules};
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,22 +125,76 @@ impl CharacterSheet {
         name: impl Into<String>,
         class: &ClassDefinition,
         race: &RaceDefinition,
-        mut stats: Stats,
+        stats: Stats,
     ) -> Self {
+        Self::create_with(id, name, class, race, stats, &LevelDatabase::default())
+    }
+
+    /// Like [`CharacterSheet::create`], following the campaign's rules held by
+    /// `levels`: attributes are kept inside the stat limits, the bonus formula
+    /// and the starting level apply. Levels above the first add the average hit
+    /// die, so a new character is the same every time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::character::CharacterSheet;
+    /// use acrux_domain::classes::ClassDatabase;
+    /// use acrux_domain::levels::LevelDatabase;
+    /// use acrux_domain::races::RaceDatabase;
+    /// use acrux_domain::stats::Stats;
+    /// use acrux_domain::types::ContentId;
+    ///
+    /// let classes = ClassDatabase::from_ron(r#"[(id: "knight", name: "Knight", hit_die: 10)]"#)?;
+    /// let races = RaceDatabase::from_ron(r#"[(id: "human", name: "Human")]"#)?;
+    /// let class = classes.get(&ContentId::new("knight")?).ok_or("class")?;
+    /// let race = races.get(&ContentId::new("human")?).ok_or("race")?;
+    /// let mut levels = LevelDatabase::default();
+    /// levels.system.leveling.starting_level = 3;
+    /// let hero = CharacterSheet::create_with(
+    ///     ContentId::new("ada")?, "Ada", class, race, Stats::default(), &levels);
+    /// assert_eq!(hero.level, 3);
+    /// assert_eq!(hero.hp.current, 10 + 2 * 6);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn create_with(
+        id: ContentId,
+        name: impl Into<String>,
+        class: &ClassDefinition,
+        race: &RaceDefinition,
+        mut stats: Stats,
+        levels: &LevelDatabase,
+    ) -> Self {
+        let system = &levels.system;
         race.apply_modifiers(&mut stats);
-        let hp = (i32::from(class.hit_die) + stats.endurance.modifier()).max(1);
+        system.stats.clamp_stats(&mut stats);
+        let level = system
+            .leveling
+            .starting_level
+            .clamp(1, system.leveling.max_level.max(1));
+        let endurance = system.bonus(stats.endurance);
+        let mut hp = (i32::from(class.hit_die) + endurance).max(1);
+        let average = LevelRules {
+            hp_gain: HpGain::Average,
+            ..system.leveling
+        };
+        for _ in 1..level {
+            hp = hp.saturating_add(average.hp_for_level(class.hit_die, 1, endurance));
+        }
         let sp = class.caster.as_ref().map_or(0, |caster| {
             // Half casters start with one level of points, like full casters.
-            let level = if caster.full_caster { 1 } else { 2 };
-            caster.spell_points(level, stats.get(caster.stat).current)
+            let first = if caster.full_caster { 1 } else { 2 };
+            caster.spell_points(first.max(level), stats.get(caster.stat).current)
         });
+        let experience = levels.xp_for_level(&class.id, level);
         Self {
             id,
             name: name.into(),
             class_id: class.id.clone(),
             race_id: race.id.clone(),
-            level: 1,
-            experience: 0,
+            level,
+            experience,
             stats,
             resistances: race.resistances,
             hp: AttributePair16::new(u16::try_from(hp).unwrap_or(u16::MAX)),

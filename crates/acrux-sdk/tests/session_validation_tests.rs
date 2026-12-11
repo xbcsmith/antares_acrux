@@ -310,12 +310,12 @@ fn test_load_campaign_names_party_file_in_errors() {
     write(tmp.path(), "data/models.ron", "[]");
 
     for bad in ["(members: [])", "(members: [oops"] {
-        write(tmp.path(), "data/party.ron", bad);
+        write(tmp.path(), "data/characters.ron", bad);
         let Err(err) = ContentDatabase::load_campaign(tmp.path()) else {
             panic!("party '{bad}' must be rejected");
         };
         assert!(matches!(err, DatabaseError::Party(_)));
-        assert!(err.to_string().contains("data/party.ron"), "{err}");
+        assert!(err.to_string().contains("data/characters.ron"), "{err}");
     }
 }
 

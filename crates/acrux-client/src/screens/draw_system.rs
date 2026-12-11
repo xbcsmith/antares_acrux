@@ -7,9 +7,11 @@ use super::draw_common::{
     DrawCtx, as_gate, gated_button, gold_line, member_bar, notice_line, pool_bar,
 };
 use super::layout::columns;
+use super::preferences::{MAX_UI_SCALE, MIN_UI_SCALE, PlayerPreferences, WINDOW_SIZES};
 use super::state::ScreenAction;
 use super::view_saves::{next_slot_name, slot_rows, validate_slot_name};
 use super::view_town::{container_view, rest_view, spell_rows};
+use acrux_domain::config::{AudioConfig, KeyAction, KeyMap};
 use acrux_domain::magic::SpellTarget;
 use acrux_domain::types::EntityUid;
 use bevy_egui::egui;
@@ -160,7 +162,13 @@ pub fn draw_rest(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
 }
 
 /// Draws the pause menu with the save slot list. `slot_name` is the text box.
-pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) {
+pub fn draw_pause(
+    ui: &mut egui::Ui,
+    ctx: &DrawCtx<'_>,
+    slot_name: &mut String,
+    prefs: &mut PlayerPreferences,
+    current_audio: AudioConfig,
+) {
     gold_line(ui, ctx.party);
     let rows = slot_rows(ctx.state.slots.clone());
     ui.heading("Save game");
@@ -227,10 +235,16 @@ pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) 
         if gated_button(ui, "Level up", gate) {
             ctx.act(ScreenAction::Open(super::routing::Screen::LevelUp));
         }
+        if ui.button("Controls").clicked() {
+            ctx.act(ScreenAction::Open(super::routing::Screen::Controls));
+        }
         if ctx.rules.stronghold.is_some() && gated_button(ui, "Stronghold", gate) {
             ctx.act(ScreenAction::Open(super::routing::Screen::Stronghold));
         }
     });
+    ui.collapsing("Audio", |ui| draw_audio(ui, prefs, current_audio));
+    ui.collapsing("Display", |ui| draw_display(ui, prefs));
+    ui.separator();
     ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {
             ctx.act(ScreenAction::RefreshSlots);
@@ -238,6 +252,108 @@ pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) 
         if ui.button("Resume").clicked() {
             ctx.act(ScreenAction::Close(super::routing::Screen::Pause));
         }
+        if ctx.state.confirm_quit {
+            ui.colored_label(
+                egui::Color32::from_rgb(230, 190, 90),
+                "Quit without saving?",
+            );
+            if ui.button("Yes, exit").clicked() {
+                ctx.act(ScreenAction::Quit);
+            }
+            if ui.button("No").clicked() {
+                ctx.act(ScreenAction::ConfirmQuit(false));
+            }
+        } else if ui.button("Exit game").clicked() {
+            ctx.act(ScreenAction::ConfirmQuit(true));
+        }
     });
     notice_line(ui, ctx);
+}
+
+/// Volume sliders, starting from the volumes now in effect. Preferences only
+/// record a choice once a slider moves.
+fn draw_audio(ui: &mut egui::Ui, prefs: &mut PlayerPreferences, current: AudioConfig) {
+    let mut audio = current;
+    let rows: [(&str, &mut f32); 5] = [
+        ("Master", &mut audio.master_volume),
+        ("Music", &mut audio.music_volume),
+        ("Ambient", &mut audio.ambient_volume),
+        ("Effects", &mut audio.sfx_volume),
+        ("Interface", &mut audio.ui_volume),
+    ];
+    for (label, value) in rows {
+        ui.add(egui::Slider::new(value, 0.0..=1.0).text(label));
+    }
+    if audio != current {
+        prefs.audio = Some(audio);
+    }
+}
+
+/// Fullscreen, window size, and interface scale.
+fn draw_display(ui: &mut egui::Ui, prefs: &mut PlayerPreferences) {
+    let display = &mut prefs.display;
+    ui.checkbox(&mut display.fullscreen, "Fullscreen");
+    ui.add_enabled_ui(!display.fullscreen, |ui| {
+        egui::ComboBox::from_label("Window size")
+            .selected_text(format!("{} x {}", display.width, display.height))
+            .show_ui(ui, |ui| {
+                for (w, h) in WINDOW_SIZES {
+                    let chosen = (display.width, display.height) == (w, h);
+                    if ui.selectable_label(chosen, format!("{w} x {h}")).clicked() {
+                        (display.width, display.height) = (w, h);
+                    }
+                }
+            });
+    });
+    ui.add(
+        egui::Slider::new(&mut display.ui_scale, MIN_UI_SCALE..=MAX_UI_SCALE)
+            .text("Interface scale"),
+    );
+}
+
+/// Draws the key list. `keys` is the key map in effect; a row waiting for a
+/// key shows a prompt in place of its key.
+pub fn draw_controls(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, keys: &KeyMap, customized: bool) {
+    ui.weak(if customized {
+        "Using your own keys. They are saved with the game."
+    } else {
+        "Using the campaign's keys. Changes are saved with the game."
+    });
+    ui.weak("Pressing a key another action uses swaps the two. Esc cancels.");
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let mut group = "";
+        for action in KeyAction::ALL {
+            if action.group() != group {
+                group = action.group();
+                ui.strong(group);
+            }
+            ui.horizontal(|ui| {
+                ui.label(action.label());
+                let waiting = ctx.state.rebinding == Some(action);
+                let text = if waiting {
+                    "Press a key...".to_string()
+                } else {
+                    format!("{:?}", keys.key(action))
+                };
+                if ui.selectable_label(waiting, text).clicked() {
+                    ctx.act(ScreenAction::Rebind((!waiting).then_some(action)));
+                }
+            });
+        }
+        ui.separator();
+        ui.weak("Fixed: Esc closes screens and pauses; F1 to F5 use maneuvers in combat; F1 to F6 select party members.");
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(customized, egui::Button::new("Use campaign keys"))
+            .clicked()
+        {
+            ctx.act(ScreenAction::ResetKeys);
+        }
+        if ui.button("Done").clicked() {
+            ctx.act(ScreenAction::Close(super::routing::Screen::Controls));
+        }
+    });
 }

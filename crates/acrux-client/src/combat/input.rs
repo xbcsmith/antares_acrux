@@ -14,12 +14,17 @@
 //! | `1` to `9` | Aim the nth known spell; click to cast |
 //! | `Shift` + `1` to `9` | Use the nth backpack item |
 //! | `Esc` or right click | Cancel aiming |
+//!
+//! `Z`, `X`, `Enter`, and `B` are the default keys; the key map sets them.
 
 use super::hotbar::{HotbarState, with_metamagic};
 use super::{CombatView, Targeting, known_spells};
 use crate::input::{DRAG_THRESHOLD_PX, PointerProbe, PointerTarget};
 use crate::screens::SpellSelected;
-use crate::session::{GameSession, InteractableEntity, SimCommand, UiPointerState};
+use crate::session::{
+    ClientSettings, GameSession, InteractableEntity, SimCommand, UiPointerState, key_code,
+};
+use acrux_domain::config::KeyMap;
 use acrux_domain::interaction::InteractableKind;
 use acrux_domain::types::WorldPos;
 use acrux_protocol::GameCommand;
@@ -39,27 +44,31 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-/// A command bound to a hotkey, or `None`.
+/// A command bound to a hotkey in `map`, or `None`.
 ///
 /// # Examples
 ///
 /// ```
 /// use acrux_client::combat::hotkey_command;
+/// use acrux_domain::config::KeyMap;
 /// use acrux_protocol::combat::CombatCommand;
 /// use bevy::prelude::KeyCode;
 ///
-/// assert_eq!(hotkey_command(KeyCode::KeyZ), Some(CombatCommand::Dash));
-/// assert_eq!(hotkey_command(KeyCode::KeyQ), None);
+/// let map = KeyMap::default();
+/// assert_eq!(hotkey_command(KeyCode::KeyZ, &map), Some(CombatCommand::Dash));
+/// assert_eq!(hotkey_command(KeyCode::KeyQ, &map), None);
 /// ```
 #[must_use]
-pub fn hotkey_command(key: KeyCode) -> Option<CombatCommand> {
-    match key {
-        KeyCode::KeyZ => Some(CombatCommand::Dash),
-        KeyCode::KeyX => Some(CombatCommand::Disengage),
-        KeyCode::Enter | KeyCode::NumpadEnter => Some(CombatCommand::EndTurn),
-        KeyCode::KeyB => Some(CombatCommand::Flee),
-        _ => None,
-    }
+pub fn hotkey_command(key: KeyCode, map: &KeyMap) -> Option<CombatCommand> {
+    [
+        (map.combat_dash, CombatCommand::Dash),
+        (map.combat_disengage, CombatCommand::Disengage),
+        (map.combat_end_turn, CombatCommand::EndTurn),
+        (map.combat_flee, CombatCommand::Flee),
+    ]
+    .into_iter()
+    .find(|(bound, _)| key_code(*bound) == key)
+    .map(|(_, command)| command)
 }
 
 /// The command a click issues, given what is under the cursor.
@@ -118,6 +127,7 @@ pub(super) fn combat_input(
     buttons: Res<ButtonInput<MouseButton>>,
     view: Res<CombatView>,
     session: Res<GameSession>,
+    settings: Res<ClientSettings>,
     probe: Res<PointerProbe>,
     ui: Res<UiPointerState>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -144,11 +154,9 @@ pub(super) fn combat_input(
     let Some(uid) = view.current else {
         return;
     };
-    for (key, command) in [KeyCode::KeyZ, KeyCode::KeyX, KeyCode::Enter, KeyCode::KeyB]
-        .into_iter()
-        .filter_map(|k| hotkey_command(k).map(|c| (k, c)))
-    {
-        if keys.just_pressed(key) {
+    let map = &settings.0.controls.keys;
+    for key in keys.get_just_pressed() {
+        if let Some(command) = hotkey_command(*key, map) {
             *targeting = Targeting::None;
             send(command);
         }
@@ -258,7 +266,26 @@ pub(super) fn apply_spell_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use acrux_domain::config::InputKey;
     use acrux_domain::types::{ContentId, EntityUid};
+
+    #[test]
+    fn test_hotkey_command_follows_remapped_keys() {
+        let map = KeyMap {
+            combat_dash: InputKey::Q,
+            combat_flee: InputKey::Space,
+            ..KeyMap::default()
+        };
+        let cases = [
+            (KeyCode::KeyQ, Some(CombatCommand::Dash)),
+            (KeyCode::KeyZ, None),
+            (KeyCode::Space, Some(CombatCommand::Flee)),
+            (KeyCode::Enter, Some(CombatCommand::EndTurn)),
+        ];
+        for (key, expected) in cases {
+            assert_eq!(hotkey_command(key, &map), expected, "{key:?}");
+        }
+    }
 
     #[test]
     fn test_spell_pick_allowed_requires_turn_and_known_spell() {

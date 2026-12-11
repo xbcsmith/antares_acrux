@@ -71,6 +71,7 @@ impl Simulation {
                     &allocation,
                     &PointBuyRules::default(),
                     alignment,
+                    &rules.levels,
                 )
                 .map_err(|e| e.to_string())?;
                 for item in &class.starting_items {

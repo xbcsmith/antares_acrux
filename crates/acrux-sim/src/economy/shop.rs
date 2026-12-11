@@ -316,7 +316,14 @@ impl Simulation {
         let gained = train(
             sheet,
             &mut gold,
-            u64::from(npc.training_fee_base),
+            u64::from(
+                rules
+                    .levels
+                    .system
+                    .leveling
+                    .trainer_base_cost
+                    .unwrap_or(npc.training_fee_base),
+            ),
             class,
             &rules.levels,
             &mut roll,

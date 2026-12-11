@@ -13,7 +13,7 @@ use acrux_domain::conditions::ActiveSpells;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::npc::MerchantState;
 use acrux_domain::party::Character;
-use acrux_domain::progression::{LevelUp, ProgressionMode, award_experience};
+use acrux_domain::progression::{LevelUp, award_experience};
 use acrux_domain::quest::QuestLog;
 use acrux_domain::reputation::{GlobalFlags, ReputationStore};
 use acrux_domain::types::{ContentId, EntityUid};
@@ -262,7 +262,7 @@ impl Simulation {
             if let Ok(gains) = award_experience(
                 sheet,
                 u64::from(share),
-                ProgressionMode::Auto,
+                rules.levels.system.leveling.mode,
                 class,
                 &rules.levels,
                 &mut roll,

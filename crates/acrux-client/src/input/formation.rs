@@ -105,13 +105,13 @@ pub(super) fn party_orders(
     mut commands_out: MessageWriter<SimCommand>,
 ) {
     let controls = &settings.0.controls;
-    if keys.just_pressed(key_code(controls.cycle_formation)) {
+    if keys.just_pressed(key_code(controls.keys.cycle_formation)) {
         commands_out.write(SimCommand(cycle_formation(&session.0)));
     }
-    if keys.just_pressed(key_code(controls.toggle_group)) {
+    if keys.just_pressed(key_code(controls.keys.toggle_group)) {
         commands_out.write(SimCommand(toggle_group(&session.0)));
     }
-    if keys.just_pressed(key_code(controls.toggle_hold)) {
+    if keys.just_pressed(key_code(controls.keys.toggle_hold)) {
         commands_out.write_batch(toggle_hold(&session.0).into_iter().map(SimCommand));
     }
 }

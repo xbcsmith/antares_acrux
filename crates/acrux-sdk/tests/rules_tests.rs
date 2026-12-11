@@ -179,7 +179,7 @@ fn test_package_and_install_round_trip_preserves_campaign() -> Result<(), Box<dy
 fn run_sequence(
     db: &ContentDatabase,
 ) -> Result<(Vec<String>, Simulation), Box<dyn std::error::Error>> {
-    let party = db.party.as_ref().ok_or("party.ron")?;
+    let party = db.party.as_ref().ok_or("characters.ron")?;
     let mut sim = Simulation::new(7);
     sim.set_rules(db.rules.clone());
     sim.spawn_party(party, WorldPos::ZERO, 0.0, &FlatGround)?;

@@ -95,10 +95,12 @@ impl<'a> Validator<'a> {
     /// ```
     #[must_use]
     pub fn validate_config(&self) -> Vec<CampaignValidationError> {
-        validate_config(&self.db.config)
+        let mut findings = validate_config(&self.db.config);
+        findings.extend(crate::validation_session::validate_system_rules(self.db));
+        findings
     }
 
-    /// Validates `data/party.ron`: roster, model references, equipment sockets,
+    /// Validates `data/characters.ron`: roster, model references, equipment sockets,
     /// hit points, portrait colors, and locomotion clips.
     ///
     /// # Examples

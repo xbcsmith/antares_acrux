@@ -86,6 +86,7 @@ impl MarkerStyle {
             Self::Interactable(InteractableKind::Door) => Color::srgb(0.72, 0.46, 0.22),
             Self::Interactable(InteractableKind::Container) => Color::srgb(0.95, 0.62, 0.12),
             Self::Interactable(InteractableKind::GroundItem) => Color::srgb(0.86, 0.45, 0.95),
+            Self::Interactable(InteractableKind::Body) => Color::srgb(0.55, 0.55, 0.55),
         }
     }
 
