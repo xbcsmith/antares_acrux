@@ -295,7 +295,12 @@ static MEMBER: Shape = Shape::Struct(&[
 static MEMBERS: Shape = Shape::List(&MEMBER);
 
 /// `PartyDefinition` (`party.ron`).
-pub static PARTY: Shape = Shape::Struct(&[("starting_gold", &U64), ("members", &MEMBERS)]);
+pub static PARTY: Shape = Shape::Struct(&[
+    ("starting_gold", &U64),
+    ("starting_gems", &U64),
+    ("members", &MEMBERS),
+    ("recruits", &MEMBERS),
+]);
 
 static STRONGHOLD_KIND: Shape = Shape::Choice(&["Keep", "Guildhall", "Bastion"]);
 static STAFF_ROLE: Shape = Shape::Choice(&[

@@ -55,6 +55,7 @@ use crate::Simulation;
 use crate::movement::FlatGround;
 use acrux_domain::dialogue::DialogueAction;
 use acrux_domain::interaction::ActorKind;
+use acrux_domain::scripting::EVENT_FUNCTION;
 use acrux_domain::scripting::{ScriptBindings, ScriptHook};
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
@@ -389,10 +390,10 @@ impl Simulation {
 
     /// Applies dialogue actions in order. Failures become `CommandRejected`.
     ///
-    /// Handled: quests, items, gold, flags, reputation, and `Script`. Left to
-    /// the host UI or other systems, and ignored here: `GrantExperience`,
-    /// `LearnSpell`, `RecruitToParty`, `RecruitToInn`, `TriggerEvent`, and the
-    /// `Open*` screens.
+    /// Handled: quests, items, gold, flags, reputation, approval, experience,
+    /// spells, `Script`, and `TriggerEvent`, which runs `on_event(ctx)` in
+    /// `scripts/<name>.rhai`. Ignored here:
+    /// and the `Open*` screens.
     ///
     /// # Examples
     ///
@@ -408,15 +409,24 @@ impl Simulation {
     pub fn apply_dialogue_actions(&mut self, actions: &[DialogueAction]) -> Vec<GameEvent> {
         let mut events = Vec::new();
         for action in actions {
-            if let DialogueAction::Script {
-                script_id,
-                function,
-            } = action
-            {
-                let work = Work::Action {
-                    script: script_id.clone(),
-                    function: function.clone(),
-                };
+            let call = match action {
+                DialogueAction::Script {
+                    script_id,
+                    function,
+                } => Some((script_id.clone(), function.clone())),
+                DialogueAction::TriggerEvent(name) => match ContentId::new(name.as_str()) {
+                    Ok(script_id) => Some((script_id, EVENT_FUNCTION.to_string())),
+                    Err(error) => {
+                        events.push(crate::simulation::rejected(&format!(
+                            "bad event name '{name}': {error}"
+                        )));
+                        continue;
+                    }
+                },
+                _ => None,
+            };
+            if let Some((script, function)) = call {
+                let work = Work::Action { script, function };
                 let from = events.len();
                 self.dispatch_scripts(vec![work], from, &FlatGround, &mut events);
             } else if let Err(reason) = self.apply_dialogue_action(action, &mut events) {

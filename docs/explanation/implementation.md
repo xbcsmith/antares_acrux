@@ -405,8 +405,8 @@ by `ContentId`, and all runtime instances by `EntityUid`.
 - Skill training (`trainable_skill_ids`) is stored but has no screen or fee.
 - Antares exploration-only spell effects, spell learning from scrolls with class
   gating, and monster spell selection AI were left out.
-- Nothing yet drives `GlobalFlags`, `QuestLog`, or `ReputationStore` through
-  commands; they are stored and saved only.
+- `GlobalFlags`, `QuestLog`, and `ReputationStore` have no commands of their
+  own. Scripts, dialogue, and quest progression drive them.
 - Faction ids and dialogue quest stage indices are not cross-checked.
 
 ---
@@ -497,8 +497,8 @@ by `ContentId`, and all runtime instances by `EntityUid`.
 - Ground decals and the path ribbon are gizmo lines, not textured projected
   decals.
 - Combat keys are fixed in code; only the screen keys are configurable.
-- Buff spells are reported but not applied in combat, a flee attempt is a single
-  roll for the whole party, and spell targeting cannot pick allies.
+- A flee attempt is a single roll for the whole party, and spell targeting
+  cannot pick allies.
 - `phase4_integration.rs` flees and ends turns without asserting that the fight
   ends, and the Phase 2 interactable test now accepts a combat start as reaching
   a monster.
@@ -642,8 +642,7 @@ saved; flags and quests that scripts set persist through the economy state.
   AI profile. `modify_companion_approval` only emits a notice because there is
   no approval system yet.
 - The lever is a Container interaction, because `PropKind` has no lever kind.
-- Dialogue actions `GrantExperience`, `LearnSpell`, `Recruit*`, `TriggerEvent`,
-  and the `Open*` screens are left to the host UI.
+- Dialogue actions `Recruit*` and the `Open*` screens are left to the host UI.
 - `OnPerception` fires for Suspicious and Hostile; the codebase has no "Alerted"
   state. `OnCombatRoundEnd` misses a combatant already removed from the fight.
 - The sim combat hook test reads `data/test_campaign/data`, so changing the
@@ -1035,3 +1034,170 @@ directory. The repository root has a commented example.
 - The 3D preview draws painter's-algorithm flat shading without textures or
   animation, so intersecting geometry can sort wrongly.
 - The preview shows at most 5x5 chunks around a chosen center.
+
+---
+
+## Quest Progression and Player-Initiated Combat
+
+Two gaps against the plan: quest objectives were never recorded, and the party
+could not start a fight.
+
+### Quest progression (`acrux-sim/src/quests.rs`)
+
+`QuestEngine::record` was only ever called by its own tests, so a stage advanced
+only when a script or dialogue forced it. The simulation now feeds it after
+every command:
+
+| Objective       | Source                                                |
+| --------------- | ----------------------------------------------------- |
+| `KillMonsters`  | Queued when a fight ends, whatever its outcome        |
+| `TalkToNpc`     | Interacting with an NPC bound to a definition         |
+| `DeliverItem`   | The same interaction takes carried, unequipped copies |
+| `CollectItems`  | Copies the party carries or wears                     |
+| `CustomFlag`    | The current story flag                                |
+| `ReachLocation` | Living party members while time advances              |
+| `EscortNpc`     | The NPC's position while time advances                |
+
+`GameEvent::Quest` reports `Progressed`, `Advanced`, and `Completed`, and the
+game log shows each one. Stages forced by scripts and dialogue report the same
+events and grant rewards through the same code.
+
+### Attacking a monster (`acrux-sim`)
+
+Interacting with a living monster now starts a `CombatEncounter` at current
+positions. A distant target is approached first, so a click cannot pull a fight
+from across the area. Others join through the usual reinforcement rule. The
+hover tooltip and log say `Attack` instead of `Confront`.
+
+### Verification
+
+- `quests_tests.rs` completes a quest through each non-kill objective, then
+  covers attacking in reach, attacking from a distance, talking to an NPC
+  without starting a fight, and counting the kill.
+- `cargo fmt`, `check`, `clippy -D warnings`, and `cargo test --workspace` pass,
+  the test campaign validates, and both areas pass headless verification.
+- Not checked in a windowed run.
+
+---
+
+## Party Buffs and Progression Rewards
+
+### Buff spells
+
+`ActiveSpells` was filled and counted down but never read, and casting a buff in
+combat did not record it at all. Combat casts now record buffs for party
+members, and the combat view reads them:
+
+| Buff         | Effect                                               |
+| ------------ | ---------------------------------------------------- |
+| `Shield`     | Adds its magnitude to party armor class              |
+| `Blessing`   | Adds its magnitude to party attack rolls             |
+| `Protection` | Adds its magnitude as resistance percentage          |
+| `Light`      | The client carries a lamp on the lead (`light_buff`) |
+
+Buff durations are in game minutes, and the clock does not run during a fight,
+so a buff cannot expire in the middle of one.
+
+### Rewards and dialogue actions
+
+| Reward or action                | Behavior                                    |
+| ------------------------------- | ------------------------------------------- |
+| `Experience`, `GrantExperience` | Split between living members, who level up  |
+| Quest `LearnSpell`              | The lead, else the first member who can     |
+| Dialogue `LearnSpell`           | The lead only, as the schema documents      |
+| `UnlockQuest`                   | Starts the quest, as companion unlocks do   |
+| `TriggerEvent("name")`          | Runs `on_event(ctx)` in `scripts/name.rhai` |
+
+Learning a spell needs a class of the same school. Casting still enforces the
+level. `UnlockQuest` leaves a quest already started or completed alone, and
+reports a rejection if the quest cannot start yet. The validator now flags a
+`TriggerEvent` whose script has no `on_event`.
+
+### Verification
+
+- Tests cover each buff's effect on combat numbers, each reward kind, the
+  dialogue actions, and the new validator finding.
+- `cargo fmt`, `check`, `clippy -D warnings`, and `cargo test --workspace` pass,
+  the test campaign validates, and both areas pass headless verification.
+- The `Light` lamp has no automated test and has not been seen in a window. The
+  test campaign has no `Light` spell.
+
+## Remaining Plan Gaps
+
+A second audit pass against the implementation plan closed the following gaps.
+
+### Equipment and animation
+
+- Authored `equipment` models are now worn items. `Party::attach_sheets` equips
+  the matching item, so starting swords, shields, and helms affect combat
+  numbers, and avatars show whatever a member currently wears.
+- Combat events play one-shot attack, ranged attack, cast, hit, and die clips.
+  `combat_anim.rs` holds the pose so walk and idle syncing cannot overwrite it.
+  A slain monster stays until its death clip ends, and a downed party member
+  stays down until healed. `AttackResolved` gained a `ranged` flag.
+
+### World and roster
+
+- Ground items can be picked up, all or nothing, from their `contents`. A taken
+  item stays gone across area changes and saves.
+- `party.ron` may list `recruits`. `RecruitToParty` and `RecruitToInn` work, inn
+  screens offer "Join" and "Leave here", and lodgers are saved. The roster is
+  capped at 18. The test campaign adds Dagna, sent to Mara's inn from Elder
+  Maren's donation reply.
+- The `OpenInn`, `OpenMerchant`, `OpenTemple`, and `OpenTraining` dialogue
+  actions open their screens.
+
+### Rules, visuals, and housekeeping
+
+- Gem costs are charged. The party carries gems from `starting_gems` and combat
+  loot, in and out of combat.
+- Threat rings, spell templates, and the path preview are flat bands on the
+  ground instead of one-pixel lines.
+- The validator rejects a `TriggerEvent` name that cannot name a script file.
+- Oversized files were split to stay under the 800-line ceiling, the Phase 3
+  plan boxes were ticked, and the README no longer describes grid exploration.
+
+### Not done
+
+- `move_to_waypoint` still moves instantly.
+- `OpenSkillTraining` does nothing because there is no skill training screen.
+- Distance units can only be changed in `config.ron`.
+- `acrux-terrain` is not behind a `gui` feature, because the validator uses it.
+- `cargo audit` passes only with the ignored upstream notices in
+  `.cargo/audit.toml`.
+
+### Verification
+
+- `cargo fmt`, `check`, `clippy -D warnings`, `cargo test --workspace` (925
+  tests), and `cargo audit` pass, the test campaign validates, and both areas
+  pass headless verification.
+- A scripted run in a window covered pickup, dialogue, inn leave and join, a
+  fight, and save and reload. Attack, ranged, hit, and die clips started.
+- The run found the combat turn bar, hotbar, and initiative ribbon hidden behind
+  the portrait strip and status bar. They now sit clear of both.
+- Not seen: the cast clip, spell templates, the path ribbon, mouse input, the
+  stronghold, and the dungeon area.
+
+## Companions Left Behind on Hills
+
+Outdoor steps were checked only against obstacles, so keyboard movement could
+take the lead onto slopes the NavMesh excludes (over 42 degrees). Companions
+path on the mesh and reported "cannot get there".
+`ClientMovementWorld::resolve_step` now refuses a step that lands more than 0.3
+m off the mesh, unless the walker is already off it.
+
+A headless run steering the party in 12 directions had companions left 12 to 17
+m behind in three, and an endless loop in the `landmass` path query in one.
+After the change all 12 keep the party together and none hangs. The loop is in
+the dependency and is only avoided here, not fixed.
+
+## Slain Monsters Standing Up
+
+A monster killed while others still fought played its death clip, then returned
+to its idle stance and looked alive, though it could not be attacked. Only
+downed party members held the death pose, and the monster stays in the
+simulation until the encounter ends. `Simulation::is_down` now covers both, so
+the body stays on the ground until the fight ends and it is removed.
+
+There is no body looting: experience, coin, and items go to the party when the
+fight is won.

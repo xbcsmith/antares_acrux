@@ -117,6 +117,20 @@ pub enum ScreenAction {
         /// Member.
         member: EntityUid,
     },
+    /// Take a character waiting at the inn into the party.
+    JoinFromInn {
+        /// Innkeeper.
+        npc_id: ContentId,
+        /// Character.
+        character_id: ContentId,
+    },
+    /// Leave a party member at the inn.
+    LeaveAtInn {
+        /// Innkeeper.
+        npc_id: ContentId,
+        /// Member.
+        member: EntityUid,
+    },
     /// Pay a trainer to teach a spell.
     LearnSpell {
         /// Trainer.
@@ -479,6 +493,19 @@ impl ScreenState {
             ScreenAction::Train { npc_id, member } => {
                 out.commands
                     .push(economy(EconomyCommand::Train { npc_id, member }));
+            }
+            ScreenAction::JoinFromInn {
+                npc_id,
+                character_id,
+            } => {
+                out.commands.push(economy(EconomyCommand::JoinFromInn {
+                    npc_id,
+                    character_id,
+                }));
+            }
+            ScreenAction::LeaveAtInn { npc_id, member } => {
+                out.commands
+                    .push(economy(EconomyCommand::LeaveAtInn { npc_id, member }));
             }
             ScreenAction::LearnSpell { npc_id, spell_id } => {
                 out.commands.push(economy(EconomyCommand::LearnSpell {

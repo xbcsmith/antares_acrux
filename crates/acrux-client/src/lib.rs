@@ -37,6 +37,7 @@ pub mod banter;
 pub mod camera;
 /// Tactical combat visuals, HUD, and input.
 pub mod combat;
+mod combat_anim;
 /// Dialogue panel, d20 roll overlay, and shot / reverse-shot camera.
 pub mod dialogue;
 /// Door swinging, collision, and navigation mesh exclusion.
@@ -52,6 +53,7 @@ pub mod headless;
 pub mod hud;
 /// Keyboard, mouse, and 3D picking input.
 pub mod input;
+mod light_buff;
 /// Terrain and physics backed movement queries for the simulation.
 pub mod movement_world;
 /// Live navigation queries and area-change tile resets.
@@ -94,6 +96,7 @@ impl Plugin for AcruxPhase2Plugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             party::PartyPlugin,
+            light_buff::plugin,
             camera::DualCameraPlugin,
             input::GameInputPlugin,
             hud::HudPlugin,

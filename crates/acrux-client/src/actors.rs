@@ -5,6 +5,7 @@
 //! animation, and the crowd agents shared by party members and actors.
 
 use crate::area_loader::AreaActorEntity;
+use crate::combat_anim::CombatPose;
 use crate::gltf_avatar::AvatarAnimationState;
 use crate::session::{ClientSettings, GameSession, InteractableEntity, PartyAvatar};
 use acrux_domain::ai::AlertState;
@@ -64,6 +65,7 @@ pub(crate) fn apply_animation(
 }
 
 /// Moves ambient actors to their simulated pose and animates them.
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_actors(
     time: Res<Time>,
     session: Res<GameSession>,
@@ -74,13 +76,14 @@ pub(crate) fn sync_actors(
             &AuthoredIdle,
             &mut Transform,
             &mut AvatarAnimationState,
+            Has<CombatPose>,
         ),
         With<AreaActorEntity>,
     >,
 ) {
     let controls = &settings.0.controls;
     let blend = 1.0 - (-TURN_SMOOTHING * time.delta_secs()).exp();
-    for (interactable, idle, mut transform, mut animation) in &mut actors {
+    for (interactable, idle, mut transform, mut animation, posed) in &mut actors {
         let Some(state) = session.0.actor(interactable.uid) else {
             continue;
         };
@@ -92,6 +95,9 @@ pub(crate) fn sync_actors(
         if transform.translation != position || transform.rotation.angle_between(rotation) > 1e-3 {
             transform.translation = position;
             transform.rotation = rotation;
+        }
+        if posed {
+            continue;
         }
         let standing = state
             .ambient

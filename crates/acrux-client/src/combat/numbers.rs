@@ -92,6 +92,7 @@ fn from_effect(target: EntityUid, effect: &EffectResult) -> Option<FloatingNumbe
 ///     damage: 0,
 ///     cover_bonus: 0,
 ///     elevation_bonus: 0,
+///     ranged: false,
 /// };
 /// assert_eq!(floating_numbers(&miss)[0].kind, NumberKind::Miss);
 /// ```
@@ -171,6 +172,7 @@ mod tests {
             damage: 7,
             cover_bonus: cover,
             elevation_bonus: elevation,
+            ranged: false,
         }
     }
 

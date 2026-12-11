@@ -68,6 +68,13 @@ pub(crate) struct DialogueState {
     npc_defs: BTreeMap<EntityUid, ContentId>,
 }
 
+impl Simulation {
+    /// The `npcs.ron` entry an area actor was bound to.
+    pub(crate) fn npc_definition(&self, uid: EntityUid) -> Option<&ContentId> {
+        self.dialogue.npc_defs.get(&uid)
+    }
+}
+
 fn dialogue_event(event: DialogueEvent) -> GameEvent {
     GameEvent::Dialogue(event)
 }

@@ -16,6 +16,7 @@
 //! simulation: set from the maneuver's profile when it is used, one fewer at
 //! every round start, cleared when an encounter starts or ends.
 
+use super::hud::ABOVE_PORTRAITS_PX;
 use super::{CombatView, TurnBar};
 use crate::hud::HudPanel;
 use crate::input::{PointerProbe, PointerTarget};
@@ -392,7 +393,7 @@ pub(super) fn spawn_hotbar(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             display: Display::None,
-            bottom: Val::Px(84.0),
+            bottom: Val::Px(ABOVE_PORTRAITS_PX + 76.0),
             left: Val::Percent(50.0),
             margin: UiRect::left(Val::Px(-230.0)),
             width: Val::Px(460.0),

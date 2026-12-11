@@ -113,6 +113,7 @@ impl Simulation {
             damage,
             cover_bonus,
             elevation_bonus,
+            ranged: profile.range_m.is_some(),
         });
         if roll.hit {
             self.damage(target, damage, out);
@@ -188,6 +189,7 @@ impl Simulation {
                 damage,
                 cover_bonus: 0,
                 elevation_bonus: 0,
+                ranged: profile.range_m.is_some(),
             });
             self.damage(uid, damage, out);
             self.apply_on_hit(uid, profile, out);

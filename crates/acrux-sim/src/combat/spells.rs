@@ -9,6 +9,7 @@ use super::combatant::SimDice;
 use crate::ai::EYE_HEIGHT_M;
 use crate::movement::MovementWorld;
 use acrux_domain::combat::aoe::{Body, intersects};
+use acrux_domain::conditions::Buff;
 use acrux_domain::feats::Metamagic;
 use acrux_domain::items::consumable_usage::{ConsumableOutcome, ConsumableTarget, use_item};
 use acrux_domain::items::types::ItemType;
@@ -158,8 +159,7 @@ impl Simulation {
                 level: sheet.level,
                 schools: &schools,
                 sp: sheet.sp.current,
-                // Gems are not tracked yet, so they never block a cast.
-                gems: spell.gem_cost,
+                gems: self.party.as_ref().map_or(0, |p| p.gems),
                 unable: view.mods.incapacitated || view.mods.silenced,
                 in_combat: true,
                 outdoors: true,
@@ -170,6 +170,9 @@ impl Simulation {
             return Err("that turn resource is already spent".to_string());
         }
         self.cast_spell_scaled(world, actor, spell, aim, effect_pct, out)?;
+        if let Some(party) = &mut self.party {
+            party.gems = party.gems.saturating_sub(spell.gem_cost);
+        }
         if let Some(party) = &mut self.party
             && let Some(sheet) = party
                 .members_mut()
@@ -444,7 +447,23 @@ impl Simulation {
                         results.push(EffectResult::Resurrected(u32::from(hp)));
                     }
                 }
-                EffectOutcome::Buff { .. } => results.push(EffectResult::Buffed),
+                EffectOutcome::Buff {
+                    kind,
+                    magnitude,
+                    minutes,
+                } => {
+                    // Buffs are shared by the party; monsters have none.
+                    if self.party.as_ref().is_some_and(|p| p.member(uid).is_some()) {
+                        self.economy.active_spells.apply(
+                            kind,
+                            Buff {
+                                magnitude,
+                                remaining_minutes: minutes,
+                            },
+                        );
+                        results.push(EffectResult::Buffed);
+                    }
+                }
                 EffectOutcome::Leap(_) => results.push(EffectResult::Leaped),
             }
         }
@@ -563,6 +582,60 @@ impl Simulation {
             .spend(cost)
             .map_err(|e| e.to_string())?;
         self.push_resources(actor, out);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FlatGround;
+    use acrux_domain::conditions::BuffKind;
+    use acrux_domain::party::PartyDefinition;
+    use acrux_domain::rules::RulesContent;
+    use acrux_domain::types::WorldPos;
+
+    /// Armor class, attack bonus, and fire resistance of a fighter.
+    fn defenses(sim: &Simulation, uid: EntityUid) -> Option<(i32, i32, u8)> {
+        let body = sim.combatant(uid)?;
+        let attack = sim.party_attack(uid)?.attack_bonus;
+        Some((
+            body.armor_class,
+            attack,
+            body.resistances.percent(DamageType::Fire),
+        ))
+    }
+
+    #[test]
+    fn test_apply_outcomes_with_each_buff_changes_combat_numbers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let data =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
+        let cases = [
+            (BuffKind::Shield, (3, 0, 0)),
+            (BuffKind::Blessing, (0, 3, 0)),
+            (BuffKind::Protection(DamageType::Fire), (0, 0, 3)),
+        ];
+        for (kind, (armor, attack, fire)) in cases {
+            let mut sim = Simulation::new(1);
+            sim.set_rules(RulesContent::load_from_dir(&data)?);
+            let def = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+            sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)?;
+            let uid = sim.party().ok_or("party")?.lead_member_uid();
+            let before = defenses(&sim, uid).ok_or("lead")?;
+            let outcome = EffectOutcome::Buff {
+                kind,
+                magnitude: 3,
+                minutes: 10,
+            };
+            sim.apply_outcomes(uid, vec![outcome], 100, &mut Vec::new());
+            let after = defenses(&sim, uid).ok_or("lead")?;
+            assert_eq!(
+                (after.0 - before.0, after.1 - before.1, after.2 - before.2),
+                (armor, attack, fire),
+                "{kind:?}"
+            );
+        }
         Ok(())
     }
 }

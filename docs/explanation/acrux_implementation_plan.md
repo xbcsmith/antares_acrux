@@ -505,13 +505,13 @@ flowchart LR
 > **Rule**: Update each deliverable checkbox below with `(completed)` as it is
 > verified and completed.
 
-- [ ] `bevy_rerecast` + `avian_rerecast` tiled 3D NavMesh generation and door
+- [x] `bevy_rerecast` + `avian_rerecast` tiled 3D NavMesh generation and door
       re-baking (completed)
-- [ ] `bevy_landmass` 3D steering and local crowd avoidance for all actors
+- [x] `bevy_landmass` 3D steering and local crowd avoidance for all actors
       (completed)
-- [ ] Companion formation controller (`Column2x3`, `Wedge`, `Box`, `Spread`) and
+- [x] Companion formation controller (`Column2x3`, `Wedge`, `Box`, `Spread`) and
       group/ungroup toggles (completed)
-- [ ] Monster and NPC `AiBrain` supporting `Wander`, `Patrol`, `Schedule`, and
+- [x] Monster and NPC `AiBrain` supporting `Wander`, `Patrol`, `Schedule`, and
       `Perception` (completed)
 - [x] `docs/explanation/implementation.md` updated for Phase 3 (completed)
 

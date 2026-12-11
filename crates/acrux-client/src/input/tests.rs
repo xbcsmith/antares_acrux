@@ -105,6 +105,8 @@ fn member(id: &str) -> PartyMemberDef {
 
 fn spawn_party(app: &mut App) {
     let definition = PartyDefinition {
+        recruits: Vec::new(),
+        starting_gems: 0,
         starting_gold: 0,
         members: vec![member("a"), member("b")],
     };

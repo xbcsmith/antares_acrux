@@ -29,6 +29,8 @@ pub struct DrawCtx<'a> {
     /// Stock of the merchant being shown, if any.
     pub merchant: Option<&'a MerchantState>,
     /// Contents of the container being shown, if any.
+    /// Characters waiting at inns.
+    pub lodgers: &'a [acrux_protocol::snapshot::Lodger],
     pub container: Option<&'a Inventory>,
     /// The stronghold, when its screen is showing.
     pub stronghold: Option<&'a StrongholdView>,
@@ -78,8 +80,8 @@ pub fn member_bar(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
 }
 
 /// Party gold, shown the same whatever the distance unit.
-pub fn gold_line(ui: &mut egui::Ui, gold: u64) {
-    ui.label(egui::RichText::new(format!("Gold: {gold}")).strong());
+pub fn gold_line(ui: &mut egui::Ui, party: &Party) {
+    ui.label(egui::RichText::new(format!("Gold: {}    Gems: {}", party.gold, party.gems)).strong());
 }
 
 /// A labelled bar such as `HP 12 / 30`.

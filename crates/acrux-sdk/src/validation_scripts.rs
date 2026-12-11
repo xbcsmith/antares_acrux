@@ -7,7 +7,7 @@
 use crate::database::ContentDatabase;
 use crate::validation_error::CampaignValidationError;
 use acrux_domain::dialogue::{DialogueAction, DialogueCondition};
-use acrux_domain::scripting::{HOOK_FUNCTION_ARITY, ScriptBindings};
+use acrux_domain::scripting::{EVENT_FUNCTION, HOOK_FUNCTION_ARITY, ScriptBindings};
 use acrux_domain::types::ContentId;
 use std::collections::BTreeSet;
 
@@ -95,12 +95,19 @@ impl Checker<'_> {
     }
 
     fn action(&mut self, dialogue_id: &ContentId, action: &DialogueAction) {
-        if let DialogueAction::Script {
-            script_id,
-            function,
-        } = action
-        {
-            self.dialogue_call(dialogue_id, script_id, function);
+        match action {
+            DialogueAction::Script {
+                script_id,
+                function,
+            } => self.dialogue_call(dialogue_id, script_id, function),
+            DialogueAction::TriggerEvent(name) => match ContentId::new(name.as_str()) {
+                Ok(script_id) => self.dialogue_call(dialogue_id, &script_id, EVENT_FUNCTION),
+                Err(_) => self.out.push(CampaignValidationError::InvalidEventName {
+                    dialogue_id: dialogue_id.clone(),
+                    name: name.clone(),
+                }),
+            },
+            _ => {}
         }
     }
 }

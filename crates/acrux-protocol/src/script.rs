@@ -11,6 +11,19 @@ use acrux_domain::scripting::ScriptHook;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use serde::{Deserialize, Serialize};
 
+/// A townsperson's service screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServiceKind {
+    /// Rest and lodging.
+    Inn,
+    /// Buying and selling.
+    Merchant,
+    /// Healing and cures.
+    Temple,
+    /// Level training.
+    Training,
+}
+
 /// Something a script did or a failure it hit.
 ///
 /// # Examples
@@ -54,6 +67,13 @@ pub enum ScriptNotice {
         area_id: ContentId,
         /// Arrival waypoint in that area, if named.
         waypoint: Option<String>,
+    },
+    /// A conversation asked for a townsperson's services.
+    ServiceRequested {
+        /// NPC definition.
+        npc_id: ContentId,
+        /// Which screen.
+        service: ServiceKind,
     },
     /// A script changed a companion's approval.
     ///

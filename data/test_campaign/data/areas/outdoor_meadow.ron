@@ -443,6 +443,7 @@
             id: "dropped_helm",
             name: "Dented Helm",
             kind: GroundItem,
+            contents: ["steel_helm"],
             model_id: "steel_helm",
             position: ((-3.5, 2.5, -2.0)),
             yaw_deg: 20.0,

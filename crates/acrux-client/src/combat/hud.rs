@@ -93,6 +93,11 @@ fn set_text(text: &mut Mut<Text>, value: &str) {
     }
 }
 
+/// Clears the exploration status bar along the top edge.
+const BELOW_STATUS_BAR_PX: f32 = 52.0;
+/// Clears the party portrait strip along the bottom edge.
+pub(super) const ABOVE_PORTRAITS_PX: f32 = 150.0;
+
 fn panel_node(node: Node) -> (HudPanel, Node, BackgroundColor) {
     (
         HudPanel,
@@ -112,7 +117,7 @@ pub(super) fn spawn_combat_hud(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             display: Display::None,
-            top: Val::Px(8.0),
+            top: Val::Px(BELOW_STATUS_BAR_PX),
             width: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
             ..default()
@@ -124,7 +129,7 @@ pub(super) fn spawn_combat_hud(mut commands: Commands) {
             TurnBarRoot,
             panel_node(Node {
                 display: Display::None,
-                bottom: Val::Px(8.0),
+                bottom: Val::Px(ABOVE_PORTRAITS_PX),
                 left: Val::Percent(50.0),
                 margin: UiRect::left(Val::Px(-230.0)),
                 width: Val::Px(460.0),

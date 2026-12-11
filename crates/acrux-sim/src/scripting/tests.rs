@@ -639,10 +639,12 @@ fn test_script_condition_with_various_scripts_fails_closed() {
 
 #[test]
 fn test_apply_dialogue_actions_with_mixed_actions_applies_or_rejects() {
-    let mut fx = Fx::new(1, "probe", &[("effects", EFFECTS)]);
+    let ping = r#"fn on_event(ctx) { ctx.set_flag("pinged", true); }"#;
+    let mut fx = Fx::new(1, "probe", &[("effects", EFFECTS), ("ping", ping)]);
     fx.door(false, "gate");
     fx.actor(ActorKind::Npc, "guard");
     let actions = [
+        DialogueAction::TriggerEvent("ping".to_string()),
         DialogueAction::SetFlag {
             flag: "met".to_string(),
             value: true,
@@ -656,7 +658,7 @@ fn test_apply_dialogue_actions_with_mixed_actions_applies_or_rejects() {
         },
     ];
     let events = fx.sim.apply_dialogue_actions(&actions);
-    assert!(fx.flag("met") && fx.flag("done"));
+    assert!(fx.flag("met") && fx.flag("done") && fx.flag("pinged"));
     assert_eq!(fx.sim.party().map(|p| p.gold), Some(22));
     let rejections = events
         .iter()

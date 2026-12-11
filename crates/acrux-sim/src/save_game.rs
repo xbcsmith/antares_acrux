@@ -256,6 +256,7 @@ impl Simulation {
             combat: self.economy.combat_save.clone(),
             companions: self.economy.companions.clone(),
             stronghold: self.stronghold.clone(),
+            lodgers: self.lodgers.clone(),
         }
     }
 
@@ -306,6 +307,7 @@ impl Simulation {
         self.economy.companions = snapshot.companions;
         self.economy.banter_clock = 0.0;
         self.stronghold = snapshot.stronghold;
+        self.lodgers = snapshot.lodgers;
         self.siege_attackers.clear();
         self.found_stronghold();
         self.steer = [0.0; 2];

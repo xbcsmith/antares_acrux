@@ -251,7 +251,7 @@ pub enum QuestReward {
         /// Count.
         quantity: u32,
     },
-    /// Starts being offered.
+    /// Starts another quest.
     UnlockQuest(ContentId),
     /// Sets a story flag.
     SetFlag {

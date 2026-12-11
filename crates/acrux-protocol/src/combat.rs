@@ -297,6 +297,8 @@ pub enum CombatEvent {
         cover_bonus: i32,
         /// Attack bonus from elevation.
         elevation_bonus: i32,
+        /// Whether the attack was made at range.
+        ranged: bool,
     },
     /// A feat maneuver was used. The attack itself follows as
     /// `AttackResolved`.
