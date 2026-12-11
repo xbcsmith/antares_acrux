@@ -3,6 +3,8 @@
 
 //! Party avatar spawning, the simulation bridge, and transform/animation sync.
 
+mod visuals;
+
 use crate::actors::{
     AuthoredIdle, TURN_SMOOTHING, apply_animation, gait_animation, sync_actors, sync_crowd_agents,
 };
@@ -10,6 +12,7 @@ use crate::area_loader::{
     ActiveCampaign, AreaActorEntity, AreaEntity, AreaInteractableEntity, AreaWaypointEntity,
     spawn_area_actor,
 };
+use crate::combat_anim::{CombatPose, expire_combat_poses, start_combat_poses};
 use crate::doors::{DoorPanel, apply_door_events, set_door_open};
 use crate::event_log::log_event;
 use crate::gltf_avatar::{
@@ -37,6 +40,7 @@ use acrux_terrain::TerrainSampler;
 use avian3d::prelude::{CollisionLayers, LayerMask};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use visuals::{remove_defeated_monsters, sync_equipment_models};
 
 /// Frames to wait for floor colliders before spawning the party anyway.
 const MAX_PHYSICS_WAIT_FRAMES: u32 = 30;
@@ -306,6 +310,15 @@ fn setup_area_session(
         .map(|a| &a.id)
         .collect();
 
+    // Nor are items the party has already picked up.
+    let taken: Vec<&ContentId> = area
+        .interactables
+        .iter()
+        .filter(|d| d.kind == PropKind::GroundItem)
+        .filter(|d| session.0.is_defeated(&format!("{}/{}", area.id, d.id)))
+        .map(|d| &d.id)
+        .collect();
+
     let default_radius = campaign.database.config.controls.interaction_radius_m;
     let mut register = |entity: Entity,
                         name: &str,
@@ -360,6 +373,10 @@ fn setup_area_session(
     let mut scripted_props: Vec<(EntityUid, &InteractableDef)> = Vec::new();
     for (entity, prop, transform) in &props {
         if let Some(def) = area.interactables.iter().find(|d| d.id == prop.def_id) {
+            if taken.contains(&&def.id) {
+                buried.push(entity);
+                continue;
+            }
             let uid = register(
                 entity,
                 &def.name,
@@ -382,6 +399,15 @@ fn setup_area_session(
 
     for entity in buried {
         commands.entity(entity).try_despawn();
+    }
+
+    for (uid, def) in &scripted_props {
+        if def.kind == PropKind::GroundItem {
+            let key = format!("{}/{}", area.id, def.id);
+            session
+                .0
+                .register_ground_item(*uid, key, def.contents.clone());
+        }
     }
 
     // The simulation wants doors, then actors, then markers.
@@ -584,6 +610,7 @@ fn apply_script_notices(
             }
             ScriptNotice::Bark { .. }
             | ScriptNotice::CompanionApprovalChanged { .. }
+            | ScriptNotice::ServiceRequested { .. }
             | ScriptNotice::Failed { .. } => {}
         }
     }
@@ -612,6 +639,7 @@ fn run_simulation(
     });
 }
 
+#[allow(clippy::type_complexity)]
 fn sync_avatars(
     time: Res<Time>,
     session: Res<GameSession>,
@@ -624,6 +652,7 @@ fn sync_avatars(
         &mut Transform,
         &mut AvatarAnimationState,
         Option<&mut InteractingTimer>,
+        Has<CombatPose>,
     )>,
 ) {
     let Some(party) = session.0.party() else {
@@ -641,7 +670,7 @@ fn sync_avatars(
         .collect();
     let blend = 1.0 - (-TURN_SMOOTHING * time.delta_secs()).exp();
 
-    for (entity, avatar, mut transform, mut animation, timer) in &mut avatars {
+    for (entity, avatar, mut transform, mut animation, timer, posed) in &mut avatars {
         let Some(member) = members.get(&avatar.uid) else {
             continue;
         };
@@ -650,6 +679,9 @@ fn sync_avatars(
             .rotation
             .slerp(Quat::from_rotation_y(member.yaw_rad), blend);
 
+        if posed {
+            continue;
+        }
         if interacting.contains(&avatar.uid) {
             commands
                 .entity(entity)
@@ -695,21 +727,6 @@ fn spawn_terrain_anchor(mut commands: Commands) {
     commands.spawn((TerrainFocus, Transform::default()));
 }
 
-/// Removes the bodies of monsters the simulation no longer knows, whether they
-/// fell in a fight or a script took them away.
-fn remove_defeated_monsters(
-    mut commands: Commands,
-    session: Res<GameSession>,
-    visuals: Query<(Entity, &InteractableEntity), With<AreaActorEntity>>,
-) {
-    for (entity, visual) in &visuals {
-        if visual.kind == InteractableKind::Monster && session.0.interactable(visual.uid).is_none()
-        {
-            commands.entity(entity).try_despawn();
-        }
-    }
-}
-
 /// Spawns party avatars and runs the authoritative simulation.
 ///
 /// Add after [`crate::AcruxPhase1Plugin`].
@@ -733,8 +750,15 @@ impl Plugin for PartyPlugin {
                         apply_door_events,
                         sync_world_focus,
                         remove_defeated_monsters,
+                        sync_equipment_models,
                     )
                         .in_set(AcruxSet::Sync),
+                    start_combat_poses
+                        .before(sync_avatars)
+                        .before(sync_actors)
+                        .before(remove_defeated_monsters)
+                        .in_set(AcruxSet::Sync),
+                    expire_combat_poses.in_set(AcruxSet::Sync),
                 ),
             );
     }

@@ -16,6 +16,9 @@ use std::collections::BTreeMap;
 /// Number of parameters every hook entry point takes: `(ctx, event)`.
 pub const HOOK_FUNCTION_ARITY: usize = 2;
 
+/// Function a dialogue `TriggerEvent` runs, taking only the script context.
+pub const EVENT_FUNCTION: &str = "on_event";
+
 /// A Neverwinter Nights style lifecycle event a script can answer.
 ///
 /// # Examples

@@ -51,6 +51,8 @@ fn definition(count: usize) -> PartyDefinition {
         })
         .collect();
     PartyDefinition {
+        recruits: Vec::new(),
+        starting_gems: 0,
         starting_gold: 75,
         members,
     }

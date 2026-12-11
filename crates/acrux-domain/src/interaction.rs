@@ -38,7 +38,7 @@ impl InteractableKind {
     pub const fn verb(self) -> &'static str {
         match self {
             Self::Npc => "Talk to",
-            Self::Monster => "Confront",
+            Self::Monster => "Attack",
             Self::Door | Self::Container => "Open",
             Self::GroundItem => "Pick up",
         }

@@ -35,7 +35,7 @@ type Case = (
 
 #[test]
 fn test_validate_scripts_with_broken_bindings_reports_expected_finding() {
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "syntax error",
             &[("bad", "fn on_area_enter(ctx, event) {")],
@@ -85,6 +85,17 @@ fn test_validate_scripts_with_broken_bindings_reports_expected_finding() {
             None,
             Some(dialogue("lib", "check")),
             |e| matches!(e, E::MissingDialogueFunction { function, .. } if function == "check"),
+        ),
+        (
+            "dialogue event without a handler",
+            &[("lib", "fn other(ctx) { true }")],
+            None,
+            Some(
+                r#"[(id: "t", speaker: "T", root: 0, nodes: { 0: (text: "hi",
+                    actions: [TriggerEvent("lib")]) })]"#
+                    .to_string(),
+            ),
+            |e| matches!(e, E::MissingDialogueFunction { function, .. } if function == "on_event"),
         ),
     ];
 

@@ -145,6 +145,39 @@ pub fn project_onto_ground(points: &[Vec3], ground: impl Fn(f32, f32) -> f32) ->
         .collect()
 }
 
+/// Triangles of a flat band `width_m` wide that follows `points` over the
+/// ground, two vertices per point.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::combat::decal::band_vertices;
+/// use bevy::math::Vec3;
+///
+/// let (positions, indices) = band_vertices(&[Vec3::ZERO, Vec3::X], 0.2);
+/// assert_eq!((positions.len(), indices.len()), (4, 6));
+/// ```
+#[must_use]
+pub fn band_vertices(points: &[Vec3], width_m: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    let mut positions = Vec::with_capacity(points.len() * 2);
+    for (i, point) in points.iter().enumerate() {
+        let before = points[i.saturating_sub(1)];
+        let after = points[(i + 1).min(points.len() - 1)];
+        let along = Vec3::new(after.x - before.x, 0.0, after.z - before.z).normalize_or_zero();
+        let side = Vec3::new(-along.z, 0.0, along.x) * (width_m * 0.5);
+        positions.push((*point + side).to_array());
+        positions.push((*point - side).to_array());
+    }
+    let segments = u32::try_from(points.len().saturating_sub(1)).unwrap_or(0);
+    let indices = (0..segments)
+        .flat_map(|s| {
+            let base = s * 2;
+            [base, base + 1, base + 2, base + 2, base + 1, base + 3]
+        })
+        .collect();
+    (positions, indices)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +192,16 @@ mod tests {
             z1 = z1.max(p.z);
         }
         (x0, x1, z0, z1)
+    }
+
+    #[test]
+    fn test_band_vertices_with_straight_path_is_as_wide_as_asked() {
+        let (positions, indices) = band_vertices(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0], 0.5);
+        assert_eq!((positions.len(), indices.len()), (6, 12));
+        for pair in positions.chunks(2) {
+            assert!((pair[0][2] - pair[1][2]).abs() - 0.5 < 1e-5, "{pair:?}");
+            assert!((pair[0][2] - pair[1][2]).abs() > 0.49, "{pair:?}");
+        }
     }
 
     #[test]

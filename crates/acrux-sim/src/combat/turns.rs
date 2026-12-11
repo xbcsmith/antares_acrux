@@ -8,6 +8,7 @@ use super::attack::in_range;
 use super::combatant::{AttackProfile, SimDice};
 use super::{Encounter, Participant, Simulation};
 use crate::movement::MovementWorld;
+use crate::simulation::rejected;
 use acrux_domain::ai::AlertState;
 use acrux_domain::combat::math::{roll_initiative, sort_initiative};
 use acrux_domain::combat::turn::{TurnResources, movement_budget_m};
@@ -103,11 +104,31 @@ impl Simulation {
         Ok(())
     }
 
-    fn monster_alive(&self, uid: EntityUid) -> bool {
+    pub(crate) fn monster_alive(&self, uid: EntityUid) -> bool {
         self.combat
             .monsters
             .get(&uid)
             .is_some_and(|r| !r.dead && r.hp > 0)
+    }
+
+    /// Starts the fight the party asked for by attacking a monster.
+    pub(crate) fn start_ordered_attack(
+        &mut self,
+        world: &dyn MovementWorld,
+        events: &mut Vec<GameEvent>,
+    ) {
+        let Some(target) = self.ordered_attack.take() else {
+            return;
+        };
+        // Perception may have started the same fight earlier in this step.
+        if self.combat_active() {
+            return;
+        }
+        let mut out = Vec::new();
+        match self.cmd_start(world, &[target], &mut out) {
+            Ok(()) => self.finish_combat_events(out, events),
+            Err(reason) => events.push(rejected(&reason)),
+        }
     }
 
     /// Detects the start of combat from hostile monsters during exploration.

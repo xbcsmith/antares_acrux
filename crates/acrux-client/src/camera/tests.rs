@@ -62,6 +62,8 @@ fn spawn_lead(app: &mut App, at: Vec3) {
         panic!("valid id");
     };
     let definition = PartyDefinition {
+        recruits: Vec::new(),
+        starting_gems: 0,
         starting_gold: 0,
         members: vec![PartyMemberDef {
             id: id.clone(),

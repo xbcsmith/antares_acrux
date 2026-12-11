@@ -9,7 +9,33 @@ use acrux_domain::types::EntityUid;
 use acrux_protocol::GameEvent;
 use acrux_protocol::companion::CompanionEvent;
 use acrux_protocol::dialogue::DialogueEvent;
+use acrux_protocol::quest::QuestNotice;
 use acrux_protocol::script::ScriptNotice;
+
+/// Describes quest progress using the quest's authored titles.
+fn quest_line(session: &GameSession, notice: &QuestNotice) -> String {
+    let quest_id = match notice {
+        QuestNotice::Started { quest_id }
+        | QuestNotice::Progressed { quest_id, .. }
+        | QuestNotice::Advanced { quest_id, .. }
+        | QuestNotice::Completed { quest_id } => quest_id,
+    };
+    let quest = session.0.rules().quests.get(quest_id);
+    let name = quest.map_or(quest_id.as_str(), |q| q.name.as_str());
+    match notice {
+        QuestNotice::Started { .. } => format!("New quest: {name}."),
+        QuestNotice::Progressed {
+            count, required, ..
+        } => format!("{name}: {count} of {required}."),
+        QuestNotice::Advanced { stage, .. } => {
+            let step = quest
+                .and_then(|q| q.stages.get(*stage))
+                .map_or("next step", |s| s.name.as_str());
+            format!("{name}: {step}.")
+        }
+        QuestNotice::Completed { .. } => format!("Quest completed: {name}."),
+    }
+}
 
 /// Appends the line describing `event`, if it is worth telling the player.
 pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEvent) {
@@ -98,6 +124,7 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
             }
             ScriptNotice::ActorSpawned { .. }
             | ScriptNotice::ActorDespawned { .. }
+            | ScriptNotice::ServiceRequested { .. }
             | ScriptNotice::AreaTransitionRequested { .. } => return,
         },
         GameEvent::Dialogue(event) => match event {
@@ -127,6 +154,7 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
             return;
         }
         GameEvent::Companion(_) => return,
+        GameEvent::Quest(notice) => quest_line(session, notice),
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::MoveOrdered { .. }

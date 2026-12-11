@@ -397,6 +397,14 @@ pub enum CampaignValidationError {
         /// Missing script identifier.
         script_id: ContentId,
     },
+    /// A `TriggerEvent` name that cannot name a script file, so nothing runs.
+    #[error("Dialogue '{dialogue_id}' triggers '{name}', which is not a valid script name")]
+    InvalidEventName {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Authored event name.
+        name: String,
+    },
     /// A dialogue script condition or action names a function the script lacks.
     #[error(
         "Dialogue '{dialogue_id}' calls '{function}' in script '{script_id}', \
@@ -514,6 +522,7 @@ impl CampaignValidationError {
             | Self::UnknownScriptReference { .. }
             | Self::MissingHookFunction { .. }
             | Self::UnknownDialogueScript { .. }
+            | Self::InvalidEventName { .. }
             | Self::MissingDialogueFunction { .. }
             | Self::DuplicateCompanionCharacter { .. }
             | Self::InvalidStrongholdPrerequisite { .. } => Severity::Error,

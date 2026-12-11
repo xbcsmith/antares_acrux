@@ -126,6 +126,7 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
         | GameEvent::Economy(_)
         | GameEvent::Save(_)
         | GameEvent::Companion(_)
+        | GameEvent::Quest(_)
         | GameEvent::Dialogue(_)
         | GameEvent::Build(_)
         | GameEvent::Stronghold(_)

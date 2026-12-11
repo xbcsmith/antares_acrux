@@ -21,6 +21,17 @@
             2: (
                 text: "You are generous.",
                 actions: [ChangeReputation(faction: "town_guard", change: 5)],
+                choices: [
+                    (
+                        text: "Have Dagna wait for us at Mara's inn.",
+                        conditions: [Flag(flag: "dagna_sent", value: false)],
+                        actions: [
+                            RecruitToInn(character_id: "dagna", innkeeper_id: "innkeeper_mara"),
+                            SetFlag(flag: "dagna_sent", value: true),
+                        ],
+                    ),
+                    (text: "Farewell."),
+                ],
             ),
             3: (
                 text: "Then the old seal is broken at last. Take this for your trouble.",

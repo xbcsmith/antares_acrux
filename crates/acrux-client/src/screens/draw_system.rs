@@ -161,7 +161,7 @@ pub fn draw_rest(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
 
 /// Draws the pause menu with the save slot list. `slot_name` is the text box.
 pub fn draw_pause(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, slot_name: &mut String) {
-    gold_line(ui, ctx.party.gold);
+    gold_line(ui, ctx.party);
     let rows = slot_rows(ctx.state.slots.clone());
     ui.heading("Save game");
     if ctx.in_combat {

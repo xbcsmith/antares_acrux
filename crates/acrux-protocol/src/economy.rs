@@ -133,6 +133,20 @@ pub enum EconomyCommand {
         /// Trainer NPC who teaches it.
         npc_id: ContentId,
     },
+    /// Take a character waiting at an innkeeper's into the party.
+    JoinFromInn {
+        /// Innkeeper.
+        npc_id: ContentId,
+        /// Character.
+        character_id: ContentId,
+    },
+    /// Leave a party member at an innkeeper's.
+    LeaveAtInn {
+        /// Innkeeper.
+        npc_id: ContentId,
+        /// Party member.
+        member: EntityUid,
+    },
     /// Rest in the field, eating party food.
     Rest {
         /// How long.
@@ -286,6 +300,12 @@ pub enum EconomyEvent {
         conditions: Vec<ActiveCondition>,
     },
     /// A member gained a level.
+    /// The party earned experience from a quest or conversation.
+    ExperienceGained {
+        /// Total before it is split between the members.
+        amount: u32,
+    },
+    /// A member reached a new level.
     LeveledUp {
         /// Member.
         member: EntityUid,
@@ -322,6 +342,13 @@ pub enum EconomyEvent {
         caster: EntityUid,
         /// Spell.
         spell_id: ContentId,
+    },
+    /// A character joined or left the travelling party.
+    RosterChanged {
+        /// Display name.
+        name: String,
+        /// `true` when joining.
+        joined: bool,
     },
     /// The party rested.
     Rested {

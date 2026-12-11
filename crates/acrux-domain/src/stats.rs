@@ -233,6 +233,33 @@ pub struct Resistances {
 }
 
 impl Resistances {
+    /// Raises the current resistance against `damage` for as long as this copy
+    /// is used. Physical damage cannot be resisted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::stats::{DamageType, Resistances};
+    ///
+    /// let mut resistances = Resistances::default();
+    /// resistances.boost(DamageType::Fire, 20);
+    /// assert_eq!(resistances.percent(DamageType::Fire), 20);
+    /// ```
+    pub fn boost(&mut self, damage: DamageType, amount: u8) {
+        let pair = match damage {
+            DamageType::Physical => return,
+            DamageType::Magic => &mut self.magic,
+            DamageType::Fire => &mut self.fire,
+            DamageType::Cold => &mut self.cold,
+            DamageType::Electricity => &mut self.electricity,
+            DamageType::Acid => &mut self.acid,
+            DamageType::Fear => &mut self.fear,
+            DamageType::Poison => &mut self.poison,
+            DamageType::Psychic => &mut self.psychic,
+        };
+        pair.current = pair.current.saturating_add(amount);
+    }
+
     /// Current resistance percentage against `damage`, capped at `100`.
     #[must_use]
     pub fn percent(&self, damage: DamageType) -> u8 {

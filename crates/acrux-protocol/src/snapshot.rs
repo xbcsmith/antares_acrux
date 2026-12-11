@@ -114,4 +114,16 @@ pub struct GameSnapshot {
     /// older saves.
     #[serde(default)]
     pub stronghold: acrux_domain::stronghold::StrongholdState,
+    /// Characters waiting at inns. Absent in older saves.
+    #[serde(default)]
+    pub lodgers: Vec<Lodger>,
+}
+
+/// A character waiting at an inn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lodger {
+    /// Innkeeper they wait with.
+    pub innkeeper_id: ContentId,
+    /// The character, as they left.
+    pub member: acrux_domain::party::Character,
 }

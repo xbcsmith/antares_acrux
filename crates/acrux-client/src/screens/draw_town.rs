@@ -9,6 +9,7 @@ use super::routing::{NpcRole, npc_roles};
 use super::state::{MerchantTab, ScreenAction};
 use super::view_town::{member_choices, merchant_view, service_rows, training_rows, tutor_rows};
 use acrux_domain::npc::NpcDefinition;
+use acrux_domain::party::MAX_PARTY_SIZE;
 use acrux_domain::types::ContentId;
 use bevy_egui::egui;
 
@@ -40,7 +41,11 @@ pub fn draw_npc(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc_id: &ContentId, role: 
     role_tabs(ui, ctx, npc, role);
     match role {
         NpcRole::Merchant => draw_merchant(ui, ctx, npc),
-        NpcRole::Inn | NpcRole::Temple => draw_services(ui, ctx, npc, role),
+        NpcRole::Inn => {
+            draw_services(ui, ctx, npc, role);
+            draw_lodging(ui, ctx, npc);
+        }
+        NpcRole::Temple => draw_services(ui, ctx, npc, role),
         NpcRole::Training => draw_training(ui, ctx, npc),
     }
     notice_line(ui, ctx);
@@ -48,7 +53,7 @@ pub fn draw_npc(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc_id: &ContentId, role: 
 
 fn draw_merchant(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition) {
     member_bar(ui, ctx);
-    gold_line(ui, ctx.party.gold);
+    gold_line(ui, ctx.party);
     let Some(buyer) = ctx.party.member(ctx.member()) else {
         return;
     };
@@ -115,7 +120,7 @@ fn draw_merchant(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition) {
 }
 
 fn draw_services(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition, role: NpcRole) {
-    gold_line(ui, ctx.party.gold);
+    gold_line(ui, ctx.party);
     ui.label(match role {
         NpcRole::Inn => "Choose a service for the party.",
         _ => "Choose a service, then who receives it.",
@@ -161,8 +166,48 @@ fn draw_services(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition, role
     }
 }
 
+/// Who waits at this inn, and who may stay behind.
+fn draw_lodging(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition) {
+    ui.separator();
+    ui.strong("Companions");
+    for lodger in ctx.lodgers.iter().filter(|l| l.innkeeper_id == npc.id) {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} waits here", lodger.member.name));
+            let full = ctx.party.members().len() >= MAX_PARTY_SIZE;
+            let gate = if full {
+                Err("The party is full")
+            } else {
+                Ok(())
+            };
+            if gated_button(ui, "Join", gate) {
+                ctx.act(ScreenAction::JoinFromInn {
+                    npc_id: npc.id.clone(),
+                    character_id: lodger.member.id.clone(),
+                });
+            }
+        });
+    }
+    for member in ctx.party.members() {
+        ui.horizontal(|ui| {
+            ui.label(&member.name);
+            let alone = ctx.party.members().len() <= 1;
+            let gate = if alone {
+                Err("Someone must travel")
+            } else {
+                Ok(())
+            };
+            if gated_button(ui, "Leave here", gate) {
+                ctx.act(ScreenAction::LeaveAtInn {
+                    npc_id: npc.id.clone(),
+                    member: member.uid,
+                });
+            }
+        });
+    }
+}
+
 fn draw_training(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, npc: &NpcDefinition) {
-    gold_line(ui, ctx.party.gold);
+    gold_line(ui, ctx.party);
     ui.strong("Training");
     for row in training_rows(npc, ctx.party, ctx.rules) {
         ui.horizontal(|ui| {

@@ -9,10 +9,9 @@ use acrux_domain::combat::loot::LootDrop;
 use acrux_domain::combat::math::roll_initiative;
 use acrux_domain::combat::turn::TurnResources;
 use acrux_domain::conditions::end_combat;
-use acrux_domain::progression::{ProgressionMode, award_experience};
+use acrux_domain::quest::QuestEvent;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::combat::{CombatEvent, CombatOutcome, CombatSummary};
-use rand::RngExt;
 
 impl Simulation {
     /// Ends the encounter when one side is gone. Returns whether it ended.
@@ -57,6 +56,11 @@ impl Simulation {
             self.reward(&dead, &mut summary);
         }
         for uid in dead {
+            if let Some(monster) = self.combat.monsters.get(&uid) {
+                self.quest_events.push(QuestEvent::MonsterKilled {
+                    monster_id: monster.monster_id.clone(),
+                });
+            }
             self.remember_defeat(uid);
             self.combat.monsters.remove(&uid);
             self.actors.retain(|a| a.uid != uid);
@@ -91,46 +95,18 @@ impl Simulation {
         summary.experience = total.experience;
         summary.gold = total.gold;
         summary.items.clone_from(&total.items);
-        let rules = self.rules.clone();
+        if let Some(party) = self.party.as_mut() {
+            party.gold = party.gold.saturating_add(u64::from(total.gold));
+            party.gems = party.gems.saturating_add(total.gems);
+        }
+        summary.level_ups = self
+            .award_party_experience(total.experience)
+            .into_iter()
+            .map(|(uid, gain)| (uid, gain.level))
+            .collect();
         let Some(party) = self.party.as_mut() else {
             return;
         };
-        party.gold = party.gold.saturating_add(u64::from(total.gold));
-        let living: Vec<EntityUid> = party
-            .members()
-            .iter()
-            .filter(|m| m.hp > 0 && m.sheet.is_some())
-            .map(|m| m.uid)
-            .collect();
-        let share = total.experience / u32::try_from(living.len().max(1)).unwrap_or(1);
-        for member in party.members_mut() {
-            if !living.contains(&member.uid) {
-                continue;
-            }
-            let Some(sheet) = member.sheet.as_mut() else {
-                continue;
-            };
-            let Some(class) = rules.classes.get(&sheet.class_id) else {
-                continue;
-            };
-            let rng = &mut self.rng;
-            let mut roll = |sides: u8| -> u8 {
-                u8::try_from(rng.random_range(1..=u32::from(sides.max(1)))).unwrap_or(1)
-            };
-            if let Ok(gains) = award_experience(
-                sheet,
-                u64::from(share),
-                ProgressionMode::Auto,
-                class,
-                &rules.levels,
-                &mut roll,
-            ) && let Some(last) = gains.last()
-            {
-                summary.level_ups.push((member.uid, last.level));
-            }
-            member.max_hp = u32::from(sheet.hp.base);
-            member.hp = u32::from(sheet.hp.current);
-        }
         for item in &total.items {
             let placed = party.members_mut().iter_mut().any(|m| {
                 m.sheet

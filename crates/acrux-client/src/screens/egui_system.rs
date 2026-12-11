@@ -90,6 +90,7 @@ pub fn draw_screens(
                 },
                 stronghold: keep.as_ref(),
                 stronghold_key: &keep_key,
+                lodgers: session.0.lodgers(),
                 actions: RefCell::new(Vec::new()),
             };
             let mut open = true;

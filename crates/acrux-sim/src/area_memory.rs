@@ -7,8 +7,10 @@
 //! Entity uids do not survive an area change or a save, so the host names each
 //! authored actor and door with a stable key.
 
+use crate::simulation::rejected;
 use crate::{DoorState, Simulation};
-use acrux_domain::types::EntityUid;
+use acrux_domain::types::{ContentId, EntityUid};
+use acrux_protocol::GameEvent;
 use acrux_protocol::snapshot::SavedDoor;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct AreaMemory {
     defeated: BTreeSet<String>,
     doors: BTreeMap<String, SavedDoor>,
+    /// Items lying in the current area, with their keys.
+    ground_items: BTreeMap<EntityUid, (String, Vec<ContentId>)>,
     /// Keys of the actors and doors in the current area.
     actor_keys: BTreeMap<EntityUid, String>,
     door_keys: BTreeMap<EntityUid, String>,
@@ -90,6 +94,51 @@ impl Simulation {
         state
     }
 
+    /// Names an item lying in the area, so that picking it up grants `items`
+    /// and is remembered. [`Self::is_defeated`] is `true` for `key` once taken.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::types::EntityUid;
+    /// use acrux_sim::Simulation;
+    ///
+    /// let mut sim = Simulation::new(1);
+    /// sim.register_ground_item(EntityUid::new(), "meadow/helm", Vec::new());
+    /// assert!(!sim.is_defeated("meadow/helm"));
+    /// ```
+    pub fn register_ground_item(
+        &mut self,
+        uid: EntityUid,
+        key: impl Into<String>,
+        items: Vec<ContentId>,
+    ) {
+        self.memory.ground_items.insert(uid, (key.into(), items));
+    }
+
+    /// Moves a ground item into the party packs, all of it or none of it.
+    pub(crate) fn pick_up(&mut self, uid: EntityUid, events: &mut Vec<GameEvent>) {
+        let Some((key, items)) = self.memory.ground_items.get(&uid).cloned() else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        let before = self.party.clone();
+        let mut given = Vec::new();
+        for item in &items {
+            if let Err(reason) = self.give_items(item, 1, &mut given) {
+                self.party = before;
+                events.push(rejected(&reason));
+                return;
+            }
+        }
+        events.append(&mut given);
+        self.memory.ground_items.remove(&uid);
+        self.memory.defeated.insert(key);
+        self.interactables.remove(&uid);
+    }
+
     pub(crate) fn remember_defeat(&mut self, uid: EntityUid) {
         if let Some(key) = self.memory.actor_keys.get(&uid) {
             self.memory.defeated.insert(key.clone());
@@ -120,6 +169,7 @@ impl Simulation {
         self.memory.doors = self.saved_doors();
         self.memory.actor_keys.clear();
         self.memory.door_keys.clear();
+        self.memory.ground_items.clear();
     }
 
     /// Replaces what is remembered with a save. The live ids are dropped, so
@@ -153,6 +203,29 @@ mod tests {
         });
         let state = sim.register_area_door(uid, "crypt/gate", DoorState::default());
         (uid, state)
+    }
+
+    #[test]
+    fn test_pick_up_ground_item_takes_all_or_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let data =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
+        let party = acrux_domain::party::PartyDefinition::load_from_file(&data.join("party.ron"))?;
+        for (item, taken) in [("steel_helm", true), ("no_such_item", false)] {
+            let mut sim = Simulation::new(1);
+            sim.set_rules(acrux_domain::rules::RulesContent::load_from_dir(&data)?);
+            sim.spawn_party(&party, WorldPos::ZERO, 0.0, &crate::FlatGround)?;
+            let uid = sim.register_interactable(SimInteractable {
+                name: "Dented Helm".to_string(),
+                kind: InteractableKind::GroundItem,
+                position: WorldPos::ZERO,
+                radius_m: 2.0,
+            });
+            sim.register_ground_item(uid, "meadow/helm", vec![ContentId::new(item)?]);
+            sim.step(acrux_protocol::GameCommand::Interact { target_uid: uid });
+            assert_eq!(sim.is_defeated("meadow/helm"), taken, "{item}");
+            assert_eq!(sim.interactable(uid).is_none(), taken, "{item}");
+        }
+        Ok(())
     }
 
     #[test]

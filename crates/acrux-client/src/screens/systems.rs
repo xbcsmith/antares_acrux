@@ -12,6 +12,7 @@ use super::state::ScreenState;
 use super::stronghold_feedback::describe_stronghold_event;
 use crate::area_loader::{ActiveCampaign, AreaActorEntity, AreaInteractableEntity};
 use crate::party::PartySpawnState;
+use crate::screens::NpcRole;
 use crate::session::{
     ClientSettings, GameLog, GameSession, InteractableEntity, SimCommand, SimEvent, UiPointerState,
     key_code,
@@ -20,6 +21,7 @@ use acrux_domain::interaction::PropKind;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
+use acrux_protocol::script::{ScriptNotice, ServiceKind};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,12 +101,26 @@ pub fn open_from_interactions(
     mut commands_out: MessageWriter<SimCommand>,
 ) {
     for SimEvent(event) in events.read() {
-        let GameEvent::Interacted { target_uid, .. } = event else {
-            continue;
-        };
         if session.0.combat_active() {
             continue;
         }
+        // A conversation can ask for a service screen outright.
+        if let GameEvent::Script(ScriptNotice::ServiceRequested { npc_id, service }) = event {
+            let role = match service {
+                ServiceKind::Inn => NpcRole::Inn,
+                ServiceKind::Merchant => NpcRole::Merchant,
+                ServiceKind::Temple => NpcRole::Temple,
+                ServiceKind::Training => NpcRole::Training,
+            };
+            let npc_id = npc_id.clone();
+            for command in state.open(Screen::Npc { npc_id, role }) {
+                commands_out.write(SimCommand(command));
+            }
+            continue;
+        }
+        let GameEvent::Interacted { target_uid, .. } = event else {
+            continue;
+        };
         let screen = if let Some(npc) = targets
             .npcs
             .get(target_uid)

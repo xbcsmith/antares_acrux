@@ -351,6 +351,10 @@ impl Simulation {
             events.push(rejected("someone is standing in the doorway"));
             return;
         }
+        // Reaching a living monster is an attack on it.
+        if target.kind == InteractableKind::Monster && self.monster_alive(target_uid) {
+            self.ordered_attack = Some(target_uid);
+        }
         if let Some(actor) = self.actors.iter_mut().find(|a| a.uid == target_uid) {
             actor.hold_for_interaction(lead_pos);
         }
@@ -366,6 +370,9 @@ impl Simulation {
                 target_uid,
                 open: state.open,
             });
+        }
+        if target.kind == InteractableKind::GroundItem {
+            self.pick_up(target_uid, events);
         }
     }
 }

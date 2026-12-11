@@ -15,6 +15,8 @@ use bevy::prelude::*;
 pub const MAX_STEP_HEIGHT_M: f32 = 0.45;
 const BODY_RADIUS_M: f32 = 0.3;
 const CHEST_HEIGHT_M: f32 = 0.9;
+/// How far past the navigation mesh edge a step may land.
+const NAV_EDGE_TOLERANCE_M: f32 = 0.3;
 
 /// Navigation mesh and crowd steering answers, as the client sees them.
 ///
@@ -103,6 +105,17 @@ impl ClientMovementWorld<'_, '_, '_> {
             )
             .is_some()
     }
+
+    /// Whether `point` is on the navigation mesh, or the mesh has nothing to
+    /// say about it.
+    fn on_nav(&self, point: WorldPos) -> bool {
+        self.nav.is_none_or(|nav| {
+            !nav.covers(point)
+                || nav
+                    .project(point)
+                    .is_some_and(|p| p.distance_xz(point) <= NAV_EDGE_TOLERANCE_M)
+        })
+    }
 }
 
 impl MovementWorld for ClientMovementWorld<'_, '_, '_> {
@@ -115,7 +128,10 @@ impl MovementWorld for ClientMovementWorld<'_, '_, '_> {
         if self.is_obstructed(start, Vec3::new(to_x, start.y, to_z)) {
             return None;
         }
-        Some(WorldPos::from_xyz(to_x, y, to_z))
+        let next = WorldPos::from_xyz(to_x, y, to_z);
+        // Companions path on the mesh, so nobody may walk where it does not
+        // go. Someone already off it is free to walk back.
+        (self.on_nav(next) || !self.on_nav(from)).then_some(next)
     }
 
     fn navigation_ready(&self) -> bool {
@@ -196,6 +212,25 @@ mod tests {
         }
         fn steering(&self, _uid: EntityUid) -> Option<[f32; 3]> {
             None
+        }
+    }
+
+    #[test]
+    fn test_resolve_step_with_navigation_stays_on_the_mesh() {
+        let world = ClientMovementWorld {
+            sampler: None,
+            spatial: None,
+            nav: Some(&HalfBaked),
+        };
+        // (from x, to x, allowed): the mesh ends at 5 and is baked up to 10.
+        for (from, to, allowed) in [
+            (4.0, 4.5, true),
+            (4.9, 5.5, false),
+            (7.0, 8.0, true),
+            (11.0, 12.0, true),
+        ] {
+            let step = world.resolve_step(WorldPos::from_xyz(from, 0.0, 0.0), to, 0.0);
+            assert_eq!(step.is_some(), allowed, "{from} -> {to}");
         }
     }
 

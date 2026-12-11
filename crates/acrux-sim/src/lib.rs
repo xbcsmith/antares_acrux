@@ -19,6 +19,8 @@ mod economy;
 mod interact;
 mod movement;
 mod orders;
+mod quests;
+mod recruiting;
 mod route;
 mod save_game;
 mod scripting;

@@ -8,6 +8,8 @@
 
 use crate::character::CharacterSheet;
 use crate::conditions::ActiveCondition;
+use crate::inventory::{EquipSlot, InventorySlot};
+use crate::items::{ItemDatabase, slot_for};
 use crate::rules::RulesContent;
 use crate::stats::Stats;
 use crate::types::{ContentId, EntityUid, WorldPos};
@@ -71,8 +73,14 @@ pub struct PartyDefinition {
     /// Shared party gold.
     #[serde(default)]
     pub starting_gold: u64,
+    /// Shared party gems at the start.
+    #[serde(default)]
+    pub starting_gems: u32,
     /// `1..=6` members; the first is the initial Lead Character.
     pub members: Vec<PartyMemberDef>,
+    /// Companions who are not travelling yet; dialogue recruits them.
+    #[serde(default)]
+    pub recruits: Vec<PartyMemberDef>,
 }
 
 /// Errors produced when loading or manipulating a party.
@@ -131,7 +139,7 @@ impl PartyDefinition {
     /// ```
     /// use acrux_domain::party::{PartyDefinition, PartyError};
     ///
-    /// let empty = PartyDefinition { starting_gold: 0, members: Vec::new() };
+    /// let empty = PartyDefinition { starting_gold: 0, starting_gems: 0, members: Vec::new(), recruits: Vec::new() };
     /// assert!(matches!(empty.validate(), Err(PartyError::InvalidSize(0))));
     /// ```
     pub fn validate(&self) -> Result<(), PartyError> {
@@ -139,7 +147,7 @@ impl PartyDefinition {
             return Err(PartyError::InvalidSize(self.members.len()));
         }
         let mut seen = BTreeSet::new();
-        for member in &self.members {
+        for member in self.members.iter().chain(&self.recruits) {
             if !seen.insert(&member.id) {
                 return Err(PartyError::DuplicateMember(member.id.clone()));
             }
@@ -213,6 +221,9 @@ pub struct Party {
     lead_member_uid: EntityUid,
     /// Shared party gold.
     pub gold: u64,
+    /// Shared party gems, spent by the stronger spells.
+    #[serde(default)]
+    pub gems: u32,
 }
 
 impl Character {
@@ -223,6 +234,32 @@ impl Character {
         if let Some(sheet) = self.sheet.as_mut() {
             sheet.hp.current = u16::try_from(self.hp).unwrap_or(u16::MAX);
         }
+    }
+
+    /// Models to show on this member, keyed by socket name.
+    ///
+    /// With a sheet, worn items decide the hands, head, and chest. Authored
+    /// models that no item provides are cosmetic and always stay.
+    #[must_use]
+    pub fn visible_equipment(&self, items: &ItemDatabase) -> BTreeMap<String, ContentId> {
+        let mut shown = self.equipment.clone();
+        let Some(sheet) = &self.sheet else {
+            return shown;
+        };
+        shown.retain(|_, model| !items.iter().any(|i| i.model_id.as_ref() == Some(model)));
+        for (slot, worn) in sheet.equipment.iter() {
+            let socket = match slot {
+                EquipSlot::Weapon => "hand_r",
+                EquipSlot::Shield => "hand_l",
+                EquipSlot::Helmet => "head",
+                EquipSlot::Armor => "chest",
+                EquipSlot::Boots | EquipSlot::Accessory1 | EquipSlot::Accessory2 => continue,
+            };
+            if let Some(model) = items.get(&worn.item_id).and_then(|i| i.model_id.clone()) {
+                shown.insert(socket.to_string(), model);
+            }
+        }
+        shown
     }
 }
 
@@ -277,6 +314,29 @@ impl Party {
                 }
             }
             sheet.known_spells.extend(def.known_spells.iter().cloned());
+            // Gear the member is authored to be seen with is really worn, so
+            // that taking it off changes both the numbers and the model.
+            for model_id in def.equipment.values() {
+                let Some(item) = rules
+                    .items
+                    .iter()
+                    .find(|i| i.model_id.as_ref() == Some(model_id))
+                else {
+                    continue;
+                };
+                if let Some(slot) = slot_for(item, &sheet.equipment)
+                    && sheet.equipment.get(slot).is_none()
+                {
+                    let item_id = item.id.clone();
+                    sheet.equipment.put(
+                        slot,
+                        InventorySlot {
+                            item_id,
+                            charges: 0,
+                        },
+                    );
+                }
+            }
             member.max_hp = u32::from(sheet.hp.base).max(def.max_hp);
             sheet.hp = crate::stats::AttributePair16::new(
                 u16::try_from(member.max_hp).unwrap_or(u16::MAX),
@@ -339,6 +399,7 @@ impl Party {
             members,
             lead_member_uid,
             gold: definition.starting_gold,
+            gems: definition.starting_gems,
         })
     }
 
@@ -646,6 +707,8 @@ mod tests {
             })
             .collect();
         PartyDefinition {
+            recruits: Vec::new(),
+            starting_gems: 0,
             starting_gold: 50,
             members,
         }
@@ -695,5 +758,25 @@ mod tests {
         party.cycle_lead();
         assert_eq!(party.lead_slot(), 0, "cycling wraps past the last slot");
         assert_eq!(party.gold, 50);
+    }
+
+    #[test]
+    fn test_visible_equipment_follows_worn_items() -> Result<(), Box<dyn std::error::Error>> {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
+        let rules = RulesContent::load_from_dir(&data)?;
+        let definition = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+        let mut party = Party::spawn(&definition, WorldPos::ZERO, 0.0)?;
+        party.attach_sheets(&definition, &rules)?;
+        let roland = &mut party.members_mut()[0];
+        let shown = |member: &Character| {
+            let models = member.visible_equipment(&rules.items);
+            models.get("hand_r").map(ToString::to_string)
+        };
+        // The authored sword starts out worn, not merely drawn.
+        assert_eq!(shown(roland).as_deref(), Some("iron_longsword"));
+        let sheet = roland.sheet.as_mut().ok_or("sheet")?;
+        assert!(sheet.equipment.take(EquipSlot::Weapon).is_some());
+        assert_eq!(shown(roland), None);
+        Ok(())
     }
 }

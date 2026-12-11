@@ -7,7 +7,7 @@
 use super::{MonsterRuntime, Simulation};
 use acrux_domain::combat::dice::DiceRoller;
 use acrux_domain::combat::monster::MonsterAttack;
-use acrux_domain::conditions::{ActiveCondition, ConditionModifiers};
+use acrux_domain::conditions::{ActiveCondition, BuffKind, ConditionModifiers};
 use acrux_domain::feats::ManeuverKind;
 use acrux_domain::items::equipment_validation::{armor_class_bonus, equipped_weapon};
 use acrux_domain::stats::{Attribute, DamageType, Resistances};
@@ -126,6 +126,12 @@ impl Simulation {
                     armor_class += ManeuverKind::DefensiveStance.profile().ac_bonus;
                 }
             }
+            armor_class += self.buff_bonus(BuffKind::Shield);
+            for (kind, buff) in self.economy.active_spells.iter() {
+                if let BuffKind::Protection(damage) = kind {
+                    resistances.boost(*damage, buff.magnitude);
+                }
+            }
             let speed_shift = mods.attributes.get(&Attribute::Speed).copied().unwrap_or(0);
             return Some(Combatant {
                 uid,
@@ -179,7 +185,10 @@ impl Simulation {
                 name: "Strike".to_string(),
                 damage: DiceRoll::new(1, 6, 0),
                 damage_bonus: 0,
-                attack_bonus: 2 + mods.attack + self.stronghold_party_bonus().0,
+                attack_bonus: 2
+                    + mods.attack
+                    + self.stronghold_party_bonus().0
+                    + self.buff_bonus(BuffKind::Blessing),
                 damage_type: DamageType::Physical,
                 reach_m: STANDARD_REACH_M,
                 range_m: None,
@@ -208,7 +217,8 @@ impl Simulation {
             + mods.attack
             + passive.attack
             + stance
-            + self.stronghold_party_bonus().0;
+            + self.stronghold_party_bonus().0
+            + self.buff_bonus(BuffKind::Blessing);
         let mut profile = match weapon {
             Some((item, data)) => AttackProfile {
                 name: item.name.clone(),
@@ -239,6 +249,11 @@ impl Simulation {
         };
         profile.damage_bonus += passive.damage;
         Some(profile)
+    }
+
+    /// Strength of a running party buff.
+    fn buff_bonus(&self, kind: BuffKind) -> i32 {
+        i32::from(self.economy.active_spells.magnitude(kind))
     }
 
     /// Initiative bonus from the feats of a party member; zero for others.
@@ -327,6 +342,21 @@ impl Simulation {
             .monsters
             .get_mut(&uid)
             .map(|r| &mut r.conditions)
+    }
+
+    /// Whether `uid` is a combatant at zero hit points: a party member who is
+    /// down, or a monster killed in a fight that has not ended yet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use acrux_domain::types::EntityUid;
+    /// # use acrux_sim::Simulation;
+    /// assert!(!Simulation::new(1).is_down(EntityUid::new()));
+    /// ```
+    #[must_use]
+    pub fn is_down(&self, uid: EntityUid) -> bool {
+        self.combatant(uid).is_some_and(|c| !c.alive())
     }
 
     /// Subtracts hit points and reports the new total plus whether this killed.

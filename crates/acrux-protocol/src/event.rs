@@ -135,6 +135,8 @@ pub enum GameEvent {
     Script(crate::script::ScriptNotice),
     /// A companion approval, quest, banter, or camp scene event.
     Companion(crate::companion::CompanionEvent),
+    /// Quest log progress.
+    Quest(crate::quest::QuestNotice),
     /// A character creation, feat, or multiclass event (Phase 6).
     Build(crate::build::BuildEvent),
     /// A stronghold event (Phase 7).

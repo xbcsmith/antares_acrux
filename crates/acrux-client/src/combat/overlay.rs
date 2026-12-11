@@ -3,7 +3,7 @@
 
 //! Movement preview, path ribbon, threat rings, and spell templates.
 
-use super::decal::{aoe_outline, project_onto_ground, ring_points};
+use super::decal::{aoe_outline, band_vertices, project_onto_ground, ring_points};
 use super::ribbon::{DANGER_COLOR, distance_label, opportunity_marker, ribbon_style};
 use super::spline::catmull_rom;
 use super::{CombatPreview, CombatView, Targeting};
@@ -11,6 +11,9 @@ use crate::input::{PointerProbe, PointerTarget};
 use crate::navigation::HostWorld;
 use crate::session::{ClientSettings, GameSession, MainCamera, UiPointerState};
 use acrux_domain::types::WorldPos;
+use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 const SPLINE_SAMPLES: usize = 6;
@@ -20,6 +23,8 @@ const THREAT_COLOR: Color = Color::srgba(0.92, 0.25, 0.22, 0.85);
 const ALLY_RING_COLOR: Color = Color::srgba(0.35, 0.55, 0.95, 0.35);
 const TEMPLATE_COLOR: Color = Color::srgb(1.0, 0.55, 0.15);
 const RANGE_COLOR: Color = Color::srgba(0.45, 0.85, 0.95, 0.6);
+const RING_WIDTH_M: f32 = 0.08;
+const RIBBON_WIDTH_M: f32 = 0.28;
 
 /// Marker on the distance label that follows the ribbon end.
 #[derive(Component, Debug, Clone, Copy)]
@@ -127,11 +132,80 @@ pub(super) fn update_preview_label(
     }
 }
 
+/// One draped line to be drawn as a flat band.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Band {
+    points: Vec<Vec3>,
+    color: Color,
+    width_m: f32,
+}
+
+/// The bands on screen and the meshes showing them.
+#[derive(Default)]
+pub(super) struct BandCache {
+    bands: Vec<Band>,
+    entities: Vec<Entity>,
+}
+
+/// Mesh and material stores, absent in apps that do not render.
+#[derive(SystemParam)]
+pub(super) struct BandAssets<'w> {
+    meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+}
+
+/// Replaces the band meshes when what should be shown has changed.
+fn show_bands(
+    commands: &mut Commands,
+    assets: &mut BandAssets,
+    cache: &mut BandCache,
+    bands: Vec<Band>,
+) {
+    if cache.bands == bands {
+        return;
+    }
+    let (Some(meshes), Some(materials)) = (assets.meshes.as_mut(), assets.materials.as_mut())
+    else {
+        return;
+    };
+    for entity in cache.entities.drain(..) {
+        commands.entity(entity).try_despawn();
+    }
+    for band in &bands {
+        let (positions, indices) = band_vertices(&band.points, band.width_m);
+        let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(Indices::U32(indices));
+        let material = StandardMaterial {
+            base_color: band.color,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        };
+        let spawned = commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(materials.add(material)),
+            bevy::picking::Pickable::IGNORE,
+        ));
+        cache.entities.push(spawned.id());
+    }
+    cache.bands = bands;
+}
+
 /// Draws threat rings, the path ribbon with Opportunity Attack markers, and
 /// the spell template or range under the cursor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_overlays(
     mut gizmos: Gizmos,
+    mut commands: Commands,
+    mut assets: BandAssets,
+    mut cache: Local<BandCache>,
     view: Res<CombatView>,
     session: Res<GameSession>,
     preview: Res<CombatPreview>,
@@ -140,8 +214,10 @@ pub(super) fn draw_overlays(
     host: HostWorld,
 ) {
     if !view.active {
+        show_bands(&mut commands, &mut assets, &mut cache, Vec::new());
         return;
     }
+    let mut bands = Vec::new();
     let rings = session.0.threat_rings();
     host.with_world(|world| {
         let drape = |points: &[Vec3]| {
@@ -156,7 +232,11 @@ pub(super) fn draw_overlays(
             };
             let party = view.order.iter().any(|e| e.uid == *uid && e.is_party);
             let ring = drape(&ring_points(to_vec(at), *reach, RING_SEGMENTS));
-            gizmos.linestrip(ring, if party { ALLY_RING_COLOR } else { THREAT_COLOR });
+            bands.push(Band {
+                points: ring,
+                color: if party { ALLY_RING_COLOR } else { THREAT_COLOR },
+                width_m: RING_WIDTH_M,
+            });
         }
         if let Some(found) = &preview.preview
             && found.path.len() >= 2
@@ -164,7 +244,11 @@ pub(super) fn draw_overlays(
             let style = ribbon_style(found.needs_dash, found.reaches_target);
             let control: Vec<Vec3> = found.path.iter().map(|p| to_vec(*p)).collect();
             let smooth = drape(&catmull_rom(&control, SPLINE_SAMPLES));
-            gizmos.linestrip(smooth.iter().copied(), rgb(style.color));
+            bands.push(Band {
+                points: smooth.clone(),
+                color: rgb(style.color),
+                width_m: RIBBON_WIDTH_M,
+            });
             if let Some(end) = smooth.last() {
                 let color = if style.truncated {
                     rgb(DANGER_COLOR)
@@ -211,19 +295,25 @@ pub(super) fn draw_overlays(
             && let Some(origin) = session.0.combatant_position(caster)
         {
             let origin = to_vec(origin);
-            gizmos.linestrip(
-                drape(&ring_points(origin, *range_m, RING_SEGMENTS * 2)),
-                RANGE_COLOR,
-            );
+            bands.push(Band {
+                points: drape(&ring_points(origin, *range_m, RING_SEGMENTS * 2)),
+                color: RANGE_COLOR,
+                width_m: RING_WIDTH_M,
+            });
             let aim = match probe.0 {
                 PointerTarget::Ground(p) => Some(p),
                 _ => None,
             };
             if let (Some(shape), Some(aim)) = (*shape, aim) {
                 for outline in aoe_outline(shape, origin, aim) {
-                    gizmos.linestrip(drape(&outline), TEMPLATE_COLOR);
+                    bands.push(Band {
+                        points: drape(&outline),
+                        color: TEMPLATE_COLOR,
+                        width_m: RING_WIDTH_M * 2.0,
+                    });
                 }
             }
         }
     });
+    show_bands(&mut commands, &mut assets, &mut cache, bands);
 }

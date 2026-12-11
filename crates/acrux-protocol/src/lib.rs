@@ -10,6 +10,7 @@ pub mod companion;
 pub mod dialogue;
 pub mod economy;
 mod event;
+pub mod quest;
 pub mod save;
 pub mod script;
 pub mod snapshot;

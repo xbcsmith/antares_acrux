@@ -14,7 +14,7 @@ use bevy_egui::egui;
 /// Draws the inventory screen for the acting member.
 pub fn draw_inventory(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
     member_bar(ui, ctx);
-    gold_line(ui, ctx.party.gold);
+    gold_line(ui, ctx.party);
     if ctx.in_combat {
         ui.label("In combat: using an item costs the current turn's action.");
     }

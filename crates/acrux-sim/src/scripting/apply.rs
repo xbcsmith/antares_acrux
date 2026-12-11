@@ -13,17 +13,31 @@ use crate::movement::MovementWorld;
 use acrux_domain::ai::AiProfile;
 use acrux_domain::dialogue::DialogueAction;
 use acrux_domain::interaction::ActorKind;
-use acrux_domain::quest::{QuestEngine, QuestReward, QuestUpdate};
+use acrux_domain::quest::QuestEngine;
 use acrux_domain::scripting::ScriptHook;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use acrux_protocol::combat::CombatEvent;
 use acrux_protocol::economy::EconomyEvent;
+use acrux_protocol::script::ServiceKind;
 use acrux_protocol::{GameEvent, ScriptNotice};
 use acrux_script::ScriptCommand;
 use uuid::Uuid;
 
 fn notice(notice: ScriptNotice) -> GameEvent {
     GameEvent::Script(notice)
+}
+
+/// Asks the host to open `npc`'s service screen.
+fn request(
+    events: &mut Vec<GameEvent>,
+    npc: &ContentId,
+    service: ServiceKind,
+) -> Result<(), String> {
+    events.push(notice(ScriptNotice::ServiceRequested {
+        npc_id: npc.clone(),
+        service,
+    }));
+    Ok(())
 }
 
 impl Simulation {
@@ -97,38 +111,14 @@ impl Simulation {
         let update = QuestEngine::new(&self.rules.quests)
             .complete_stage(&mut self.economy.quest_log, quest, stage)
             .map_err(|e| e.to_string())?;
-        let QuestUpdate::Completed { rewards, .. } = update else {
-            return Ok(());
-        };
-        let mut first_error = None;
-        for reward in rewards {
-            let result = match reward {
-                QuestReward::Gold(n) => self.give_gold(u64::from(n), events),
-                QuestReward::Item { item_id, quantity } => {
-                    self.give_items(&item_id, quantity, events)
-                }
-                QuestReward::SetFlag { flag, value } => {
-                    self.economy.flags.set(&flag, value);
-                    Ok(())
-                }
-                QuestReward::Reputation { faction, change } => {
-                    self.economy.reputation.change(&faction, change);
-                    Ok(())
-                }
-                // Experience, spell lessons, and quest unlocks have no
-                // simulation-side home yet; the host applies them.
-                QuestReward::Experience(_)
-                | QuestReward::LearnSpell(_)
-                | QuestReward::UnlockQuest(_) => Ok(()),
-            };
-            if let Err(error) = result {
-                first_error.get_or_insert(error);
-            }
-        }
-        first_error.map_or(Ok(()), Err)
+        self.apply_quest_update(update, events)
     }
 
-    fn give_gold(&mut self, amount: u64, events: &mut Vec<GameEvent>) -> Result<(), String> {
+    pub(crate) fn give_gold(
+        &mut self,
+        amount: u64,
+        events: &mut Vec<GameEvent>,
+    ) -> Result<(), String> {
         let party = self.party.as_mut().ok_or("there is no party")?;
         party.gold = party.gold.saturating_add(amount);
         events.push(GameEvent::Economy(EconomyEvent::GoldChanged {
@@ -149,7 +139,7 @@ impl Simulation {
         Ok(())
     }
 
-    fn give_items(
+    pub(crate) fn give_items(
         &mut self,
         item: &ContentId,
         quantity: u32,
@@ -184,7 +174,7 @@ impl Simulation {
         result
     }
 
-    fn take_items(
+    pub(crate) fn take_items(
         &mut self,
         item: &ContentId,
         quantity: u32,
@@ -486,7 +476,8 @@ impl Simulation {
         }
     }
 
-    /// Applies one dialogue action. `Script` actions are run by the caller.
+    /// Applies one dialogue action. `Script` and `TriggerEvent` actions are run
+    /// by the caller.
     pub(crate) fn apply_dialogue_action(
         &mut self,
         action: &DialogueAction,
@@ -521,16 +512,19 @@ impl Simulation {
                 Ok(())
             }
             DialogueAction::Script { .. }
-            | DialogueAction::GrantExperience(_)
-            | DialogueAction::LearnSpell(_)
-            | DialogueAction::RecruitToParty(_)
-            | DialogueAction::RecruitToInn { .. }
-            | DialogueAction::OpenInn(_)
-            | DialogueAction::OpenMerchant(_)
-            | DialogueAction::OpenTemple(_)
-            | DialogueAction::OpenTraining(_)
             | DialogueAction::OpenSkillTraining(_)
             | DialogueAction::TriggerEvent(_) => Ok(()),
+            DialogueAction::RecruitToParty(id) => self.recruit(id, events),
+            DialogueAction::RecruitToInn {
+                character_id,
+                innkeeper_id,
+            } => self.send_to_inn(character_id, innkeeper_id),
+            DialogueAction::OpenInn(npc) => request(events, npc, ServiceKind::Inn),
+            DialogueAction::OpenMerchant(npc) => request(events, npc, ServiceKind::Merchant),
+            DialogueAction::OpenTemple(npc) => request(events, npc, ServiceKind::Temple),
+            DialogueAction::OpenTraining(npc) => request(events, npc, ServiceKind::Training),
+            DialogueAction::GrantExperience(amount) => self.give_experience(*amount, events),
+            DialogueAction::LearnSpell(spell) => self.teach_spell(spell, true, events),
         }
     }
 }

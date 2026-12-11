@@ -13,11 +13,13 @@ use acrux_domain::conditions::ActiveSpells;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::npc::MerchantState;
 use acrux_domain::party::Character;
+use acrux_domain::progression::{LevelUp, ProgressionMode, award_experience};
 use acrux_domain::quest::QuestLog;
 use acrux_domain::reputation::{GlobalFlags, ReputationStore};
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
 use acrux_protocol::economy::{EconomyCommand, EconomyEvent};
+use rand::RngExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -146,6 +148,21 @@ impl Simulation {
         }
     }
 
+    /// Runs a roster move and keeps its economy events.
+    fn roster_change(
+        &mut self,
+        out: &mut Vec<EconomyEvent>,
+        change: impl FnOnce(&mut Self, &mut Vec<GameEvent>) -> Result<(), String>,
+    ) -> Outcome {
+        let mut events = Vec::new();
+        change(self, &mut events).map_err(Refusal)?;
+        out.extend(events.into_iter().filter_map(|e| match e {
+            GameEvent::Economy(event) => Some(event),
+            _ => None,
+        }));
+        Ok(())
+    }
+
     fn run_economy(&mut self, command: EconomyCommand, out: &mut Vec<EconomyEvent>) -> Outcome {
         use EconomyCommand as C;
         match command {
@@ -200,6 +217,15 @@ impl Simulation {
                 spell_id,
                 npc_id,
             } => self.learn_spell(member, &spell_id, &npc_id, out),
+            C::JoinFromInn {
+                npc_id,
+                character_id,
+            } => self.roster_change(out, |sim, events| {
+                sim.join_from_inn(&npc_id, &character_id, events)
+            }),
+            C::LeaveAtInn { npc_id, member } => {
+                self.roster_change(out, |sim, events| sim.leave_at_inn(&npc_id, member, events))
+            }
             C::Rest { duration } => self.rest_in_field(duration, out),
             C::CastSpell {
                 caster,
@@ -207,6 +233,136 @@ impl Simulation {
                 target,
             } => self.cast_spell(caster, &spell_id, target, out),
         }
+    }
+
+    /// Splits `total` experience between the living members and levels up
+    /// whoever has earned it. Returns each member's last level gained.
+    pub(crate) fn award_party_experience(&mut self, total: u32) -> Vec<(EntityUid, LevelUp)> {
+        let rules = std::sync::Arc::clone(&self.rules);
+        let Some(party) = self.party.as_mut() else {
+            return Vec::new();
+        };
+        let earns = |m: &Character| m.hp > 0 && m.sheet.is_some();
+        let living = party.members().iter().filter(|m| earns(m)).count();
+        let share = total / u32::try_from(living.max(1)).unwrap_or(1);
+        let mut leveled = Vec::new();
+        for member in party.members_mut() {
+            if !earns(member) {
+                continue;
+            }
+            let uid = member.uid;
+            let Some(sheet) = member.sheet.as_mut() else {
+                continue;
+            };
+            let Some(class) = rules.classes.get(&sheet.class_id) else {
+                continue;
+            };
+            let rng = &mut self.rng;
+            let mut roll = |sides: u8| rng.random_range(1..=sides.max(1));
+            if let Ok(gains) = award_experience(
+                sheet,
+                u64::from(share),
+                ProgressionMode::Auto,
+                class,
+                &rules.levels,
+                &mut roll,
+            ) && let Some(last) = gains.last()
+            {
+                leveled.push((uid, *last));
+            }
+            sync_hp(member);
+        }
+        leveled
+    }
+
+    /// Grants experience from a quest or conversation and reports it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if nobody in the party can gain experience.
+    pub(crate) fn give_experience(
+        &mut self,
+        amount: u32,
+        events: &mut Vec<GameEvent>,
+    ) -> Result<(), String> {
+        let can_earn = self
+            .party
+            .iter()
+            .flat_map(|p| p.members())
+            .any(|m| m.hp > 0 && m.sheet.is_some());
+        if !can_earn {
+            return Err("nobody in the party can gain experience".to_string());
+        }
+        events.push(GameEvent::Economy(EconomyEvent::ExperienceGained {
+            amount,
+        }));
+        for (uid, gain) in self.award_party_experience(amount) {
+            events.push(GameEvent::Economy(EconomyEvent::LeveledUp {
+                member: uid,
+                level: gain.level,
+                hp_gained: gain.hp_gained,
+                sp_gained: gain.sp_gained,
+            }));
+            if let Some(member) = self.party.as_ref().and_then(|p| p.member(uid)) {
+                events.push(GameEvent::Economy(vitals_event(member)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Teaches a spell as a reward: to the lead if their class can learn it,
+    /// otherwise, unless `lead_only`, to the first member whose class can.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the spell is unknown or nobody eligible exists.
+    pub(crate) fn teach_spell(
+        &mut self,
+        spell_id: &ContentId,
+        lead_only: bool,
+        events: &mut Vec<GameEvent>,
+    ) -> Result<(), String> {
+        let rules = std::sync::Arc::clone(&self.rules);
+        let spell = rules
+            .spells
+            .get(spell_id)
+            .ok_or_else(|| format!("unknown spell '{spell_id}'"))?;
+        let party = self.party.as_mut().ok_or("there is no party")?;
+        let lead = party.lead_member_uid();
+        let can_learn = |m: &Character| {
+            m.hp > 0
+                && m.sheet.as_ref().is_some_and(|sheet| {
+                    rules
+                        .classes
+                        .get(&sheet.class_id)
+                        .and_then(|c| c.caster.as_ref())
+                        .and_then(|c| rest::school_of(c.school.as_str()))
+                        == Some(spell.school)
+                })
+        };
+        let mut students: Vec<&mut Character> = party
+            .members_mut()
+            .iter_mut()
+            .filter(|m| (!lead_only || m.uid == lead) && can_learn(m))
+            .collect();
+        if students.is_empty() {
+            return Err(format!("nobody can learn {}", spell.name));
+        }
+        // The lead goes first; everyone else keeps party order.
+        students.sort_by_key(|m| m.uid != lead);
+        let student = students.into_iter().find_map(|m| {
+            let uid = m.uid;
+            let sheet = m.sheet.as_mut()?;
+            sheet.known_spells.insert(spell_id.clone()).then_some(uid)
+        });
+        // Nothing to say when everyone able to learn it already knows it.
+        if let Some(member) = student {
+            events.push(GameEvent::Economy(EconomyEvent::SpellLearned {
+                member,
+                spell_id: spell_id.clone(),
+            }));
+        }
+        Ok(())
     }
 
     /// Counts game minutes down on conditions and party buffs.

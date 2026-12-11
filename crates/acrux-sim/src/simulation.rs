@@ -12,8 +12,9 @@ use crate::orders::formation_targets;
 use crate::route::Route;
 use acrux_domain::config::ControlsConfig;
 use acrux_domain::formation::{FormationKind, PartyFollowMode};
-use acrux_domain::party::{Party, PartyDefinition, PartyError};
+use acrux_domain::party::{Party, PartyDefinition, PartyError, PartyMemberDef};
 use acrux_domain::types::{ContentId, EntityUid, GameTime, WorldPos};
+use acrux_protocol::snapshot::Lodger;
 use acrux_protocol::{GameCommand, GameEvent};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -54,9 +55,17 @@ pub struct Simulation {
     pub(crate) scripts: crate::scripting::ScriptState,
     pub(crate) dialogue: crate::dialogue::DialogueState,
     pub(crate) stronghold: acrux_domain::stronghold::StrongholdState,
+    /// Characters waiting at inns.
+    pub(crate) lodgers: Vec<Lodger>,
+    /// Campaign recruit list from the party definition.
+    pub(crate) recruits: Vec<PartyMemberDef>,
     /// Monsters of the siege being fought.
     pub(crate) siege_attackers: Vec<EntityUid>,
     pub(crate) memory: crate::area_memory::AreaMemory,
+    /// Occurrences active quests have not seen yet.
+    pub(crate) quest_events: Vec<acrux_domain::quest::QuestEvent>,
+    /// Monster the party reached for and is about to fight.
+    pub(crate) ordered_attack: Option<EntityUid>,
 }
 
 impl Simulation {
@@ -100,8 +109,12 @@ impl Simulation {
             scripts: crate::scripting::ScriptState::default(),
             dialogue: crate::dialogue::DialogueState::default(),
             stronghold: Default::default(),
+            lodgers: Vec::new(),
+            recruits: Vec::new(),
             siege_attackers: Vec::new(),
             memory: Default::default(),
+            quest_events: Vec::new(),
+            ordered_attack: None,
         }
     }
 
@@ -274,6 +287,7 @@ impl Simulation {
         world: &dyn MovementWorld,
     ) -> Result<&Party, PartyError> {
         definition.validate()?;
+        self.recruits.clone_from(&definition.recruits);
         // A party already on the road is only moved: everything it has earned
         // goes with it.
         let mut party = match &self.party {
@@ -532,10 +546,12 @@ impl Simulation {
                 self.handle_stronghold(command, world, &mut events);
             }
         }
+        self.start_ordered_attack(world, &mut events);
         self.settle_fought_siege(&mut events, 0);
         self.stronghold_tick(advancing, world, &mut events);
         self.start_dialogue_from_events(&mut events);
         self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
+        self.update_quests(advancing, &mut events);
         events
     }
 

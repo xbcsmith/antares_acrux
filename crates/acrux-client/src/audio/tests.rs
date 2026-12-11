@@ -332,6 +332,8 @@ fn test_footsteps_sound_only_while_the_lead_moves() {
     let mut app = app();
     app.init_resource::<Time>();
     let party = PartyDefinition {
+        recruits: Vec::new(),
+        starting_gems: 0,
         starting_gold: 0,
         members: vec![PartyMemberDef {
             id: id("hero"),

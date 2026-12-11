@@ -160,7 +160,7 @@ impl Simulation {
                 level,
                 schools: &schools,
                 sp,
-                gems: 0,
+                gems: self.party.as_ref().map_or(0, |p| p.gems),
                 unable: silenced,
                 in_combat,
                 outdoors: true,
@@ -168,6 +168,9 @@ impl Simulation {
         )?;
         let targets = self.spell_targets(spell, caster, target)?;
         let cost = spell.sp_cost;
+        if let Some(party) = &mut self.party {
+            party.gems = party.gems.saturating_sub(spell.gem_cost);
+        }
         if let Some(sheet) = member_mut(self, caster)?.sheet.as_mut() {
             sheet.sp.current = sheet.sp.current.saturating_sub(cost);
         }

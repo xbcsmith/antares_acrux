@@ -121,6 +121,9 @@ fn describe_economy(
                 item_name(rules, item_id)
             )
         }
+        EconomyEvent::ExperienceGained { amount } => {
+            format!("The party gains {amount} experience.")
+        }
         EconomyEvent::LeveledUp {
             member,
             level,
@@ -150,6 +153,13 @@ fn describe_economy(
             name_of(*caster),
             spell_name(rules, spell_id)
         ),
+        EconomyEvent::RosterChanged { name, joined: true } => format!("{name} joins the party."),
+        EconomyEvent::RosterChanged {
+            name,
+            joined: false,
+        } => {
+            format!("{name} stays at the inn.")
+        }
         EconomyEvent::Rested { hours, .. } => format!("The party rests for {hours} hours."),
         EconomyEvent::CurseRemoved { member, .. } => {
             format!("A curse is lifted from {}.", name_of(*member))

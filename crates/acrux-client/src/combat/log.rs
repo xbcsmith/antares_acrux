@@ -215,6 +215,7 @@ mod tests {
             damage: 6,
             cover_bonus: 0,
             elevation_bonus: 0,
+            ranged: false,
         };
         let name = |uid: EntityUid| {
             if uid == a {
