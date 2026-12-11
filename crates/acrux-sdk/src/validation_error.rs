@@ -149,11 +149,11 @@ pub enum CampaignValidationError {
         /// Why the value was rejected.
         reason: String,
     },
-    /// The campaign has no `data/party.ron`, so there is nobody to control.
-    #[error("Campaign has no data/party.ron; no party can be spawned")]
+    /// The campaign has no `data/characters.ron`, so there is nobody to control.
+    #[error("Campaign has no data/characters.ron; no party can be spawned")]
     MissingPartyFile,
     /// The party size or member identifiers are invalid.
-    #[error("data/party.ron is invalid: {reason}")]
+    #[error("data/characters.ron is invalid: {reason}")]
     InvalidParty {
         /// Validation failure explanation.
         reason: String,
@@ -429,7 +429,7 @@ pub enum CampaignValidationError {
     /// Two companions describe the same party member.
     #[error("Companions [{companion_ids}] all describe character '{character_id}'")]
     DuplicateCompanionCharacter {
-        /// Shared `party.ron` member identifier.
+        /// Shared `characters.ron` member identifier.
         character_id: ContentId,
         /// Comma-separated companion identifiers.
         companion_ids: String,

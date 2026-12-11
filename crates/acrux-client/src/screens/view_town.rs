@@ -293,7 +293,17 @@ pub fn training_rows(npc: &NpcDefinition, party: &Party, rules: &RulesContent) -
         .iter()
         .filter_map(|member| {
             let sheet = member.sheet.as_ref()?;
-            let cost = training_cost(sheet.level, u64::from(npc.training_fee_base));
+            let cost = training_cost(
+                sheet.level,
+                u64::from(
+                    rules
+                        .levels
+                        .system
+                        .leveling
+                        .trainer_base_cost
+                        .unwrap_or(npc.training_fee_base),
+                ),
+            );
             let ready = can_level_up(sheet, &rules.levels);
             let affordable = party.gold >= cost;
             let note = if !sheet.is_alive() {

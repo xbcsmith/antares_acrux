@@ -59,7 +59,7 @@ struct Scene {
 fn scene(goblins: &[WorldPos]) -> Result<Scene, Box<dyn std::error::Error>> {
     let mut sim = Simulation::new(11);
     sim.set_rules(RulesContent::load_from_dir(&data_dir())?);
-    let def = PartyDefinition::load_from_file(&data_dir().join("party.ron"))?;
+    let def = PartyDefinition::load_from_file(&data_dir().join("characters.ron"))?;
     sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)?;
     let party: Vec<EntityUid> = sim
         .party()
@@ -521,9 +521,73 @@ fn test_is_down_during_fight_marks_only_the_slain() -> TestResult {
     for (uid, expected) in [(slain, true), (standing, false), (roland, false)] {
         assert_eq!(s.sim.is_down(uid), expected);
     }
-    // Ending the fight removes the body, so nothing is left to be down.
+    // Ending the fight leaves the body lying there.
     s.sim.finish(CombatOutcome::Victory, &mut Vec::new());
-    assert!(!s.sim.is_down(slain));
+    assert!(s.sim.is_down(slain));
+    assert!(!s.sim.is_down(roland));
+    Ok(())
+}
+
+#[test]
+fn test_victory_loot_goes_to_party_or_stays_on_the_body_by_campaign_setting() -> TestResult {
+    for search in [false, true] {
+        let mut s = scene(&[WorldPos::from_xyz(0.5, 0.0, 0.0)])?;
+        s.sim.set_search_bodies(search);
+        let (roland, goblin) = (s.party[0], s.foes[0]);
+        let gold = |s: &Scene| s.sim.party().map_or(0, |p| p.gold);
+        let before = gold(&s);
+        s.start_with_turn(&[goblin], roland);
+        s.sim.combat.monsters.get_mut(&goblin).ok_or("goblin")?.dead = true;
+        s.sim.finish(CombatOutcome::Victory, &mut Vec::new());
+
+        // The body stays either way and is searched rather than attacked.
+        let kind = s.sim.interactable(goblin).map(|i| i.kind);
+        assert_eq!(kind, Some(InteractableKind::Body), "search={search}");
+        assert!(s.sim.is_body(goblin));
+        assert!(s.sim.container(goblin).is_some());
+        // Coin comes with the fight, or only once the body is searched.
+        assert_eq!(gold(&s) > before, !search, "search={search}");
+        s.sim.step(GameCommand::Interact { target_uid: goblin });
+        assert!(gold(&s) > before, "search={search}");
+        let paid = gold(&s);
+        s.sim.step(GameCommand::Interact { target_uid: goblin });
+        assert_eq!(gold(&s), paid, "a body pays once, search={search}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_body_is_remembered_across_area_changes_and_saves_with_what_it_still_carries() -> TestResult
+{
+    let mut s = scene(&[WorldPos::from_xyz(0.5, 0.0, 0.0)])?;
+    s.sim.set_search_bodies(true);
+    let (roland, goblin) = (s.party[0], s.foes[0]);
+    s.sim.set_actor_key(goblin, "meadow/goblin");
+    s.start_with_turn(&[goblin], roland);
+    s.sim.combat.monsters.get_mut(&goblin).ok_or("goblin")?.dead = true;
+    s.sim.finish(CombatOutcome::Victory, &mut Vec::new());
+    // Searching pays the purse, so the saved body no longer carries coin.
+    s.sim.step(GameCommand::Interact { target_uid: goblin });
+    let saved = s.sim.snapshot();
+    let body = saved.bodies.get("meadow/goblin").ok_or("body saved")?;
+    assert_eq!((body.gold, body.gems), (0, 0));
+    assert_eq!(body.name, "Body of Goblin");
+
+    // Leaving the area and coming back, and loading the save, both bring it back.
+    s.sim.clear_area();
+    let back = s
+        .sim
+        .register_area_body("meadow/goblin", 1.0)
+        .ok_or("body back")?;
+    assert!(s.sim.is_body(back.0));
+    assert_eq!(
+        s.sim.interactable(back.0).map(|i| i.kind),
+        Some(InteractableKind::Body)
+    );
+    s.sim.restore(saved)?;
+    s.sim.clear_area();
+    assert!(s.sim.register_area_body("meadow/goblin", 1.0).is_some());
+    assert!(s.sim.register_area_body("meadow/elsewhere", 1.0).is_none());
     Ok(())
 }
 

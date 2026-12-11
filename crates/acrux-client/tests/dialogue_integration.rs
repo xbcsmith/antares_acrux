@@ -50,7 +50,7 @@ fn app_with_dialogue() -> (App, EntityUid) {
     let mut rules = RulesContent::load_from_dir(&data_dir()).expect("rules load");
     rules.dialogues = DialogueDatabase::from_ron_str(TREE).expect("tree parses");
     let definition =
-        PartyDefinition::load_from_file(&data_dir().join("party.ron")).expect("party loads");
+        PartyDefinition::load_from_file(&data_dir().join("characters.ron")).expect("party loads");
     let mut sim = Simulation::new(3);
     sim.set_rules(rules);
     sim.spawn_party(&definition, WorldPos::ZERO, 0.0, &FlatGround)

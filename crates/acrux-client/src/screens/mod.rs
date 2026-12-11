@@ -11,7 +11,8 @@
 //! key handling, command translation) are separate from the `egui` drawing so
 //! they run in headless tests.
 //!
-//! Bindings (configurable in the `controls` section of `config.ron`):
+//! Bindings (the campaign's `key_map` in `campaign.ron`; the player can change
+//! them on the Controls screen, and the changes are saved with the game):
 //!
 //! | Action                   | Default                                            |
 //! | ------------------------ | -------------------------------------------------- |
@@ -38,6 +39,7 @@ mod egui_system;
 mod feedback;
 mod layout;
 mod levelup;
+mod preferences;
 mod routing;
 mod saves;
 mod state;
@@ -59,11 +61,17 @@ pub use draw_common::DrawCtx;
 pub use feedback::describe_event;
 pub use layout::{COLUMN_GAP, column_widths};
 pub use levelup::{ClassChoice, LevelUpView, levelup_members, levelup_view, member_feat_rows};
+pub use preferences::{
+    DisplayPrefs, MAX_UI_SCALE, MIN_UI_SCALE, PlayerPreferences, PreferencesPath, WINDOW_SIZES,
+    apply_preferences, default_preferences_path, preferences_path_from,
+};
 pub use routing::{
     EscapeAction, Hotkey, NpcRole, Screen, ScreenStack, escape_action, npc_roles, press_hotkey,
 };
 pub use saves::{SaveDirectory, default_save_dir, save_dir_from};
-pub use state::{ActionOutcome, MerchantTab, ScreenAction, ScreenState, SpellSelected};
+pub use state::{
+    ActionOutcome, MerchantTab, ResetKeyMap, ScreenAction, ScreenState, SpellSelected,
+};
 pub use stronghold_feedback::describe_stronghold_event;
 pub use systems::ScreenTargets;
 pub use view_items::{
@@ -101,10 +109,14 @@ impl Plugin for ScreensLogicPlugin {
             .init_resource::<ScreenTargets>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<SpellSelected>()
+            .add_message::<ResetKeyMap>()
             .add_systems(Startup, systems::configure_save_dir)
             .add_systems(
                 Update,
                 (
+                    (systems::capture_rebind, systems::sync_key_map)
+                        .chain()
+                        .before(systems::handle_hotkeys),
                     systems::handle_hotkeys.before(AcruxSet::Input),
                     systems::enforce_combat_gating.before(AcruxSet::Input),
                     systems::block_world_pointer.before(AcruxSet::Input),
@@ -132,6 +144,8 @@ impl Plugin for ScreensPlugin {
         app.world_mut()
             .resource_mut::<EguiGlobalSettings>()
             .enable_absorb_bevy_input_system = true;
-        app.add_systems(EguiPrimaryContextPass, egui_system::draw_screens);
+        app.init_resource::<PlayerPreferences>()
+            .add_systems(Update, apply_preferences)
+            .add_systems(EguiPrimaryContextPass, egui_system::draw_screens);
     }
 }

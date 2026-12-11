@@ -9,7 +9,7 @@
 use crate::camera::isometric::{
     IsometricRig, edge_pan_direction, pan_offset, scroll_notches, zoom_distance,
 };
-use crate::camera::orbit::{clamp_above_ground, drag_orbit};
+use crate::camera::orbit::{clamp_above_ground, drag_orbit, key_rotate};
 use crate::camera::third_person::ThirdPersonRig;
 use crate::camera::transition::{blend_pose, ease, step_progress, target_progress};
 use crate::movement_world::ClientMovementWorld;
@@ -93,7 +93,7 @@ pub(crate) fn sync_rig(
 ) {
     let controls = &settings.0.controls;
     let just_pressed = |key| keys.as_ref().is_some_and(|k| k.just_pressed(key_code(key)));
-    if just_pressed(controls.toggle_camera) {
+    if just_pressed(controls.keys.toggle_camera) {
         state.mode = state.mode.toggled();
     }
     let lead = lead_pose(&session);
@@ -122,7 +122,7 @@ pub(crate) fn sync_rig(
         }
     }
 
-    let snap_requested = snaps.read().count() > 0 || just_pressed(controls.snap_to_lead);
+    let snap_requested = snaps.read().count() > 0 || just_pressed(controls.keys.snap_to_lead);
     if snap_requested && let Some((feet, _)) = lead {
         rig.iso.focus = feet;
     }
@@ -185,9 +185,17 @@ pub(crate) fn apply_controls(
         rig.cursor_locked = lock;
     }
 
+    let pressed = |key| focused && keys.as_ref().is_some_and(|k| k.pressed(key_code(key)));
+    let turning = (
+        pressed(controls.keys.rotate_left),
+        pressed(controls.keys.rotate_right),
+    );
+    let (rate, dt) = (config.key_rotate_deg_per_sec, time.delta_secs());
     if third_person {
+        rig.third.yaw = key_rotate(rig.third.yaw, turning, rate, dt);
         return;
     }
+    rig.iso.yaw = key_rotate(rig.iso.yaw, turning, rate, dt);
     let iso = &config.isometric;
     if rig.orbiting {
         (rig.iso.yaw, rig.iso.pitch) = drag_orbit(
@@ -215,8 +223,8 @@ pub(crate) fn apply_controls(
         })
     };
     let mut pan = Vec2::new(
-        axis(controls.move_right, controls.move_left),
-        axis(controls.move_forward, controls.move_backward),
+        axis(controls.keys.move_right, controls.keys.move_left),
+        axis(controls.keys.move_forward, controls.keys.move_backward),
     );
     if iso.edge_pan_enabled
         && !ui.over_ui

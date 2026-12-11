@@ -164,7 +164,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let data =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
-        let party = PartyDefinition::load_from_file(&data.join("party.ron"))?;
+        let party = PartyDefinition::load_from_file(&data.join("characters.ron"))?;
         let mut sim = Simulation::new(1);
         sim.set_rules(acrux_domain::rules::RulesContent::load_from_dir(&data)?);
         sim.spawn_party(&party, WorldPos::ZERO, 0.0, &FlatGround)?;

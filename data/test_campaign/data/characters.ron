@@ -1,12 +1,15 @@
-// Starting party. The first member is the initial Lead Character.
+// Every character. Those with in_party start in the party, and the first of
+// them is the initial Lead Character. The rest can be recruited.
 (
     starting_gold: 120,
     starting_gems: 5,
-    members: [
+    characters: [
         (
             id: "roland",
+            in_party: true,
             class_id: Some("knight"),
             race_id: Some("human"),
+            stats: Some((might: 16, intellect: 8, personality: 11, endurance: 15, speed: 10, accuracy: 12, luck: 9)),
             name: "Sir Roland",
             model_id: "hero_knight",
             max_hp: 34,
@@ -20,8 +23,10 @@
         ),
         (
             id: "wren",
+            in_party: true,
             class_id: Some("ranger"),
             race_id: Some("elf"),
+            stats: Some((might: 10, intellect: 11, personality: 10, endurance: 11, speed: 15, accuracy: 16, luck: 11)),
             starting_items: ["short_bow", "arrows", "healing_potion"],
             name: "Wren Ashgrove",
             model_id: "hero_ranger",
@@ -33,8 +38,10 @@
         ),
         (
             id: "seraphine",
+            in_party: true,
             class_id: Some("cleric"),
             race_id: Some("human"),
+            stats: Some((might: 9, intellect: 11, personality: 16, endurance: 12, speed: 9, accuracy: 10, luck: 11)),
             starting_items: ["healing_potion", "ration"],
             known_spells: ["heal_wounds", "cure_poison", "bless"],
             name: "Sister Seraphine",
@@ -47,8 +54,10 @@
         ),
         (
             id: "ilvara",
+            in_party: true,
             class_id: Some("mage"),
             race_id: Some("elf"),
+            stats: Some((might: 7, intellect: 17, personality: 12, endurance: 8, speed: 11, accuracy: 11, luck: 10)),
             starting_items: ["mana_potion"],
             known_spells: ["fire_bolt", "fireball", "frost_cone", "arcane_leap"],
             name: "Ilvara Quill",
@@ -61,8 +70,10 @@
         ),
         (
             id: "corvin",
+            in_party: true,
             class_id: Some("rogue"),
             race_id: Some("halfling"),
+            stats: Some((might: 10, intellect: 11, personality: 9, endurance: 9, speed: 16, accuracy: 13, luck: 15)),
             starting_items: ["healing_potion"],
             name: "Corvin Slate",
             model_id: "hero_rogue",
@@ -75,8 +86,10 @@
         ),
         (
             id: "brannoc",
+            in_party: true,
             class_id: Some("warden"),
             race_id: Some("dwarf"),
+            stats: Some((might: 15, intellect: 8, personality: 10, endurance: 16, speed: 9, accuracy: 11, luck: 9)),
             starting_items: ["greatsword", "ration"],
             name: "Brannoc Vale",
             model_id: "hero_warden",
@@ -87,12 +100,12 @@
                 "back": "kite_shield",
             },
         ),
-    ],
-    recruits: [
         (
             id: "dagna",
+            in_party: false,
             class_id: Some("warden"),
             race_id: Some("dwarf"),
+            stats: Some((might: 14, intellect: 10, personality: 11, endurance: 15, speed: 9, accuracy: 12, luck: 10)),
             starting_items: ["ration"],
             name: "Dagna Holt",
             model_id: "hero_warden",

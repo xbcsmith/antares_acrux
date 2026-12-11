@@ -37,6 +37,19 @@ pub(crate) fn validate_config(config: &GameConfig) -> Vec<CampaignValidationErro
     .collect()
 }
 
+/// Problems in the campaign's stat and leveling rules.
+pub(crate) fn validate_system_rules(db: &ContentDatabase) -> Vec<CampaignValidationError> {
+    db.metadata
+        .rules
+        .problems()
+        .into_iter()
+        .map(|reason| CampaignValidationError::InvalidConfigValue {
+            field: "rules".to_string(),
+            reason,
+        })
+        .collect()
+}
+
 pub(crate) fn validate_party(db: &ContentDatabase) -> Vec<CampaignValidationError> {
     let Some(party) = &db.party else {
         return vec![CampaignValidationError::MissingPartyFile];
@@ -74,6 +87,26 @@ fn validate_member(
             "portrait_color components must be within 0..=1, got {:?}",
             member.portrait_color
         )));
+    }
+
+    if let Some(stats) = &member.stats {
+        let limits = &db.metadata.rules.stats;
+        for (name, pair) in [
+            ("might", stats.might),
+            ("intellect", stats.intellect),
+            ("personality", stats.personality),
+            ("endurance", stats.endurance),
+            ("speed", stats.speed),
+            ("accuracy", stats.accuracy),
+            ("luck", stats.luck),
+        ] {
+            if !limits.contains(pair.base) {
+                findings.push(invalid(format!(
+                    "{name} {} is outside the campaign's stat range {}..={}",
+                    pair.base, limits.min, limits.max
+                )));
+            }
+        }
     }
 
     let unknown_model =

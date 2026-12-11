@@ -1,9 +1,11 @@
-// Starting party. The first member is the initial Lead Character.
+// Every character. Those with in_party start in the party, and the first of
+// them is the initial Lead Character. The rest can be recruited.
 (
     starting_gold: 50,
-    members: [
+    characters: [
         (
             id: "hero",
+            in_party: true,
             name: "Hero",
             class_id: Some("adventurer"),
             race_id: Some("human"),
@@ -14,6 +16,7 @@
         ),
         (
             id: "friend",
+            in_party: true,
             name: "Friend",
             class_id: Some("adventurer"),
             race_id: Some("human"),

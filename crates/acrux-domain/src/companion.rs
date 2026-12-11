@@ -221,7 +221,7 @@ pub struct CampScene {
 pub struct CompanionDefinition {
     /// Identifier.
     pub id: ContentId,
-    /// The `party.ron` member this describes.
+    /// The `characters.ron` member this describes.
     pub character_id: ContentId,
     /// Approval before anything has happened.
     #[serde(default)]

@@ -283,7 +283,7 @@
             yaw_deg: 0.0,
         ),
     ],
-    // The party from `data/party.ron` spawns at the `party_spawn` waypoint.
+    // The party from `data/characters.ron` spawns at the `party_spawn` waypoint.
     // Everything pickable sits on the flattened pad, at least 3 m from it.
     actors: [
         (

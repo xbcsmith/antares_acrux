@@ -7,10 +7,11 @@ use super::draw_build::{draw_creation, draw_levelup};
 use super::draw_common::DrawCtx;
 use super::draw_inventory::draw_inventory;
 use super::draw_stronghold::draw_stronghold;
-use super::draw_system::{draw_container, draw_pause, draw_rest, draw_spellbook};
+use super::draw_system::{draw_container, draw_controls, draw_pause, draw_rest, draw_spellbook};
 use super::draw_town::draw_npc;
+use super::preferences::PlayerPreferences;
 use super::routing::Screen;
-use super::state::{ScreenAction, ScreenState, SpellSelected};
+use super::state::{ResetKeyMap, ScreenAction, ScreenState, SpellSelected};
 use super::view_stronghold::stronghold_view;
 use crate::session::{ClientSettings, GameSession, SimCommand, UiPointerState};
 use bevy::prelude::*;
@@ -23,6 +24,7 @@ fn title(screen: &Screen, session: &GameSession) -> String {
         Screen::SpellBook => "Spellbook".to_string(),
         Screen::Rest => "Camp".to_string(),
         Screen::Pause => "Paused".to_string(),
+        Screen::Controls => "Controls".to_string(),
         Screen::Creation => "Create Character".to_string(),
         Screen::LevelUp => "Level Up".to_string(),
         Screen::Stronghold => "Stronghold".to_string(),
@@ -38,6 +40,7 @@ fn default_size(screen: &Screen) -> [f32; 2] {
     match screen {
         Screen::Inventory | Screen::Container { .. } => [720.0, 460.0],
         Screen::Pause => [520.0, 420.0],
+        Screen::Controls => [460.0, 520.0],
         Screen::Rest | Screen::SpellBook => [480.0, 360.0],
         Screen::Creation | Screen::LevelUp => [560.0, 460.0],
         Screen::Npc { .. } => [600.0, 420.0],
@@ -46,6 +49,7 @@ fn default_size(screen: &Screen) -> [f32; 2] {
 }
 
 /// Draws all open screens, then applies the actions they recorded.
+#[allow(clippy::too_many_arguments)] // Bevy system parameters.
 pub fn draw_screens(
     mut contexts: EguiContexts,
     session: Res<GameSession>,
@@ -54,23 +58,29 @@ pub fn draw_screens(
     mut pointer: ResMut<UiPointerState>,
     mut commands_out: MessageWriter<SimCommand>,
     mut spells: MessageWriter<SpellSelected>,
+    mut prefs: ResMut<PlayerPreferences>,
+    mut exit: MessageWriter<AppExit>,
+    mut resets: MessageWriter<ResetKeyMap>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if ctx.is_pointer_over_egui() {
         pointer.over_ui = true;
     }
+    ctx.set_zoom_factor(prefs.display.ui_scale);
     let Some(party) = session.0.party() else {
         return Ok(());
     };
     let in_combat = session.0.combat_active();
+    let customized = session.0.key_overrides().is_some();
     let screens = state.stack.screens().to_vec();
     let mut slot_name = std::mem::take(&mut state.slot_name);
+    let mut edited = *prefs;
     let mut actions = Vec::new();
     let keep = screens
         .contains(&Screen::Stronghold)
         .then(|| stronghold_view(&session.0))
         .flatten();
-    let keep_key = format!("{:?}", settings.0.controls.stronghold);
+    let keep_key = format!("{:?}", settings.0.controls.keys.stronghold);
     {
         let rules = session.0.rules();
         for screen in &screens {
@@ -103,7 +113,12 @@ pub fn draw_screens(
                     Screen::Inventory => draw_inventory(ui, &draw),
                     Screen::SpellBook => draw_spellbook(ui, &draw),
                     Screen::Rest => draw_rest(ui, &draw),
-                    Screen::Pause => draw_pause(ui, &draw, &mut slot_name),
+                    Screen::Pause => {
+                        draw_pause(ui, &draw, &mut slot_name, &mut edited, settings.0.audio)
+                    }
+                    Screen::Controls => {
+                        draw_controls(ui, &draw, &settings.0.controls.keys, customized);
+                    }
                     Screen::Creation => draw_creation(ui, &draw),
                     Screen::LevelUp => draw_levelup(ui, &draw),
                     Screen::Stronghold => draw_stronghold(ui, &draw),
@@ -117,10 +132,19 @@ pub fn draw_screens(
         }
     }
     state.slot_name = slot_name;
+    if edited != *prefs {
+        *prefs = edited;
+    }
     for action in actions {
         let outcome = state.apply(action, party, in_combat);
         for command in outcome.commands {
             commands_out.write(SimCommand(command));
+        }
+        if outcome.reset_keys {
+            resets.write(ResetKeyMap);
+        }
+        if outcome.quit {
+            exit.write(AppExit::Success);
         }
         if let Some(selected) = outcome.spell_selected {
             spells.write(selected);

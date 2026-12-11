@@ -10,7 +10,7 @@ use crate::interact::{DoorState, Pending, SimInteractable};
 use crate::movement::{FlatGround, MovementWorld};
 use crate::orders::formation_targets;
 use crate::route::Route;
-use acrux_domain::config::ControlsConfig;
+use acrux_domain::config::{ControlsConfig, KeyMap};
 use acrux_domain::formation::{FormationKind, PartyFollowMode};
 use acrux_domain::party::{Party, PartyDefinition, PartyError, PartyMemberDef};
 use acrux_domain::types::{ContentId, EntityUid, GameTime, WorldPos};
@@ -25,6 +25,14 @@ pub const MAX_ADVANCE_SECS: f32 = 0.25;
 
 const GAME_MINUTES_PER_SECOND: f32 = 1.0;
 
+/// Coin and gems a slain monster carried, handed over when the body is first
+/// searched. Items wait in the body's container.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BodyPurse {
+    pub(crate) gold: u32,
+    pub(crate) gems: u32,
+}
+
 /// Deterministic authoritative simulation host.
 #[derive(Debug)]
 pub struct Simulation {
@@ -32,6 +40,9 @@ pub struct Simulation {
     pub time: GameTime,
     pub(crate) rng: ChaCha8Rng,
     pub(crate) controls: ControlsConfig,
+    pub(crate) key_overrides: Option<KeyMap>,
+    pub(crate) bodies: BTreeMap<EntityUid, BodyPurse>,
+    pub(crate) search_bodies: bool,
     pub(crate) party: Option<Party>,
     pub(crate) interactables: BTreeMap<EntityUid, SimInteractable>,
     pub(crate) doors: BTreeMap<EntityUid, DoorState>,
@@ -86,6 +97,9 @@ impl Simulation {
             time: GameTime::default(),
             rng: ChaCha8Rng::seed_from_u64(seed),
             controls: ControlsConfig::default(),
+            key_overrides: None,
+            bodies: BTreeMap::new(),
+            search_bodies: false,
             party: None,
             interactables: BTreeMap::new(),
             doors: BTreeMap::new(),
@@ -169,6 +183,56 @@ impl Simulation {
     /// ```
     pub fn set_controls(&mut self, controls: ControlsConfig) {
         self.controls = controls;
+    }
+
+    /// The player's own key map, if they changed any key. It is saved with the
+    /// game; `None` means the campaign's key map applies.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::{InputKey, KeyAction, KeyMap};
+    /// use acrux_sim::Simulation;
+    ///
+    /// let mut sim = Simulation::new(1);
+    /// assert!(sim.key_overrides().is_none());
+    /// let mut map = KeyMap::default();
+    /// map.rebind(KeyAction::Rest, InputKey::J);
+    /// sim.set_key_overrides(Some(map.clone()));
+    /// let mut other = Simulation::new(2);
+    /// other.restore(sim.snapshot()).expect("same version");
+    /// assert_eq!(other.key_overrides(), Some(&map));
+    /// ```
+    #[must_use]
+    pub const fn key_overrides(&self) -> Option<&KeyMap> {
+        self.key_overrides.as_ref()
+    }
+
+    /// Sets or clears the player's own key map.
+    pub fn set_key_overrides(&mut self, keys: Option<KeyMap>) {
+        self.key_overrides = keys;
+    }
+
+    /// Chooses whether a won fight's coin, gems, and items stay on the bodies
+    /// to be searched (`true`) or go straight to the party (`false`, the
+    /// default).
+    pub fn set_search_bodies(&mut self, search: bool) {
+        self.search_bodies = search;
+    }
+
+    /// Whether `uid` is the body of a slain monster.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::types::EntityUid;
+    /// use acrux_sim::Simulation;
+    ///
+    /// assert!(!Simulation::new(1).is_body(EntityUid::new()));
+    /// ```
+    #[must_use]
+    pub fn is_body(&self, uid: EntityUid) -> bool {
+        self.bodies.contains_key(&uid)
     }
 
     /// The spawned party, if any.
@@ -376,6 +440,9 @@ impl Simulation {
         }
         self.siege_attackers.clear();
         self.clear_area_containers();
+        for uid in std::mem::take(&mut self.bodies).into_keys() {
+            self.economy.containers.remove(&uid);
+        }
         self.reset_orders();
     }
 

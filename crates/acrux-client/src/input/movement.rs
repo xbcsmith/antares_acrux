@@ -144,17 +144,17 @@ pub(super) fn steer_lead(
     {
         camera_relative_direction(
             camera.yaw,
-            held(controls.move_forward),
-            held(controls.move_backward),
-            held(controls.move_left),
-            held(controls.move_right),
+            held(controls.keys.move_forward),
+            held(controls.keys.move_backward),
+            held(controls.keys.move_left),
+            held(controls.keys.move_right),
         )
     } else {
         [0.0; 2]
     };
     let desired = Steer {
         direction,
-        run: direction != [0.0; 2] && !held(controls.walk_modifier),
+        run: direction != [0.0; 2] && !held(controls.keys.walk_modifier),
     };
 
     if desired.differs_from(memory.sent) {

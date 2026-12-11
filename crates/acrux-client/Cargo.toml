@@ -22,9 +22,10 @@ clap.workspace = true
 noise.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
+ron.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-ron.workspace = true
 tempfile.workspace = true

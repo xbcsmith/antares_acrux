@@ -23,7 +23,7 @@ use acrux_domain::levels::ClassLevelThresholds;
 use acrux_domain::magic::Spell;
 use acrux_domain::models::ModelAssetDef;
 use acrux_domain::npc::{MerchantStockTemplate, NpcDefinition};
-use acrux_domain::party::PartyDefinition;
+use acrux_domain::party::CharactersFile;
 use acrux_domain::proficiency::ProficiencyDefinition;
 use acrux_domain::quest::Quest;
 use acrux_domain::races::RaceDefinition;
@@ -56,7 +56,7 @@ pub enum Table {
     Audio,
     /// `data/models.ron`.
     Models,
-    /// `data/party.ron`.
+    /// `data/characters.ron`.
     Party,
     /// `data/items.ron`.
     Items,
@@ -181,6 +181,17 @@ macro_rules! tables {
                 match self { $(Self::$table => $shape),* }
             }
 
+            /// For single-struct files that hold record lists: the shape of the
+            /// fields that are not lists. Such tabs show a list beside an editor.
+            #[must_use]
+            pub fn settings(self) -> Option<&'static Shape> {
+                match self {
+                    Self::Party => Some(&world::PARTY_SETTINGS),
+                    Self::Stronghold => Some(&world::STRONGHOLD_SETTINGS),
+                    _ => None,
+                }
+            }
+
             /// The reference kind this table's record ids satisfy.
             #[must_use]
             pub const fn defines(self) -> Option<RefKind> {
@@ -233,8 +244,8 @@ tables! {
         Some(RefKind::Audio), AudioManifest, render_as::<AudioManifest>;
     Models => "Models", "data/models.ron", Layout::List, &world::MODEL_RECORD,
         Some(RefKind::Model), Vec<ModelAssetDef>, render_list::<ModelAssetDef>;
-    Party => "Party", "data/party.ron", Layout::Single, &world::PARTY, None,
-        PartyDefinition, render_as::<PartyDefinition>;
+    Party => "Characters", "data/characters.ron", Layout::Single, &world::PARTY, None,
+        CharactersFile, render_as::<CharactersFile>;
     Items => "Items", "data/items.ron", Layout::List, &content::ITEM_RECORD,
         Some(RefKind::Item), Vec<Item>, render_list::<Item>;
     Spells => "Spells", "data/spells.ron", Layout::List, &content::SPELL_RECORD,

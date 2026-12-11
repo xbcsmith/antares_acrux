@@ -8,15 +8,16 @@
 use super::feedback::describe_event;
 use super::routing::{EscapeAction, Hotkey, Screen, escape_action, npc_roles, press_hotkey};
 use super::saves::SaveDirectory;
-use super::state::ScreenState;
+use super::state::{ResetKeyMap, ScreenState};
 use super::stronghold_feedback::describe_stronghold_event;
 use crate::area_loader::{ActiveCampaign, AreaActorEntity, AreaInteractableEntity};
 use crate::party::PartySpawnState;
 use crate::screens::NpcRole;
 use crate::session::{
     ClientSettings, GameLog, GameSession, InteractableEntity, SimCommand, SimEvent, UiPointerState,
-    key_code,
+    input_key, key_code,
 };
+use acrux_domain::config::KeyMap;
 use acrux_domain::interaction::PropKind;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::types::{ContentId, EntityUid};
@@ -57,12 +58,12 @@ pub fn handle_hotkeys(
     let in_combat = session.0.combat_active();
     let has_keep = session.0.stronghold_definition().is_some();
     for (key, hotkey) in [
-        (controls.open_inventory, Hotkey::Inventory),
-        (controls.open_spellbook, Hotkey::SpellBook),
-        (controls.rest, Hotkey::Rest),
-        (controls.character_creation, Hotkey::Creation),
-        (controls.level_up, Hotkey::LevelUp),
-        (controls.stronghold, Hotkey::Stronghold),
+        (controls.keys.open_inventory, Hotkey::Inventory),
+        (controls.keys.open_spellbook, Hotkey::SpellBook),
+        (controls.keys.rest, Hotkey::Rest),
+        (controls.keys.character_creation, Hotkey::Creation),
+        (controls.keys.level_up, Hotkey::LevelUp),
+        (controls.keys.stronghold, Hotkey::Stronghold),
     ] {
         if hotkey == Hotkey::Stronghold && !has_keep {
             continue;
@@ -71,7 +72,7 @@ pub fn handle_hotkeys(
             state.notice = None;
         }
     }
-    let cancel = key_code(controls.cancel);
+    let cancel = key_code(controls.keys.cancel);
     if !keys.just_pressed(cancel) {
         return;
     }
@@ -130,7 +131,7 @@ pub fn open_from_interactions(
                 npc_id: npc.id.clone(),
                 role: *role,
             })
-        } else if targets.containers.contains(target_uid) {
+        } else if targets.containers.contains(target_uid) || session.0.is_body(*target_uid) {
             Some(Screen::Container { uid: *target_uid })
         } else {
             None
@@ -300,4 +301,65 @@ pub fn apply_loaded_game(
     campaign.loaded_area_id = None;
     spawn.keep_party = true;
     spawn.spawned_area = None;
+}
+
+/// Keeps the key map in effect equal to the player's own keys, or the
+/// campaign's when they have none. Loading a save changes the player's keys,
+/// so this runs every frame and only writes when something differs.
+pub fn sync_key_map(
+    mut resets: MessageReader<ResetKeyMap>,
+    mut session: ResMut<GameSession>,
+    campaign: Option<Res<ActiveCampaign>>,
+    mut settings: ResMut<ClientSettings>,
+    mut first_seen: Local<Option<KeyMap>>,
+) {
+    if resets.read().count() > 0 {
+        session.0.set_key_overrides(None);
+    }
+    // Without a campaign (tests), the keys present when this first ran stand in.
+    let base = campaign.map_or_else(
+        || {
+            first_seen
+                .get_or_insert_with(|| settings.0.controls.keys.clone())
+                .clone()
+        },
+        |campaign| campaign.database.metadata.key_map.clone(),
+    );
+    let effective = session.0.key_overrides().cloned().unwrap_or(base);
+    if settings.0.controls.keys != effective {
+        settings.0.controls.keys = effective;
+    }
+}
+
+/// While the controls screen waits for a key, binds the next key pressed to
+/// the action and consumes the press so it does nothing else. Escape cancels.
+pub fn capture_rebind(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut state: ResMut<ScreenState>,
+    mut session: ResMut<GameSession>,
+    settings: Res<ClientSettings>,
+) {
+    let Some(action) = state.rebinding else {
+        return;
+    };
+    let Some(pressed) = keys.get_just_pressed().next().copied() else {
+        return;
+    };
+    keys.clear_just_pressed(pressed);
+    if pressed == KeyCode::Escape {
+        state.rebinding = None;
+        return;
+    }
+    let Some(key) = input_key(pressed) else {
+        state.notice = Some("That key cannot be bound.".to_string());
+        return;
+    };
+    let mut map = settings.0.controls.keys.clone();
+    if let Some(other) = map.rebind(action, key) {
+        state.notice = Some(format!("{} now uses the old key.", other.label()));
+    } else {
+        state.notice = None;
+    }
+    session.0.set_key_overrides(Some(map));
+    state.rebinding = None;
 }

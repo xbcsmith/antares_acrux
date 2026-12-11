@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use acrux_domain::interaction::InteractableKind;
 use acrux_domain::models::AnimationAction;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameEvent;
@@ -133,8 +134,36 @@ pub(crate) fn start_combat_poses(
     }
 }
 
+/// How fast a body that was already lying when the area loaded plays its
+/// death clip, so it is down on its first frames rather than falling again.
+const SETTLE_RATE: f32 = 30.0;
+
+/// Lays a body down that has no pose yet, such as one remembered from an
+/// earlier visit. It plays the death clip and holds its last frame.
+#[allow(clippy::type_complexity)]
+pub(crate) fn lay_down_bodies(
+    mut commands: Commands,
+    mut bodies: Query<
+        (Entity, &InteractableEntity, &mut AvatarAnimationState),
+        Without<CombatPose>,
+    >,
+) {
+    for (entity, visual, mut animation) in &mut bodies {
+        if visual.kind != InteractableKind::Body {
+            continue;
+        }
+        animation.request(AnimationAction::Die, POSE_BLEND_SECS);
+        animation.active = None;
+        animation.playback_rate = SETTLE_RATE;
+        commands.entity(entity).insert(CombatPose {
+            action: AnimationAction::Die,
+            remaining_secs: 0.0,
+        });
+    }
+}
+
 /// Counts poses down. The fallen stay down: a party member until healed, a
-/// monster until the fight ends and its body is removed.
+/// monster for good, as a body.
 #[allow(clippy::type_complexity)]
 pub(crate) fn expire_combat_poses(
     time: Res<Time>,

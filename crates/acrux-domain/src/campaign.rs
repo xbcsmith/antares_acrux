@@ -3,14 +3,15 @@
 
 //! Campaign metadata (`campaign.ron`) and runtime configuration (`config.ron`).
 
-use crate::config::{AudioConfig, CameraConfig, ControlsConfig};
+use crate::config::{AudioConfig, CameraConfig, ControlsConfig, KeyMap};
+use crate::system_rules::SystemRules;
 use crate::types::{ContentId, DisplayUnit};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use thiserror::Error;
 
 /// Top-level campaign manifest loaded from `campaign.ron`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CampaignMetadata {
     /// Unique slug identifier for the campaign.
     pub id: ContentId,
@@ -28,6 +29,13 @@ pub struct CampaignMetadata {
     /// `data/stronghold.ron`.
     #[serde(default)]
     pub stronghold: Option<String>,
+    /// The campaign's key map. Players start from it, and changes they make in
+    /// game are kept in the save game, not here.
+    #[serde(default)]
+    pub key_map: KeyMap,
+    /// Stat limits, the modifier formula, and leveling rules.
+    #[serde(default)]
+    pub rules: SystemRules,
 }
 
 /// Per-campaign runtime configuration loaded from `config.ron`.
@@ -54,6 +62,10 @@ pub struct GameConfig {
     /// Mixer volumes.
     #[serde(default)]
     pub audio: AudioConfig,
+    /// When `true`, what slain monsters carried stays on their bodies to be
+    /// searched. When `false` it goes to the party as the fight is won.
+    #[serde(default)]
+    pub search_bodies: bool,
 }
 
 fn default_stream_radius() -> u32 {
@@ -78,6 +90,7 @@ impl Default for GameConfig {
             camera: CameraConfig::default(),
             controls: ControlsConfig::default(),
             audio: AudioConfig::default(),
+            search_bodies: false,
         }
     }
 }
@@ -125,5 +138,31 @@ impl GameConfig {
             source,
         })?;
         Ok(ron::from_str(&text)?)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)] // Tests parse literals; a failure is the assertion.
+mod key_map_tests {
+    use super::*;
+    use crate::config::InputKey;
+
+    #[test]
+    fn test_metadata_key_map_defaults_and_overrides() {
+        let base = r#"(id: "c", name: "C", version: "1", author: "a", description: "d", starting_area: "s""#;
+        let plain: CampaignMetadata = ron::from_str(&format!("{base})")).expect("metadata");
+        assert_eq!(plain.key_map, KeyMap::default());
+        let custom: CampaignMetadata =
+            ron::from_str(&format!("{base}, key_map: (rotate_left: Z))")).expect("metadata");
+        assert_eq!(custom.key_map.rotate_left, InputKey::Z);
+        assert_eq!(custom.key_map.rotate_right, InputKey::E);
+    }
+
+    #[test]
+    fn test_controls_config_ignores_keys_in_config_ron() {
+        let config: ControlsConfig =
+            ron::from_str("(rotate_left: Z, walk_speed_mps: 3.0)").expect("controls");
+        assert_eq!(config.keys, KeyMap::default());
+        assert_eq!(config.walk_speed_mps, 3.0);
     }
 }

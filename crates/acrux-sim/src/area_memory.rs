@@ -11,7 +11,7 @@ use crate::simulation::rejected;
 use crate::{DoorState, Simulation};
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
-use acrux_protocol::snapshot::SavedDoor;
+use acrux_protocol::snapshot::{SavedBody, SavedDoor};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Remembered area state owned by the [`Simulation`].
@@ -24,6 +24,10 @@ pub(crate) struct AreaMemory {
     /// Keys of the actors and doors in the current area.
     actor_keys: BTreeMap<EntityUid, String>,
     door_keys: BTreeMap<EntityUid, String>,
+    /// Bodies left in areas, by actor key.
+    bodies: BTreeMap<String, SavedBody>,
+    /// Keys of the bodies in the current area.
+    body_keys: BTreeMap<EntityUid, String>,
 }
 
 impl Simulation {
@@ -164,12 +168,85 @@ impl Simulation {
         self.memory.defeated.clone()
     }
 
+    /// Remembers that the body `uid` belongs to the named area actor, if it
+    /// has a key, so it is still there on a later visit and in saves.
+    pub(crate) fn note_body(&mut self, uid: EntityUid) {
+        if let Some(key) = self.memory.actor_keys.get(&uid).cloned() {
+            self.memory.body_keys.insert(uid, key);
+        }
+    }
+
+    /// Bodies remembered from other areas, with those in the current area as
+    /// they stand now.
+    pub(crate) fn saved_bodies(&self) -> BTreeMap<String, SavedBody> {
+        let mut bodies = self.memory.bodies.clone();
+        for (uid, key) in &self.memory.body_keys {
+            let (Some(body), Some(purse)) = (self.interactables.get(uid), self.bodies.get(uid))
+            else {
+                continue;
+            };
+            bodies.insert(
+                key.clone(),
+                SavedBody {
+                    name: body.name.clone(),
+                    position: body.position,
+                    gold: purse.gold,
+                    gems: purse.gems,
+                    items: self
+                        .economy
+                        .containers
+                        .get(uid)
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+            );
+        }
+        bodies
+    }
+
+    /// Puts back the body of the area actor named `key`, if one was left
+    /// there, with what it still carries. Returns its identifier and state.
+    /// The host shows it lying down instead of placing the actor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sim::Simulation;
+    ///
+    /// assert!(Simulation::new(1).register_area_body("crypt/ghoul", 2.0).is_none());
+    /// ```
+    pub fn register_area_body(
+        &mut self,
+        key: &str,
+        radius_m: f32,
+    ) -> Option<(EntityUid, SavedBody)> {
+        let saved = self.memory.bodies.get(key)?.clone();
+        let uid = self.register_interactable(crate::SimInteractable {
+            name: saved.name.clone(),
+            kind: acrux_domain::interaction::InteractableKind::Body,
+            position: saved.position,
+            radius_m,
+        });
+        self.economy.containers.insert(uid, saved.items.clone());
+        self.bodies.insert(
+            uid,
+            crate::simulation::BodyPurse {
+                gold: saved.gold,
+                gems: saved.gems,
+            },
+        );
+        self.memory.body_keys.insert(uid, key.to_string());
+        Some((uid, saved))
+    }
+
     /// Records the current area's doors and forgets its live ids.
     pub(crate) fn leave_area_memory(&mut self) {
         self.memory.doors = self.saved_doors();
         self.memory.actor_keys.clear();
         self.memory.door_keys.clear();
         self.memory.ground_items.clear();
+        self.memory.bodies = self.saved_bodies();
+        self.memory.body_keys.clear();
     }
 
     /// Replaces what is remembered with a save. The live ids are dropped, so
@@ -178,10 +255,12 @@ impl Simulation {
         &mut self,
         defeated: BTreeSet<String>,
         doors: BTreeMap<String, SavedDoor>,
+        bodies: BTreeMap<String, SavedBody>,
     ) {
         self.memory = AreaMemory {
             defeated,
             doors,
+            bodies,
             ..AreaMemory::default()
         };
     }
@@ -209,7 +288,8 @@ mod tests {
     fn test_pick_up_ground_item_takes_all_or_nothing() -> Result<(), Box<dyn std::error::Error>> {
         let data =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
-        let party = acrux_domain::party::PartyDefinition::load_from_file(&data.join("party.ron"))?;
+        let party =
+            acrux_domain::party::PartyDefinition::load_from_file(&data.join("characters.ron"))?;
         for (item, taken) in [("steel_helm", true), ("no_such_item", false)] {
             let mut sim = Simulation::new(1);
             sim.set_rules(acrux_domain::rules::RulesContent::load_from_dir(&data)?);

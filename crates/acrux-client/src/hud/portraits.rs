@@ -187,6 +187,7 @@ pub(super) fn rebuild_portraits(
         let key = settings
             .0
             .controls
+            .keys
             .select_member
             .get(slot)
             .map_or_else(String::new, |key| format!("{key:?}"));

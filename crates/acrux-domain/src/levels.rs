@@ -4,6 +4,7 @@
 //! Experience thresholds (`levels.ron`) with a formula fallback.
 
 use crate::rules_loader::{RulesError, parse_keyed, read};
+use crate::system_rules::SystemRules;
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -68,6 +69,9 @@ impl ClassLevelThresholds {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LevelDatabase {
     entries: BTreeMap<ContentId, ClassLevelThresholds>,
+    /// The campaign's stat and leveling rules, which govern how levels are
+    /// gained: the level cap, the fallback curve, and hit points per level.
+    pub system: SystemRules,
 }
 
 impl LevelDatabase {
@@ -89,7 +93,10 @@ impl LevelDatabase {
         for entry in entries.values() {
             entry.validate()?;
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            system: SystemRules::default(),
+        })
     }
 
     /// Reads and parses a RON file.
@@ -130,8 +137,10 @@ impl LevelDatabase {
     /// class has no table.
     #[must_use]
     pub fn xp_for_level(&self, class_id: &ContentId, level: u32) -> u64 {
-        self.get(class_id)
-            .map_or_else(|| formula_xp(level), |t| t.xp_for_level(level))
+        self.get(class_id).map_or_else(
+            || self.system.leveling.xp_for_level(level),
+            |t| t.xp_for_level(level),
+        )
     }
 }
 

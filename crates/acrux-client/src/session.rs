@@ -178,6 +178,23 @@ pub enum WorldLayer {
     Actor,
 }
 
+/// The bindable key a Bevy [`KeyCode`] stands for, if any.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::session::input_key;
+/// use acrux_domain::config::InputKey;
+/// use bevy::prelude::KeyCode;
+///
+/// assert_eq!(input_key(KeyCode::KeyJ), Some(InputKey::J));
+/// assert_eq!(input_key(KeyCode::Digit1), None);
+/// ```
+#[must_use]
+pub fn input_key(code: KeyCode) -> Option<InputKey> {
+    InputKey::ALL.into_iter().find(|k| key_code(*k) == code)
+}
+
 /// Maps a bindable [`InputKey`] to a Bevy [`KeyCode`].
 ///
 /// # Examples
@@ -232,6 +249,7 @@ pub const fn key_code(key: InputKey) -> KeyCode {
         InputKey::F12 => KeyCode::F12,
         InputKey::Tab => KeyCode::Tab,
         InputKey::Space => KeyCode::Space,
+        InputKey::Enter => KeyCode::Enter,
         InputKey::Escape => KeyCode::Escape,
         InputKey::Home => KeyCode::Home,
         InputKey::ShiftLeft => KeyCode::ShiftLeft,
@@ -259,6 +277,7 @@ impl Plugin for SessionPlugin {
             .unwrap_or_default();
         let mut simulation = Simulation::new(0);
         simulation.set_controls(settings.controls.clone());
+        simulation.set_search_bodies(settings.search_bodies);
         simulation.time.hour = settings.initial_hour % 24;
 
         app.insert_resource(CameraState {

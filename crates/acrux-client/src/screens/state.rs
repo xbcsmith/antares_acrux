@@ -9,6 +9,7 @@
 use super::creation::{CreationDraft, CreationEdit};
 use super::routing::{NpcRole, Screen, ScreenStack};
 use super::view_stronghold::StrongholdTab;
+use acrux_domain::config::KeyAction;
 use acrux_domain::inventory::EquipSlot;
 use acrux_domain::party::Party;
 use acrux_domain::resources::RestDuration;
@@ -159,6 +160,14 @@ pub enum ScreenAction {
     RefreshSlots,
     /// Ask before deleting a slot.
     ConfirmDelete(String),
+    /// Wait for the next key press to bind to an action, or stop waiting.
+    Rebind(Option<KeyAction>),
+    /// Go back to the campaign's key map.
+    ResetKeys,
+    /// Ask before quitting the game, or take the question back.
+    ConfirmQuit(bool),
+    /// Quit the game.
+    Quit,
     /// Choose who the next item or spell is used on.
     SelectTarget(EntityUid),
     /// Open another screen (pause menu entries).
@@ -198,6 +207,10 @@ pub struct SpellSelected {
     pub spell_id: ContentId,
 }
 
+/// The player asked to drop their own key map and use the campaign's.
+#[derive(bevy::prelude::Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetKeyMap;
+
 /// What applying an action produced.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ActionOutcome {
@@ -205,6 +218,10 @@ pub struct ActionOutcome {
     pub commands: Vec<GameCommand>,
     /// A spell picked for aiming in combat.
     pub spell_selected: Option<SpellSelected>,
+    /// The player confirmed quitting the game.
+    pub quit: bool,
+    /// The player asked to drop their own key map.
+    pub reset_keys: bool,
 }
 
 /// Open screens and the choices made on them.
@@ -226,6 +243,10 @@ pub struct ScreenState {
     pub target: Option<EntityUid>,
     /// Slot awaiting delete confirmation.
     pub confirm_delete: Option<String>,
+    /// The pause menu is asking whether to quit.
+    pub confirm_quit: bool,
+    /// Action waiting for its new key on the controls screen.
+    pub rebinding: Option<KeyAction>,
     /// Area to reload after a successful load, until the host handles it.
     pub reload_area: Option<Option<ContentId>>,
     /// Character creation wizard draft.
@@ -403,6 +424,13 @@ impl ScreenState {
             ScreenAction::StrongholdTab(tab) => self.stronghold_tab = tab,
             ScreenAction::TreasuryAmount(amount) => self.treasury_amount = Some(amount),
             ScreenAction::ConfirmDelete(slot) => self.confirm_delete = Some(slot),
+            ScreenAction::Rebind(action) => self.rebinding = action,
+            ScreenAction::ResetKeys => {
+                self.rebinding = None;
+                out.reset_keys = true;
+            }
+            ScreenAction::ConfirmQuit(ask) => self.confirm_quit = ask,
+            ScreenAction::Quit => out.quit = self.confirm_quit,
             ScreenAction::SwitchRole { npc_id, role } => {
                 out.commands = self.open(Screen::Npc { npc_id, role });
             }
@@ -577,6 +605,18 @@ impl ScreenState {
 mod tests {
     use super::*;
     use crate::screens::test_support::{rules, test_party};
+
+    #[test]
+    fn test_apply_quit_requires_confirmation_first() {
+        let rules = rules();
+        let party = test_party(&rules);
+        let mut state = ScreenState::default();
+        assert!(!state.apply(ScreenAction::Quit, &party, false).quit);
+        state.apply(ScreenAction::ConfirmQuit(true), &party, false);
+        assert!(state.apply(ScreenAction::Quit, &party, true).quit);
+        state.apply(ScreenAction::ConfirmQuit(false), &party, false);
+        assert!(!state.apply(ScreenAction::Quit, &party, false).quit);
+    }
 
     #[test]
     fn test_apply_with_exploration_and_combat_routes_item_use() {

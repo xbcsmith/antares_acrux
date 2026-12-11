@@ -59,6 +59,7 @@ const fn cursor_for(kind: InteractableKind) -> SystemCursorIcon {
         InteractableKind::Door => SystemCursorIcon::Pointer,
         InteractableKind::Container => SystemCursorIcon::Grab,
         InteractableKind::GroundItem => SystemCursorIcon::Copy,
+        InteractableKind::Body => SystemCursorIcon::Grab,
     }
 }
 
@@ -69,6 +70,7 @@ const fn outline_color(kind: InteractableKind) -> Color {
         InteractableKind::Door => Color::srgb(0.3, 0.8, 1.0),
         InteractableKind::Container => Color::srgb(1.0, 0.8, 0.2),
         InteractableKind::GroundItem => Color::srgb(1.0, 1.0, 1.0),
+        InteractableKind::Body => Color::srgb(0.7, 0.7, 0.7),
     }
 }
 

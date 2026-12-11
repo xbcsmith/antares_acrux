@@ -40,22 +40,14 @@
         ),
     ),
     controls: (
-        move_forward: W,
-        move_backward: S,
-        move_left: A,
-        move_right: D,
-        walk_modifier: ShiftLeft,
-        toggle_camera: V,
-        cycle_lead: Tab,
-        snap_to_lead: C,
-        cancel: Escape,
-        // One key per party slot 1..=6.
-        select_member: (F1, F2, F3, F4, F5, F6),
+        // Key bindings live in campaign.ron (key_map).
         double_tap_secs: 0.35,
         interaction_radius_m: 2.0,
         walk_speed_mps: 2.0,
         run_speed_mps: 4.5,
     ),
+    // Loot stays on slain monsters until the party searches them.
+    search_bodies: true,
     // Mixer volumes in 0.0..=1.0.
     audio: (
         master_volume: 1.0,

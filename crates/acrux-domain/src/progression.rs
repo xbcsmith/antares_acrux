@@ -5,7 +5,7 @@
 
 use crate::character::CharacterSheet;
 use crate::classes::ClassDefinition;
-use crate::levels::{LevelDatabase, MAX_LEVEL};
+use crate::levels::LevelDatabase;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -22,7 +22,7 @@ pub enum ProgressionMode {
 /// Errors produced by progression.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum ProgressionError {
-    /// Already at [`MAX_LEVEL`].
+    /// Already at the campaign's maximum level.
     #[error("Maximum level reached")]
     MaxLevelReached,
     /// The next level is not yet earned.
@@ -67,7 +67,7 @@ pub fn training_cost(level: u32, base_cost: u64) -> u64 {
 #[must_use]
 pub fn can_level_up(sheet: &CharacterSheet, levels: &LevelDatabase) -> bool {
     sheet.is_alive()
-        && sheet.level < MAX_LEVEL
+        && sheet.level < levels.system.leveling.max_level
         && sheet.experience >= levels.xp_for_level(&sheet.class_id, sheet.level + 1)
 }
 
@@ -86,7 +86,7 @@ pub fn level_up(
     if !sheet.is_alive() {
         return Err(ProgressionError::CharacterDead);
     }
-    if sheet.level >= MAX_LEVEL {
+    if sheet.level >= levels.system.leveling.max_level {
         return Err(ProgressionError::MaxLevelReached);
     }
     let needed = levels.xp_for_level(&sheet.class_id, sheet.level + 1);
@@ -97,8 +97,12 @@ pub fn level_up(
         });
     }
     sheet.level += 1;
-    let die = roll(class.hit_die).clamp(1, class.hit_die.max(1));
-    let hp = (i32::from(die) + sheet.stats.endurance.modifier()).max(1);
+    let system = &levels.system;
+    let hp = system.leveling.hp_for_level(
+        class.hit_die,
+        roll(class.hit_die),
+        system.bonus(sheet.stats.endurance),
+    );
     let hp_gained = u16::try_from(hp)
         .unwrap_or(1)
         .saturating_add(sheet.feat_bonuses.hp_per_level);
@@ -209,6 +213,38 @@ mod tests {
         gold = 150;
         let up = train(&mut sheet, &mut gold, 100, class, &levels, &mut roll)?;
         assert_eq!((up.level, up.hp_gained, up.sp_gained, gold), (2, 3, 2, 50));
+        Ok(())
+    }
+
+    #[test]
+    fn test_level_up_follows_campaign_level_cap_and_hp_rules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::system_rules::HpGain;
+        let classes = ClassDatabase::from_ron(r#"[(id: "knight", name: "Knight", hit_die: 10)]"#)?;
+        let races = RaceDatabase::from_ron(r#"[(id: "human", name: "Human")]"#)?;
+        let class = classes.get(&ContentId::new("knight")?).ok_or("class")?;
+        let race = races.get(&ContentId::new("human")?).ok_or("race")?;
+        let mut levels = LevelDatabase::default();
+        levels.system.leveling.max_level = 2;
+        levels.system.leveling.hp_gain = HpGain::Max;
+        levels.system.modifier.divisor = 0;
+        let mut sheet = CharacterSheet::create_with(
+            ContentId::new("k")?,
+            "K",
+            class,
+            race,
+            Stats::default(),
+            &levels,
+        );
+        sheet.experience = 1_000_000;
+        let up = level_up(&mut sheet, class, &levels, &mut |_| 1)?;
+        // The maximum of a d10, with no Endurance modifier.
+        assert_eq!((up.level, up.hp_gained), (2, 10));
+        assert!(!can_level_up(&sheet, &levels));
+        assert_eq!(
+            level_up(&mut sheet, class, &levels, &mut |_| 1),
+            Err(ProgressionError::MaxLevelReached)
+        );
         Ok(())
     }
 }

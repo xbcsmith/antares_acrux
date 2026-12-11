@@ -344,7 +344,7 @@ fn data_dir() -> std::path::PathBuf {
 fn test_dispatch_combat_hooks_fire_from_a_real_fight() {
     let mut sim = Simulation::new(11);
     sim.set_rules(RulesContent::load_from_dir(&data_dir()).expect("rules"));
-    let def = PartyDefinition::load_from_file(&data_dir().join("party.ron")).expect("party");
+    let def = PartyDefinition::load_from_file(&data_dir().join("characters.ron")).expect("party");
     sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
         .expect("party spawns");
     sim.set_script_library(library(&[("probe", &probe_source())]));

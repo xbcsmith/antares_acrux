@@ -11,7 +11,10 @@
 use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity, WfcPieceEntity};
 use acrux_client::headless::{headless_app, verify};
 use acrux_client::party::PartySpawnState;
-use acrux_client::screens::{SaveDirectory, ScreensPlugin, default_save_dir};
+use acrux_client::screens::{
+    PlayerPreferences, PreferencesPath, SaveDirectory, ScreensPlugin, default_preferences_path,
+    default_save_dir,
+};
 use acrux_client::session::{InteractableEntity, PartyAvatar};
 use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
 use acrux_client::{
@@ -186,11 +189,38 @@ fn main() -> ExitCode {
     }
 
     let asset_root_str = campaign_root.to_string_lossy().into_owned();
+    let preferences_path = default_preferences_path();
+    let prefs = preferences_path
+        .as_deref()
+        .map_or_else(PlayerPreferences::default, PlayerPreferences::load);
+    let display = prefs.display;
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(AssetPlugin {
-        file_path: asset_root_str,
-        ..default()
-    }));
+    app.add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                file_path: asset_root_str,
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Acrux".to_string(),
+                    mode: if display.fullscreen {
+                        bevy::window::WindowMode::BorderlessFullscreen(
+                            bevy::window::MonitorSelection::Primary,
+                        )
+                    } else {
+                        bevy::window::WindowMode::Windowed
+                    },
+                    resolution: (display.width, display.height).into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+    );
+    app.insert_resource(prefs);
+    if let Some(path) = preferences_path {
+        app.insert_resource(PreferencesPath(path));
+    }
     app.add_plugins(PhysicsPlugins::default());
     app.insert_resource(active_campaign);
     app.insert_resource(PartySpawnState::with_spawn_point(args.spawn));

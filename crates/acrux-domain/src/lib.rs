@@ -46,6 +46,7 @@ pub mod skill_resolver;
 pub mod skills;
 pub mod stats;
 pub mod stronghold;
+pub mod system_rules;
 pub mod tactics;
 pub mod timestamp;
 pub mod transactions;

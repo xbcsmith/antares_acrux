@@ -76,7 +76,7 @@ pub(super) fn switch_lead(
     mut snap: MessageWriter<SnapCameraToLead>,
 ) {
     let controls = &settings.0.controls;
-    for (slot, key) in controls.select_member.iter().enumerate() {
+    for (slot, key) in controls.keys.select_member.iter().enumerate() {
         if !keys.just_pressed(key_code(*key)) {
             continue;
         }
@@ -88,7 +88,7 @@ pub(super) fn switch_lead(
             snap.write(SnapCameraToLead);
         }
     }
-    if keys.just_pressed(key_code(controls.cycle_lead)) {
+    if keys.just_pressed(key_code(controls.keys.cycle_lead)) {
         taps.reset();
         commands_out.write(SimCommand(GameCommand::CycleLead));
     }
@@ -100,7 +100,7 @@ pub(super) fn cancel_orders(
     settings: Res<ClientSettings>,
     mut commands_out: MessageWriter<SimCommand>,
 ) {
-    if keys.just_pressed(key_code(settings.0.controls.cancel)) {
+    if keys.just_pressed(key_code(settings.0.controls.keys.cancel)) {
         commands_out.write(SimCommand(GameCommand::CancelOrders));
     }
 }

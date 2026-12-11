@@ -22,6 +22,8 @@ pub enum InteractableKind {
     Container,
     /// An item lying on the ground.
     GroundItem,
+    /// A slain creature that can be searched.
+    Body,
 }
 
 impl InteractableKind {
@@ -41,6 +43,7 @@ impl InteractableKind {
             Self::Monster => "Attack",
             Self::Door | Self::Container => "Open",
             Self::GroundItem => "Pick up",
+            Self::Body => "Search",
         }
     }
 }
