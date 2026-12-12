@@ -61,7 +61,9 @@ impl Simulation {
     #[must_use]
     pub fn stronghold_stats(&self) -> StrongholdStats {
         self.stronghold_definition()
-            .map_or_else(StrongholdStats::default, |d| self.stronghold.stats(d))
+            .map_or_else(StrongholdStats::default, |d| {
+                self.stronghold.stats(d, &self.rules.levels.system.modifier)
+            })
     }
 
     /// Tier of one building, or the highest tier of any when `slot` is `None`.
@@ -457,7 +459,12 @@ impl Simulation {
         out: &mut Vec<GameEvent>,
     ) -> Result<(), String> {
         let recipe = def.recipe(id).ok_or("there is no such recipe")?;
-        if self.stronghold.stats(def).research < recipe.min_research {
+        if self
+            .stronghold
+            .stats(def, &self.rules.levels.system.modifier)
+            .research
+            < recipe.min_research
+        {
             return Err(format!("needs research {}", recipe.min_research));
         }
         if let Some(missing) = self.unmet_prerequisite(&recipe.prerequisites) {

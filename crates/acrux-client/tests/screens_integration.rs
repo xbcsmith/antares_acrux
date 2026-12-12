@@ -372,3 +372,68 @@ fn test_controls_rebind_swaps_saves_and_resets() {
     app.update();
     assert_eq!(rest(&app), InputKey::J);
 }
+
+#[test]
+fn test_quick_save_autosave_and_title_screen_follow_their_rules() {
+    use acrux_client::session::SimCommand;
+    use acrux_protocol::save::SaveCommand;
+    let mut app = logic_app();
+    // The save commands the screens sent since the last call.
+    let sent = |app: &mut App| -> Vec<SaveCommand> {
+        app.world_mut()
+            .resource_mut::<Messages<SimCommand>>()
+            .drain()
+            .filter_map(|c| match c.0 {
+                GameCommand::Save(save) => Some(save),
+                _ => None,
+            })
+            .collect()
+    };
+    let save = |slot: &str| SaveCommand::Save { slot: slot.into() };
+    let load = |slot: &str| SaveCommand::Load { slot: slot.into() };
+
+    press(&mut app, KeyCode::F7);
+    assert_eq!(sent(&mut app), [save("quicksave")]);
+    press(&mut app, KeyCode::F8);
+    assert_eq!(sent(&mut app), [load("quicksave")]);
+
+    // An entered area is autosaved once the party is there, and only once.
+    // (There is no input plugin to clear the last key press.)
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.world_mut()
+        .resource_mut::<ScreenState>()
+        .autosave_pending = true;
+    app.update();
+    app.update();
+    let autosaves = sent(&mut app)
+        .into_iter()
+        .filter(|c| *c == save("autosave"))
+        .count();
+    assert_eq!(autosaves, 1);
+
+    // Nothing opens over the title screen and Escape does not close it.
+    let opened = app
+        .world_mut()
+        .resource_mut::<ScreenState>()
+        .open(Screen::Title);
+    assert_eq!(opened.len(), 1, "opening the title lists the saved games");
+    press(&mut app, KeyCode::KeyI);
+    press(&mut app, KeyCode::Escape);
+    let open = app
+        .world()
+        .resource::<ScreenState>()
+        .stack
+        .screens()
+        .to_vec();
+    assert_eq!(open, [Screen::Title]);
+    // Entering an area behind the title screen does not autosave.
+    app.world_mut()
+        .resource_mut::<ScreenState>()
+        .observe(&GameEvent::AreaLoaded {
+            area_id: id("outdoor_meadow"),
+        });
+    app.update();
+    assert!(sent(&mut app).is_empty());
+}

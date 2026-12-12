@@ -333,6 +333,10 @@ pub struct KeyMap {
     pub combat_end_turn: InputKey,
     /// Flee from combat.
     pub combat_flee: InputKey,
+    /// Save to the quick save slot.
+    pub quick_save: InputKey,
+    /// Load the quick save slot.
+    pub quick_load: InputKey,
     /// Keys using hotbar maneuvers `1..=5` during a party turn in combat.
     /// They take priority over `select_member` while a fight is under way.
     pub maneuver_hotbar: [InputKey; 5],
@@ -367,6 +371,8 @@ impl Default for KeyMap {
             combat_disengage: InputKey::X,
             combat_end_turn: InputKey::Enter,
             combat_flee: InputKey::B,
+            quick_save: InputKey::F7,
+            quick_load: InputKey::F8,
             maneuver_hotbar: [
                 InputKey::F1,
                 InputKey::F2,
@@ -415,11 +421,13 @@ pub enum KeyAction {
     CombatDisengage,
     CombatEndTurn,
     CombatFlee,
+    QuickSave,
+    QuickLoad,
 }
 
 impl KeyAction {
     /// Every rebindable action, grouped as shown on the controls screen.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::MoveForward,
         Self::MoveBackward,
         Self::MoveLeft,
@@ -443,6 +451,8 @@ impl KeyAction {
         Self::CombatDisengage,
         Self::CombatEndTurn,
         Self::CombatFlee,
+        Self::QuickSave,
+        Self::QuickLoad,
     ];
 
     /// What the action is called on the controls screen.
@@ -480,6 +490,8 @@ impl KeyAction {
             Self::CombatDisengage => "Disengage",
             Self::CombatEndTurn => "End turn",
             Self::CombatFlee => "Flee",
+            Self::QuickSave => "Quick save",
+            Self::QuickLoad => "Quick load",
         }
     }
 
@@ -518,6 +530,8 @@ impl KeyAction {
             Self::CombatDisengage => "Combat",
             Self::CombatEndTurn => "Combat",
             Self::CombatFlee => "Combat",
+            Self::QuickSave => "Saving",
+            Self::QuickLoad => "Saving",
         }
     }
 }
@@ -558,6 +572,8 @@ impl KeyMap {
             KeyAction::CombatDisengage => self.combat_disengage,
             KeyAction::CombatEndTurn => self.combat_end_turn,
             KeyAction::CombatFlee => self.combat_flee,
+            KeyAction::QuickSave => self.quick_save,
+            KeyAction::QuickLoad => self.quick_load,
         }
     }
 
@@ -586,6 +602,8 @@ impl KeyMap {
             KeyAction::CombatDisengage => &mut self.combat_disengage,
             KeyAction::CombatEndTurn => &mut self.combat_end_turn,
             KeyAction::CombatFlee => &mut self.combat_flee,
+            KeyAction::QuickSave => &mut self.quick_save,
+            KeyAction::QuickLoad => &mut self.quick_load,
         }
     }
 

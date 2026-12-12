@@ -10,6 +10,7 @@ use super::{
 };
 use crate::party::Character;
 use crate::stats::Attribute;
+use crate::system_rules::ModifierRule;
 use crate::types::{ContentId, GameTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,9 +154,9 @@ pub enum UpgradeError {
 }
 
 /// How good a companion is at a post: `1 + level / 2` plus the modifier of the
-/// post's key attribute, never below 1.
+/// post's key attribute under the campaign's `rule`, never below 1.
 #[must_use]
-pub fn companion_rating(character: &Character, role: StaffRole) -> u32 {
+pub fn companion_rating(character: &Character, role: StaffRole, rule: &ModifierRule) -> u32 {
     let attribute = match role {
         StaffRole::Marshal => Attribute::Might,
         StaffRole::Steward | StaffRole::Arcanist => Attribute::Intellect,
@@ -165,7 +166,7 @@ pub fn companion_rating(character: &Character, role: StaffRole) -> u32 {
     let (level, modifier) = character
         .sheet
         .as_ref()
-        .map_or((1, 0), |s| (s.level, s.stats.get(attribute).modifier()));
+        .map_or((1, 0), |s| (s.level, rule.of(s.stats.get(attribute))));
     let rating = i64::from(1 + level / 2) + i64::from(modifier);
     u32::try_from(rating.max(1)).unwrap_or(1)
 }
@@ -309,9 +310,12 @@ impl StrongholdState {
         definition: &StrongholdDefinition,
         agent: &AgentRef,
         role: StaffRole,
+        rule: &ModifierRule,
     ) -> u32 {
         match agent {
-            AgentRef::Companion(id) => self.benched(id).map_or(0, |c| companion_rating(c, role)),
+            AgentRef::Companion(id) => self
+                .benched(id)
+                .map_or(0, |c| companion_rating(c, role, rule)),
             AgentRef::Specialist(id) => definition.specialist(id).map_or(0, |s| {
                 if s.role == role {
                     s.rating
@@ -325,7 +329,7 @@ impl StrongholdState {
     /// Statistics from the base values, standing buildings, earned prestige,
     /// and staff who are present and paid.
     #[must_use]
-    pub fn stats(&self, definition: &StrongholdDefinition) -> StrongholdStats {
+    pub fn stats(&self, definition: &StrongholdDefinition, rule: &ModifierRule) -> StrongholdStats {
         let base = definition.base_stats;
         let mut stats = StrongholdStats {
             security: base.security,
@@ -346,7 +350,7 @@ impl StrongholdState {
             if unpaid || self.on_mission(agent) || !self.has_agent(agent) {
                 continue;
             }
-            let rating = self.rating(definition, agent, *role);
+            let rating = self.rating(definition, agent, *role, rule);
             stats.add(role.stat(), i32::try_from(rating).unwrap_or(i32::MAX));
         }
         stats
@@ -354,9 +358,14 @@ impl StrongholdState {
 
     /// Gold earned on `day`.
     #[must_use]
-    pub fn daily_income(&self, definition: &StrongholdDefinition, day: u32) -> u64 {
+    pub fn daily_income(
+        &self,
+        definition: &StrongholdDefinition,
+        day: u32,
+        rule: &ModifierRule,
+    ) -> u64 {
         let rules = &definition.economy;
-        let economy = u64::try_from(self.stats(definition).economy.max(0)).unwrap_or(0);
+        let economy = u64::try_from(self.stats(definition, rule).economy.max(0)).unwrap_or(0);
         let buildings: u64 = self
             .built_tiers(definition)
             .map(|t| u64::from(t.bonuses.daily_income))
@@ -605,20 +614,84 @@ mod tests {
         state
             .assignments
             .insert(StaffRole::Steward, steward.clone());
-        assert_eq!(state.stats(&def).security, 4);
-        assert_eq!(state.stats(&def).economy, 6);
+        assert_eq!(state.stats(&def, &ModifierRule::default()).security, 4);
+        assert_eq!(state.stats(&def, &ModifierRule::default()).economy, 6);
         // stipend 10 + 6 economy * 3 + building 7, and rent on day 7.
-        assert_eq!(state.daily_income(&def, 6), 35);
-        assert_eq!(state.daily_income(&def, 7), 85);
+        assert_eq!(state.daily_income(&def, 6, &ModifierRule::default()), 35);
+        assert_eq!(state.daily_income(&def, 7, &ModifierRule::default()), 85);
         assert_eq!(state.daily_upkeep(&def), 5);
         state.in_arrears = true;
-        assert_eq!(state.stats(&def).economy, 2, "unpaid staff give nothing");
+        assert_eq!(
+            state.stats(&def, &ModifierRule::default()).economy,
+            2,
+            "unpaid staff give nothing"
+        );
         state.in_arrears = false;
         state.missions.push(ActiveMission {
             mission_id: id("m"),
             agent: steward,
             complete_at: 10,
         });
-        assert_eq!(state.stats(&def).economy, 2, "absent staff give nothing");
+        assert_eq!(
+            state.stats(&def, &ModifierRule::default()).economy,
+            2,
+            "absent staff give nothing"
+        );
+    }
+
+    #[test]
+    fn test_companion_rating_follows_the_campaign_modifier_rule()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::classes::ClassDatabase;
+        use crate::races::RaceDatabase;
+        use crate::stats::Stats;
+        use crate::types::{EntityUid, WorldPos};
+        let classes = ClassDatabase::from_ron(r#"[(id: "k", name: "K", hit_die: 10)]"#)?;
+        let races = RaceDatabase::from_ron(r#"[(id: "h", name: "H")]"#)?;
+        let (class, race) = (
+            classes.get(&id("k")).ok_or("class")?,
+            races.get(&id("h")).ok_or("race")?,
+        );
+        let mut stats = Stats::default();
+        stats.might.current = 18;
+        let sheet = crate::character::CharacterSheet::create(id("c"), "C", class, race, stats);
+        let level = sheet.level;
+        let character = Character {
+            uid: EntityUid::new(),
+            id: id("c"),
+            name: "C".to_string(),
+            model_id: id("m"),
+            hp: 1,
+            max_hp: 1,
+            portrait_color: [0.0; 3],
+            equipment: BTreeMap::new(),
+            position: WorldPos::default(),
+            yaw_rad: 0.0,
+            stealth_modifier: 0,
+            sheet: Some(sheet),
+            conditions: Vec::new(),
+        };
+        let none = ModifierRule {
+            base: 10,
+            divisor: 0,
+        };
+        let steep = ModifierRule {
+            base: 10,
+            divisor: 1,
+        };
+        let base = 1 + level / 2;
+        assert_eq!(
+            companion_rating(&character, StaffRole::Marshal, &ModifierRule::default()),
+            base + 4
+        );
+        assert_eq!(
+            companion_rating(&character, StaffRole::Marshal, &none),
+            base
+        );
+        assert_eq!(
+            companion_rating(&character, StaffRole::Marshal, &steep),
+            base + 8
+        );
+        Ok(())
     }
 }

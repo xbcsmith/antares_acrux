@@ -32,7 +32,9 @@ impl Simulation {
         if !self.stronghold.founded {
             return;
         }
-        let before = self.stronghold.stats(def);
+        let before = self
+            .stronghold
+            .stats(def, &self.rules.levels.system.modifier);
         let now = total_minutes(self.time);
         let first_new = events.len();
         while self.stronghold.last_processed_day < self.time.day {
@@ -49,7 +51,9 @@ impl Simulation {
         if advancing {
             self.engage_siege(def, world, events);
         }
-        let stats = self.stronghold.stats(def);
+        let stats = self
+            .stronghold
+            .stats(def, &self.rules.levels.system.modifier);
         if stats != before {
             events.push(event(StrongholdEvent::StatsChanged { stats }));
         }
@@ -124,7 +128,9 @@ impl Simulation {
     }
 
     fn process_day(&mut self, def: &StrongholdDefinition, day: u32, events: &mut Vec<GameEvent>) {
-        let income = self.stronghold.daily_income(def, day);
+        let income = self
+            .stronghold
+            .daily_income(def, day, &self.rules.levels.system.modifier);
         let upkeep = self.stronghold.daily_upkeep(def);
         let resources = self.stronghold.daily_resources(def);
         let state = &mut self.stronghold;
@@ -232,7 +238,12 @@ impl Simulation {
             let Some(mission) = def.mission(&active.mission_id) else {
                 continue;
             };
-            let rating = self.stronghold.rating(def, &active.agent, mission.role);
+            let rating = self.stronghold.rating(
+                def,
+                &active.agent,
+                mission.role,
+                &self.rules.levels.system.modifier,
+            );
             let roll: u32 = self.rng.random_range(1..=20);
             let success = roll + rating >= mission.difficulty;
             let day = day_of(active.complete_at);

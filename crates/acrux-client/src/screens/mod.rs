@@ -73,7 +73,7 @@ pub use state::{
     ActionOutcome, MerchantTab, ResetKeyMap, ScreenAction, ScreenState, SpellSelected,
 };
 pub use stronghold_feedback::describe_stronghold_event;
-pub use systems::ScreenTargets;
+pub use systems::{AUTOSAVE_SLOT, QUICKSAVE_SLOT, ScreenTargets, ShowTitle};
 pub use view_items::{
     InventoryView, ItemRow, SheetSummary, SlotRow, equip_status, inventory_view, item_kind_label,
     item_rows, sheet_summary, slot_label,
@@ -110,7 +110,7 @@ impl Plugin for ScreensLogicPlugin {
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<SpellSelected>()
             .add_message::<ResetKeyMap>()
-            .add_systems(Startup, systems::configure_save_dir)
+            .add_systems(Startup, (systems::configure_save_dir, systems::open_title))
             .add_systems(
                 Update,
                 (
@@ -127,6 +127,7 @@ impl Plugin for ScreensLogicPlugin {
                         .before(AcruxSet::Simulate),
                     (systems::open_from_interactions, systems::observe_events)
                         .after(AcruxSet::Simulate),
+                    systems::autosave.after(AcruxSet::Simulate),
                     systems::register_targets.in_set(AcruxSet::Sync),
                 ),
             );

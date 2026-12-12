@@ -660,12 +660,18 @@ fn run_simulation(
     mut session: ResMut<GameSession>,
     mut log: ResMut<GameLog>,
     host: HostWorld,
+    screens: Option<Res<crate::screens::ScreenState>>,
 ) {
+    // The world waits behind the title screen.
+    let on_title = screens
+        .as_ref()
+        .is_some_and(|s| s.stack.top() == Some(&crate::screens::Screen::Title));
     let advance = GameCommand::Advance {
         delta_secs: time.delta_secs(),
     };
     host.with_world(|world| {
-        for command in incoming.read().map(|c| c.0.clone()).chain([advance]) {
+        let advancing = (!on_title).then_some(advance);
+        for command in incoming.read().map(|c| c.0.clone()).chain(advancing) {
             for event in session.0.step_with_world(command, world) {
                 log_event(&mut log, &session, &event);
                 outgoing.write(SimEvent(event));

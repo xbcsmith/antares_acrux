@@ -78,6 +78,8 @@ pub enum Screen {
     Rest,
     /// Pause menu with save and load.
     Pause,
+    /// The title screen shown before play starts.
+    Title,
     /// Key bindings.
     Controls,
     /// Character creation wizard.

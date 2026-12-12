@@ -7,12 +7,15 @@ use super::draw_build::{draw_creation, draw_levelup};
 use super::draw_common::DrawCtx;
 use super::draw_inventory::draw_inventory;
 use super::draw_stronghold::draw_stronghold;
-use super::draw_system::{draw_container, draw_controls, draw_pause, draw_rest, draw_spellbook};
+use super::draw_system::{
+    draw_container, draw_controls, draw_pause, draw_rest, draw_spellbook, draw_title,
+};
 use super::draw_town::draw_npc;
 use super::preferences::PlayerPreferences;
 use super::routing::Screen;
 use super::state::{ResetKeyMap, ScreenAction, ScreenState, SpellSelected};
 use super::view_stronghold::stronghold_view;
+use crate::area_loader::ActiveCampaign;
 use crate::session::{ClientSettings, GameSession, SimCommand, UiPointerState};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -24,6 +27,7 @@ fn title(screen: &Screen, session: &GameSession) -> String {
         Screen::SpellBook => "Spellbook".to_string(),
         Screen::Rest => "Camp".to_string(),
         Screen::Pause => "Paused".to_string(),
+        Screen::Title => String::new(),
         Screen::Controls => "Controls".to_string(),
         Screen::Creation => "Create Character".to_string(),
         Screen::LevelUp => "Level Up".to_string(),
@@ -39,7 +43,7 @@ fn title(screen: &Screen, session: &GameSession) -> String {
 fn default_size(screen: &Screen) -> [f32; 2] {
     match screen {
         Screen::Inventory | Screen::Container { .. } => [720.0, 460.0],
-        Screen::Pause => [520.0, 420.0],
+        Screen::Pause | Screen::Title => [520.0, 420.0],
         Screen::Controls => [460.0, 520.0],
         Screen::Rest | Screen::SpellBook => [480.0, 360.0],
         Screen::Creation | Screen::LevelUp => [560.0, 460.0],
@@ -61,6 +65,7 @@ pub fn draw_screens(
     mut prefs: ResMut<PlayerPreferences>,
     mut exit: MessageWriter<AppExit>,
     mut resets: MessageWriter<ResetKeyMap>,
+    campaign: Option<Res<ActiveCampaign>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if ctx.is_pointer_over_egui() {
@@ -103,6 +108,14 @@ pub fn draw_screens(
                 lodgers: session.0.lodgers(),
                 actions: RefCell::new(Vec::new()),
             };
+            if matches!(screen, Screen::Title) {
+                let name = campaign
+                    .as_ref()
+                    .map_or("Acrux", |c| c.database.metadata.name.as_str());
+                draw_title(ctx, &draw, name);
+                actions.extend(draw.actions.into_inner());
+                continue;
+            }
             let mut open = true;
             egui::Window::new(title(screen, &session))
                 .id(egui::Id::new(("acrux_screen", screen_key(screen))))
@@ -113,6 +126,7 @@ pub fn draw_screens(
                     Screen::Inventory => draw_inventory(ui, &draw),
                     Screen::SpellBook => draw_spellbook(ui, &draw),
                     Screen::Rest => draw_rest(ui, &draw),
+                    Screen::Title => {}
                     Screen::Pause => {
                         draw_pause(ui, &draw, &mut slot_name, &mut edited, settings.0.audio)
                     }

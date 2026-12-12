@@ -37,6 +37,8 @@ pub enum MerchantTab {
 pub enum ScreenAction {
     /// Close a screen.
     Close(Screen),
+    /// Show or leave the saved games list on the title screen.
+    TitleLoad(bool),
     /// Choose whose backpack and sheet to show.
     SelectMember(EntityUid),
     /// Choose the merchant tab.
@@ -245,6 +247,11 @@ pub struct ScreenState {
     pub confirm_delete: Option<String>,
     /// The pause menu is asking whether to quit.
     pub confirm_quit: bool,
+    /// The title screen is showing its saved games instead of its buttons.
+    pub title_load: bool,
+    /// An area was entered and the game should be autosaved once the party
+    /// has arrived.
+    pub autosave_pending: bool,
     /// Action waiting for its new key on the controls screen.
     pub rebinding: Option<KeyAction>,
     /// Area to reload after a successful load, until the host handles it.
@@ -314,7 +321,7 @@ impl ScreenState {
             } => vec![GameCommand::Economy(EconomyCommand::OpenShop {
                 npc_id: npc_id.clone(),
             })],
-            Screen::Pause => vec![GameCommand::Save(SaveCommand::ListSlots)],
+            Screen::Pause | Screen::Title => vec![GameCommand::Save(SaveCommand::ListSlots)],
             _ => Vec::new(),
         }
     }
@@ -324,6 +331,10 @@ impl ScreenState {
     /// the post-load reload need remembering.
     pub fn observe(&mut self, event: &GameEvent) {
         match event {
+            GameEvent::AreaLoaded { .. } => {
+                // Not the area the world starts in behind the title screen.
+                self.autosave_pending = self.stack.top() != Some(&Screen::Title);
+            }
             GameEvent::Save(SaveEvent::Slots { slots }) => self.slots.clone_from(slots),
             GameEvent::Save(SaveEvent::Saved { info }) => {
                 self.notice = Some(format!("Saved to '{}'.", info.slot));
@@ -418,6 +429,7 @@ impl ScreenState {
         let economy = |command| GameCommand::Economy(command);
         match action {
             ScreenAction::Close(screen) => self.stack.close(&screen),
+            ScreenAction::TitleLoad(show) => self.title_load = show,
             ScreenAction::SelectMember(uid) => self.selected = Some(uid),
             ScreenAction::MerchantTab(tab) => self.merchant_tab = tab,
             ScreenAction::SelectTarget(uid) => self.target = Some(uid),

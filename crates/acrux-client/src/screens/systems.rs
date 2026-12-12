@@ -21,10 +21,66 @@ use acrux_domain::config::KeyMap;
 use acrux_domain::interaction::PropKind;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::types::{ContentId, EntityUid};
-use acrux_protocol::GameEvent;
+use acrux_protocol::save::SaveCommand;
 use acrux_protocol::script::{ScriptNotice, ServiceKind};
+use acrux_protocol::{GameCommand, GameEvent};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Slot written by the quick save key and read by the quick load key.
+pub const QUICKSAVE_SLOT: &str = "quicksave";
+/// Slot written whenever the party enters an area.
+pub const AUTOSAVE_SLOT: &str = "autosave";
+
+/// Marks that the game starts on the title screen. The binary adds it; tests
+/// and headless runs start in the world.
+#[derive(Resource, Debug, Default)]
+pub struct ShowTitle;
+
+/// Opens the title screen when the game starts with [`ShowTitle`].
+pub fn open_title(
+    show: Option<Res<ShowTitle>>,
+    mut state: ResMut<ScreenState>,
+    mut commands_out: MessageWriter<SimCommand>,
+) {
+    if show.is_none() {
+        return;
+    }
+    for command in state.open(Screen::Title) {
+        commands_out.write(SimCommand(command));
+    }
+}
+
+/// Saves to the autosave slot once the party stands in an area it just
+/// entered. Skipped during combat and conversations, which cannot be saved.
+pub fn autosave(
+    mut state: ResMut<ScreenState>,
+    session: Res<GameSession>,
+    spawn: Res<PartySpawnState>,
+    campaign: Option<Res<ActiveCampaign>>,
+    mut commands_out: MessageWriter<SimCommand>,
+) {
+    if !state.autosave_pending {
+        return;
+    }
+    if session.0.combat_active() || session.0.dialogue_active() {
+        state.autosave_pending = false;
+        return;
+    }
+    let arrived = match (&spawn.spawned_area, campaign.as_deref()) {
+        (Some(spawned), Some(campaign)) => campaign.loaded_area_id.as_ref() == Some(spawned),
+        // Without a campaign (tests) the area is whatever the simulation holds.
+        (_, None) => true,
+        _ => false,
+    };
+    if !arrived || state.stack.top() == Some(&Screen::Title) {
+        return;
+    }
+    state.autosave_pending = false;
+    commands_out.write(SimCommand(GameCommand::Save(SaveCommand::Save {
+        slot: AUTOSAVE_SLOT.to_string(),
+    })));
+}
 
 /// NPCs and containers that screens can open, by interactable identifier.
 #[derive(Resource, Debug, Default)]
@@ -51,7 +107,8 @@ pub fn handle_hotkeys(
         return;
     };
     // A conversation owns the keyboard: Escape leaves it instead of pausing.
-    if session.0.dialogue_active() {
+    // The title screen owns it too: nothing opens over it and Escape is ignored.
+    if session.0.dialogue_active() || state.stack.top() == Some(&Screen::Title) {
         return;
     }
     let controls = &settings.0.controls;
@@ -70,6 +127,24 @@ pub fn handle_hotkeys(
         }
         if keys.just_pressed(key_code(key)) && press_hotkey(&mut state.stack, hotkey, in_combat) {
             state.notice = None;
+        }
+    }
+    for (key, command) in [
+        (
+            controls.keys.quick_save,
+            SaveCommand::Save {
+                slot: QUICKSAVE_SLOT.to_string(),
+            },
+        ),
+        (
+            controls.keys.quick_load,
+            SaveCommand::Load {
+                slot: QUICKSAVE_SLOT.to_string(),
+            },
+        ),
+    ] {
+        if keys.just_pressed(key_code(key)) {
+            commands_out.write(SimCommand(GameCommand::Save(command)));
         }
     }
     let cancel = key_code(controls.keys.cancel);
