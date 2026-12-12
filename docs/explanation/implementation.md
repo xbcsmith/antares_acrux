@@ -1415,3 +1415,14 @@ the default values.
   time through the real-time rate.
 - The builder edits the two settings and the month names on the Metadata tab,
   and the test campaign names its twelve months.
+
+## New Game Starts Over
+
+`capture_new_game` keeps a `GameSnapshot` (the `NewGameSnapshot` resource) when
+the party first arrives in the first area; the world waits behind the title
+screen, so nothing has happened yet. `ScreenAction::NewGame` sets
+`ScreenState::new_game_requested`, and `apply_new_game` restores that snapshot
+into the simulation and asks for the area to be rebuilt the same way a load
+does. It is refused during combat, which a restore would leave running. When the
+title was reached from play it shows Resume, New Game, Load, and Quit; at
+startup it shows New Game, Load, and Quit and New Game only closes the title.

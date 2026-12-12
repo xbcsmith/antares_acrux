@@ -108,6 +108,7 @@ impl Plugin for ScreensLogicPlugin {
             .init_resource::<ScreenState>()
             .init_resource::<ScreenTargets>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<systems::NewGameSnapshot>()
             .add_message::<SpellSelected>()
             .add_message::<ResetKeyMap>()
             .add_systems(Startup, (systems::configure_save_dir, systems::open_title))
@@ -128,6 +129,10 @@ impl Plugin for ScreensLogicPlugin {
                     (systems::open_from_interactions, systems::observe_events)
                         .after(AcruxSet::Simulate),
                     systems::autosave.after(AcruxSet::Simulate),
+                    systems::capture_new_game.after(AcruxSet::Simulate),
+                    systems::apply_new_game
+                        .before(systems::apply_loaded_game)
+                        .before(AcruxSet::Simulate),
                     systems::register_targets.in_set(AcruxSet::Sync),
                 ),
             );

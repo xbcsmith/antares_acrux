@@ -437,3 +437,34 @@ fn test_quick_save_autosave_and_title_screen_follow_their_rules() {
     app.update();
     assert!(sent(&mut app).is_empty());
 }
+
+#[test]
+fn test_new_game_restores_the_opening_state_and_closes_the_title() {
+    use acrux_client::screens::ScreenAction;
+    let mut app = logic_app();
+    app.update();
+    let opening_day = app.world().resource::<GameSession>().0.time.day;
+    app.world_mut().resource_mut::<GameSession>().0.time.day += 5;
+    let party = app
+        .world()
+        .resource::<GameSession>()
+        .0
+        .party()
+        .expect("party")
+        .clone();
+    {
+        let mut state = app.world_mut().resource_mut::<ScreenState>();
+        state.apply(ScreenAction::MainMenu, &party, false);
+        assert_eq!(state.stack.screens(), [Screen::Title]);
+        assert!(state.title_resume);
+        state.apply(ScreenAction::NewGame, &party, false);
+    }
+    app.update();
+    let state = app.world().resource::<ScreenState>();
+    assert!(state.stack.is_empty());
+    assert!(!state.title_resume);
+    assert_eq!(
+        app.world().resource::<GameSession>().0.time.day,
+        opening_day
+    );
+}

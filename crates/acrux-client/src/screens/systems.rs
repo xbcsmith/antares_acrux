@@ -82,6 +82,61 @@ pub fn autosave(
     })));
 }
 
+/// The game as it stood when the party first arrived, kept so New Game can
+/// start over without reloading the campaign.
+#[derive(Resource, Debug, Default)]
+pub struct NewGameSnapshot(pub Option<acrux_protocol::snapshot::GameSnapshot>);
+
+/// Keeps the opening state of the game once the party has arrived in the first
+/// area. The world waits behind the title screen, so nothing has happened yet.
+pub fn capture_new_game(
+    mut kept: ResMut<NewGameSnapshot>,
+    session: Res<GameSession>,
+    spawn: Res<PartySpawnState>,
+    campaign: Option<Res<ActiveCampaign>>,
+) {
+    if kept.0.is_some() || session.0.party().is_none() {
+        return;
+    }
+    let arrived = match (&spawn.spawned_area, campaign.as_deref()) {
+        (Some(spawned), Some(campaign)) => campaign.loaded_area_id.as_ref() == Some(spawned),
+        (_, None) => true,
+        _ => false,
+    };
+    if arrived && !session.0.combat_active() && !session.0.dialogue_active() {
+        kept.0 = Some(session.0.snapshot());
+    }
+}
+
+/// Carries out New Game: the simulation goes back to the opening state and the
+/// world is rebuilt around it, as after a load. Refused during combat, which a
+/// restore would leave running. With nothing kept yet the game is unplayed, so
+/// the title simply closes.
+pub fn apply_new_game(
+    mut state: ResMut<ScreenState>,
+    kept: Res<NewGameSnapshot>,
+    mut session: ResMut<GameSession>,
+) {
+    if !std::mem::take(&mut state.new_game_requested) {
+        return;
+    }
+    if session.0.combat_active() {
+        state.notice = Some("Not during combat.".to_string());
+        return;
+    }
+    if let Some(snapshot) = &kept.0 {
+        let area = snapshot.area_id.clone();
+        if let Err(err) = session.0.restore(snapshot.clone()) {
+            state.notice = Some(format!("Could not start a new game: {err}"));
+            return;
+        }
+        state.reload_area = Some(area);
+    }
+    state.stack.clear();
+    state.title_resume = false;
+    state.title_load = false;
+}
+
 /// NPCs and containers that screens can open, by interactable identifier.
 #[derive(Resource, Debug, Default)]
 pub struct ScreenTargets {

@@ -149,6 +149,10 @@ not renamed to the Dungeons and Dragons names.
 
 - **Main menu (done).** A title screen with New Game, Load, and Quit. It used to
   start directly in the world.
+- **New Game starts over (done).** New Game used to only close the title. It now
+  puts the game back to its opening state, so it also works after returning to
+  the title from play, where the first button resumes the game in progress. It
+  is refused during combat.
 - **Autosave and quicksave (done).** Save automatically when entering an area,
   and let the player save and load with one key each, so a defeat does not cost
   much progress.
