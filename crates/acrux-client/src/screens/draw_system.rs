@@ -394,13 +394,14 @@ fn title_contents(ui: &mut egui::Ui, draw: &DrawCtx<'_>, campaign_name: &str) {
                 }
                 return;
             }
-            let first = if draw.state.title_resume {
-                "Resume"
-            } else {
-                "New Game"
-            };
-            if ui.add_sized(size, egui::Button::new(first)).clicked() {
-                draw.act(ScreenAction::Close(super::routing::Screen::Title));
+            if draw.state.title_resume {
+                if ui.add_sized(size, egui::Button::new("Resume")).clicked() {
+                    draw.act(ScreenAction::Close(super::routing::Screen::Title));
+                }
+                ui.add_space(8.0);
+            }
+            if ui.add_sized(size, egui::Button::new("New Game")).clicked() {
+                draw.act(ScreenAction::NewGame);
             }
             ui.add_space(8.0);
             let has_saves = !draw.state.slots.is_empty();

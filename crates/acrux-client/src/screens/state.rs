@@ -39,6 +39,8 @@ pub enum ScreenAction {
     Close(Screen),
     /// Show or leave the saved games list on the title screen.
     TitleLoad(bool),
+    /// Start over from the campaign's opening state.
+    NewGame,
     /// Leave the game in progress and go back to the title screen. The game
     /// waits there and can be resumed or replaced by a saved one.
     MainMenu,
@@ -255,6 +257,8 @@ pub struct ScreenState {
     /// The title screen was reached from a game in progress, so its first
     /// button resumes that game.
     pub title_resume: bool,
+    /// The player chose New Game; `apply_new_game` carries it out.
+    pub new_game_requested: bool,
     /// An area was entered and the game should be autosaved once the party
     /// has arrived.
     pub autosave_pending: bool,
@@ -459,6 +463,7 @@ impl ScreenState {
         match action {
             ScreenAction::Close(screen) => self.stack.close(&screen),
             ScreenAction::TitleLoad(show) => self.title_load = show,
+            ScreenAction::NewGame => self.new_game_requested = true,
             ScreenAction::MainMenu => {
                 self.stack.clear();
                 self.title_load = false;
