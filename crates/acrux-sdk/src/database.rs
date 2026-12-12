@@ -184,7 +184,7 @@ impl ContentDatabase {
         let mut rules = RulesContent::load_from_dir(&campaign_dir.join("data"))
             .map_err(|e| DatabaseError::Rules(Box::new(e)))?;
         // The stat and leveling rules belong to the campaign metadata.
-        rules.levels.system = metadata.rules;
+        rules.levels.system = metadata.rules.clone();
         if let Some(path) = &metadata.stronghold {
             rules.stronghold = Some(load_stronghold(campaign_dir, path)?);
         }

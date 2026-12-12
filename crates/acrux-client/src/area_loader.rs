@@ -496,6 +496,7 @@ pub fn sync_active_area(
         day: 1,
         hour: active_campaign.database.config.initial_hour,
         minute: 0,
+        second: 0,
     };
 
     let stream_override = active_campaign

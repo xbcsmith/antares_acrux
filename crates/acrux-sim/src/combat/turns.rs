@@ -247,6 +247,9 @@ impl Simulation {
                     runtime.cooldowns.tick_round();
                 }
                 self.combat.maneuvers.tick_round();
+                // Combat conditions count in rounds, so only the clock moves.
+                let spent = self.rules.levels.system.time.combat_seconds_per_round;
+                self.time.advance_seconds(spent);
                 out.push(CombatEvent::RoundStarted { round });
             }
             let next = self

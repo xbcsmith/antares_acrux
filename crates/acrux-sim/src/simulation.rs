@@ -23,8 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Longest time slice a single [`GameCommand::Advance`] may simulate.
 pub const MAX_ADVANCE_SECS: f32 = 0.25;
 
-const GAME_MINUTES_PER_SECOND: f32 = 1.0;
-
 /// Coin and gems a slain monster carried, handed over when the body is first
 /// searched. Items wait in the body's container.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -538,6 +536,12 @@ impl Simulation {
                     self.dispatch_scripts(exit, events.len(), world, &mut events);
                     scan_from = events.len();
                 }
+                if self.economy.area_id.is_some() {
+                    // Crossing between areas takes time; the first area of a
+                    // game does not.
+                    let travel = self.rules.levels.system.time.travel_minutes;
+                    self.pass_seconds(travel.saturating_mul(60), &mut events);
+                }
                 self.economy.area_id = Some(area_id.clone());
                 events.push(GameEvent::AreaLoaded { area_id });
             }
@@ -646,6 +650,15 @@ impl Simulation {
         }
     }
 
+    /// Spends `seconds` of game time. Conditions and party buffs count down
+    /// on each whole minute the clock crosses.
+    pub(crate) fn pass_seconds(&mut self, seconds: u32, events: &mut Vec<GameEvent>) {
+        let minutes = self.time.advance_seconds(seconds);
+        if minutes > 0 {
+            self.minutes_passed(minutes, events);
+        }
+    }
+
     fn advance(&mut self, delta_secs: f32, world: &dyn MovementWorld, events: &mut Vec<GameEvent>) {
         if !delta_secs.is_finite() || delta_secs <= 0.0 {
             return;
@@ -660,11 +673,11 @@ impl Simulation {
             return;
         }
         self.scripts.tick(dt);
-        self.clock_fraction += dt * GAME_MINUTES_PER_SECOND;
+        let rate = self.rules.levels.system.time.minutes_per_second.max(0.0);
+        self.clock_fraction += dt * rate * 60.0;
         if self.clock_fraction >= 1.0 {
             let whole = self.clock_fraction.floor();
-            self.time.advance_minutes(whole as u32);
-            self.minutes_passed(whole as u32, events);
+            self.pass_seconds(whole as u32, events);
             self.clock_fraction -= whole;
         }
         self.advance_companions(dt, events);

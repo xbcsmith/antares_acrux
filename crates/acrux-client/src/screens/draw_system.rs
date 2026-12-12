@@ -252,6 +252,9 @@ pub fn draw_pause(
         if ui.button("Resume").clicked() {
             ctx.act(ScreenAction::Close(super::routing::Screen::Pause));
         }
+        if ui.button("Main menu").clicked() {
+            ctx.act(ScreenAction::MainMenu);
+        }
         if ctx.state.confirm_quit {
             ui.colored_label(
                 egui::Color32::from_rgb(230, 190, 90),
@@ -391,7 +394,12 @@ fn title_contents(ui: &mut egui::Ui, draw: &DrawCtx<'_>, campaign_name: &str) {
                 }
                 return;
             }
-            if ui.add_sized(size, egui::Button::new("New Game")).clicked() {
+            let first = if draw.state.title_resume {
+                "Resume"
+            } else {
+                "New Game"
+            };
+            if ui.add_sized(size, egui::Button::new(first)).clicked() {
                 draw.act(ScreenAction::Close(super::routing::Screen::Title));
             }
             ui.add_space(8.0);

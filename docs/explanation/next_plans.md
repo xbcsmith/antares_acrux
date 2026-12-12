@@ -74,6 +74,36 @@ long form instead of two columns.
   it in game. A new game starts with the campaign's key map. The player's
   changes are stored in the save game, and loading that save restores them. They
   never change the campaign on disk.
+- **Pause stops time (done).** Game time, movement, and combat hold still while
+  the pause menu is open.
+- **Main menu button (done).** The pause menu can return to the title screen.
+
+## Time system
+
+- **Time system (done).** Similar to Antares: a calendar with years and months,
+  a campaign-set clock speed, and the date on the HUD.
+- **Clock seconds (done).** `GameTime` gains a `second` (0 to 59, default 0 so
+  old saves load). The clock runs in seconds: the real-time rate
+  (`minutes_per_second`) is converted to game seconds, and conditions and spell
+  durations still count down on whole minutes crossed. The HUD keeps showing
+  minutes, because seconds would change every frame.
+- **Month names (done).** The calendar can list a name for each month
+  (`month_names` in `rules.time.calendar`). When the list is empty the HUD shows
+  `M2`; when it is set it shows the name, for example `Y1 Frostfall D3 07:05`.
+  The validator requires the list to be empty or to have exactly
+  `months_per_year` names. `Calendar` stops being `Copy`, because it owns the
+  names.
+- **Combat rounds cost time (done).** Each combat round that begins spends
+  `combat_seconds_per_round` game seconds (default 6, the usual tabletop round).
+  The real-time clock is stopped during combat today, so a long fight used to
+  cost nothing. Setting it to 0 keeps the old behavior.
+- **Travel costs time (done).** Walking already moves the clock at the real-time
+  rate. Crossing from one area to another now also spends `travel_minutes`
+  (default 10; 0 turns it off). The first area of a new game and loading a save
+  cost nothing. Conditions and spell durations count down for the time spent,
+  and the stronghold and shops see the new day if midnight is passed.
+- **Both are settings (done).** `combat_seconds_per_round` and `travel_minutes`
+  sit beside `minutes_per_second` in `rules.time`, and the builder edits them.
 
 COMPLETE
 

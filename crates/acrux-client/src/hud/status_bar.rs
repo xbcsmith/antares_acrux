@@ -8,7 +8,7 @@ use crate::area_loader::ActiveCampaign;
 use crate::input::formation::{cycle_formation, toggle_group};
 use crate::session::{CameraState, ClientSettings, GameSession, SimCommand};
 use acrux_domain::config::CameraMode;
-use acrux_domain::types::{GameTime, TimeOfDay};
+use acrux_domain::types::{Calendar, GameTime, TimeOfDay};
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -51,20 +51,31 @@ fn on_status_press(
     press.propagate(false);
 }
 
-/// Formats the calendar day and 24-hour clock.
+/// Formats the calendar date and 24-hour clock.
 ///
 /// # Examples
 ///
 /// ```
 /// use acrux_client::hud::status_bar::format_clock;
-/// use acrux_domain::types::GameTime;
+/// use acrux_domain::types::{Calendar, GameTime};
 ///
-/// let time = GameTime { day: 3, hour: 7, minute: 5 };
-/// assert_eq!(format_clock(time), "Day 3  07:05");
+/// let time = GameTime { day: 33, hour: 7, minute: 5, second: 0 };
+/// assert_eq!(format_clock(time, &Calendar::default()), "Y1 M2 D3  07:05");
+///
+/// let named = Calendar { month_names: vec!["Frost".into(); 12], ..Calendar::default() };
+/// assert_eq!(format_clock(time, &named), "Y1 Frost D3  07:05");
 /// ```
 #[must_use]
-pub fn format_clock(time: GameTime) -> String {
-    format!("Day {}  {:02}:{:02}", time.day, time.hour, time.minute)
+pub fn format_clock(time: GameTime, calendar: &Calendar) -> String {
+    let date = time.date(calendar);
+    format!(
+        "Y{} {} D{}  {:02}:{:02}",
+        date.year,
+        calendar.month_name(date.month),
+        date.day,
+        time.hour,
+        time.minute
+    )
 }
 
 /// Display name of a time-of-day period.
@@ -155,7 +166,7 @@ pub(super) fn update_status_bar(
                 let time = session.0.time;
                 format!(
                     "{}  {}",
-                    format_clock(time),
+                    format_clock(time, &session.0.rules().levels.system.time.calendar),
                     time_of_day_name(time.time_of_day())
                 )
             }

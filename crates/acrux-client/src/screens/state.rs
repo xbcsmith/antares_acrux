@@ -39,6 +39,9 @@ pub enum ScreenAction {
     Close(Screen),
     /// Show or leave the saved games list on the title screen.
     TitleLoad(bool),
+    /// Leave the game in progress and go back to the title screen. The game
+    /// waits there and can be resumed or replaced by a saved one.
+    MainMenu,
     /// Choose whose backpack and sheet to show.
     SelectMember(EntityUid),
     /// Choose the merchant tab.
@@ -249,6 +252,9 @@ pub struct ScreenState {
     pub confirm_quit: bool,
     /// The title screen is showing its saved games instead of its buttons.
     pub title_load: bool,
+    /// The title screen was reached from a game in progress, so its first
+    /// button resumes that game.
+    pub title_resume: bool,
     /// An area was entered and the game should be autosaved once the party
     /// has arrived.
     pub autosave_pending: bool,
@@ -418,6 +424,29 @@ impl ScreenState {
         }
     }
 
+    /// Whether the world holds still because the pause menu or the title
+    /// screen is open, even when another screen is stacked on top of it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::screens::{Screen, ScreenState};
+    ///
+    /// let mut state = ScreenState::default();
+    /// state.open(Screen::Inventory);
+    /// assert!(!state.time_frozen());
+    /// state.open(Screen::Pause);
+    /// state.open(Screen::Controls);
+    /// assert!(state.time_frozen());
+    /// ```
+    #[must_use]
+    pub fn time_frozen(&self) -> bool {
+        self.stack
+            .screens()
+            .iter()
+            .any(|s| matches!(s, Screen::Pause | Screen::Title))
+    }
+
     /// Translates a player action into commands, updating screen choices.
     ///
     /// `in_combat` routes item use through the combat protocol, where it
@@ -430,6 +459,12 @@ impl ScreenState {
         match action {
             ScreenAction::Close(screen) => self.stack.close(&screen),
             ScreenAction::TitleLoad(show) => self.title_load = show,
+            ScreenAction::MainMenu => {
+                self.stack.clear();
+                self.title_load = false;
+                self.title_resume = true;
+                out.commands = self.open(Screen::Title);
+            }
             ScreenAction::SelectMember(uid) => self.selected = Some(uid),
             ScreenAction::MerchantTab(tab) => self.merchant_tab = tab,
             ScreenAction::SelectTarget(uid) => self.target = Some(uid),

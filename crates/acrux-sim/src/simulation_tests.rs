@@ -227,6 +227,49 @@ fn test_advance_moves_the_clock_and_ignores_bad_delta() {
 }
 
 #[test]
+fn test_clock_follows_the_campaign_minutes_per_second() {
+    // (minutes per second, expected minutes after 2.1 s)
+    for (rate, expected) in [(0.0, 0), (1.0, 2), (10.0, 21)] {
+        let mut sim = Simulation::new(1);
+        let mut rules = acrux_domain::rules::RulesContent::default();
+        rules.levels.system.time.minutes_per_second = rate;
+        sim.set_rules(rules);
+        let start = u32::from(sim.time.hour) * 60 + u32::from(sim.time.minute);
+        run(&mut sim, 2.1, &FlatGround);
+        let now = u32::from(sim.time.hour) * 60 + u32::from(sim.time.minute);
+        assert_eq!(now - start, expected, "rate {rate}");
+    }
+}
+
+#[test]
+fn test_travel_between_areas_costs_the_campaign_travel_minutes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (a, b) = (
+        acrux_domain::types::ContentId::new("a")?,
+        acrux_domain::types::ContentId::new("b")?,
+    );
+    // (travel minutes, expected minutes spent on the second load)
+    for (travel, expected) in [(0, 0), (10, 10), (90, 90)] {
+        let mut sim = Simulation::new(1);
+        let mut rules = acrux_domain::rules::RulesContent::default();
+        rules.levels.system.time.travel_minutes = travel;
+        sim.set_rules(rules);
+        let at = |sim: &Simulation| {
+            (
+                u32::from(sim.time.hour) * 60 + u32::from(sim.time.minute),
+                sim.time.second,
+            )
+        };
+        let start = at(&sim);
+        sim.step(GameCommand::LoadArea { area_id: a.clone() });
+        assert_eq!(at(&sim), start, "the first area is free");
+        sim.step(GameCommand::LoadArea { area_id: b.clone() });
+        assert_eq!(at(&sim).0 - start.0, expected, "travel {travel}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_respawn_keeps_gold() {
     let mut sim = sim_with_party(2);
     let mut def = definition(2);

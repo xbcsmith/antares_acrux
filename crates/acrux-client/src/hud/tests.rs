@@ -17,7 +17,7 @@ use crate::terrain_render::ActiveTerrainState;
 use acrux_domain::areas::{GrassConfig, OutdoorGeneratorConfig, TerrainNoiseConfig};
 use acrux_domain::interaction::InteractableKind;
 use acrux_domain::party::{PartyDefinition, PartyMemberDef};
-use acrux_domain::types::{ContentId, EntityUid, GameTime, WorldPos};
+use acrux_domain::types::{Calendar, ContentId, EntityUid, GameTime, WorldPos};
 use acrux_protocol::GameCommand;
 use acrux_sim::FlatGround;
 use bevy::camera::NormalizedRenderTarget;
@@ -246,6 +246,7 @@ fn test_status_bar_shows_gold_time_and_reach() {
         day: 2,
         hour: 18,
         minute: 4,
+        second: 0,
     };
     app.update();
     let values: Vec<(StatusField, String)> = app
@@ -261,7 +262,7 @@ fn test_status_bar_shows_gold_time_and_reach() {
             .map(|(_, v)| v.as_str())
     };
     assert_eq!(value(StatusField::Gold), Some("Gold 75"));
-    assert_eq!(value(StatusField::Time), Some("Day 2  18:04  Dusk"));
+    assert_eq!(value(StatusField::Time), Some("Y1 M1 D2  18:04  Dusk"));
     assert_eq!(value(StatusField::Reach), Some("Reach 2.0 m"));
 }
 
@@ -271,8 +272,12 @@ fn test_format_clock_pads_hours_and_minutes() {
         day: 1,
         hour: 0,
         minute: 0,
+        second: 0,
     };
-    assert_eq!(format_clock(midnight), "Day 1  00:00");
+    assert_eq!(
+        format_clock(midnight, &Calendar::default()),
+        "Y1 M1 D1  00:00"
+    );
 }
 
 #[test]

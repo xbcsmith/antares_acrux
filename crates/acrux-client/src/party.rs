@@ -662,10 +662,8 @@ fn run_simulation(
     host: HostWorld,
     screens: Option<Res<crate::screens::ScreenState>>,
 ) {
-    // The world waits behind the title screen.
-    let on_title = screens
-        .as_ref()
-        .is_some_and(|s| s.stack.top() == Some(&crate::screens::Screen::Title));
+    // The world waits behind the title screen and the pause menu.
+    let on_title = screens.as_ref().is_some_and(|s| s.time_frozen());
     let advance = GameCommand::Advance {
         delta_secs: time.delta_secs(),
     };
