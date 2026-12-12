@@ -30,6 +30,8 @@
         combat_disengage: X,
         combat_end_turn: Enter,
         combat_flee: B,
+        quick_save: F7,
+        quick_load: F8,
         maneuver_hotbar: (F1, F2, F3, F4, F5),
         // One key per party slot 1..=6.
         select_member: (F1, F2, F3, F4, F5, F6),

@@ -117,8 +117,8 @@ not renamed to the Dungeons and Dragons names.
 
 ## Main menu and saving
 
-- **Main menu.** A title screen with New Game, Load, and Quit. Today the game
-  starts directly in the world.
-- **Autosave and quicksave.** Save automatically when entering an area, and let
-  the player save and load with one key each, so a defeat does not cost much
-  progress.
+- **Main menu (done).** A title screen with New Game, Load, and Quit. It used to
+  start directly in the world.
+- **Autosave and quicksave (done).** Save automatically when entering an area,
+  and let the player save and load with one key each, so a defeat does not cost
+  much progress.

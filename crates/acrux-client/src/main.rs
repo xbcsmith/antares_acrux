@@ -12,8 +12,8 @@ use acrux_client::area_loader::{ActiveCampaign, AreaActorEntity, WfcPieceEntity}
 use acrux_client::headless::{headless_app, verify};
 use acrux_client::party::PartySpawnState;
 use acrux_client::screens::{
-    PlayerPreferences, PreferencesPath, SaveDirectory, ScreensPlugin, default_preferences_path,
-    default_save_dir,
+    PlayerPreferences, PreferencesPath, SaveDirectory, ScreensPlugin, ShowTitle,
+    default_preferences_path, default_save_dir,
 };
 use acrux_client::session::{InteractableEntity, PartyAvatar};
 use acrux_client::terrain_render::{TerrainChunkEntity, TerrainScatterProp};
@@ -236,6 +236,8 @@ fn main() -> ExitCode {
         AcruxPhase7Plugin,
     ));
     app.add_plugins(ScreensPlugin);
+    // Play starts on the title screen.
+    app.insert_resource(ShowTitle);
     app.add_plugins((
         acrux_client::dialogue::DialoguePlugin,
         acrux_client::banter::BanterPlugin,

@@ -357,3 +357,81 @@ pub fn draw_controls(ui: &mut egui::Ui, ctx: &DrawCtx<'_>, keys: &KeyMap, custom
         }
     });
 }
+
+/// Draws the title screen over the whole window: New Game, Load, and Quit, or
+/// the saved games when Load was chosen.
+pub fn draw_title(ctx: &egui::Context, draw: &DrawCtx<'_>, campaign_name: &str) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::new("acrux_title"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(20, 20, 24))
+                .show(ui, |ui| {
+                    ui.set_min_size(screen.size());
+                    title_contents(ui, draw, campaign_name);
+                });
+        });
+}
+
+fn title_contents(ui: &mut egui::Ui, draw: &DrawCtx<'_>, campaign_name: &str) {
+    {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.18).max(24.0));
+            ui.label(egui::RichText::new("Acrux").size(56.0).strong());
+            ui.label(egui::RichText::new(campaign_name).size(20.0));
+            ui.add_space(32.0);
+            let size = egui::vec2(220.0, 40.0);
+            if draw.state.title_load {
+                title_saves(ui, draw);
+                ui.add_space(12.0);
+                if ui.add_sized(size, egui::Button::new("Back")).clicked() {
+                    draw.act(ScreenAction::TitleLoad(false));
+                }
+                return;
+            }
+            if ui.add_sized(size, egui::Button::new("New Game")).clicked() {
+                draw.act(ScreenAction::Close(super::routing::Screen::Title));
+            }
+            ui.add_space(8.0);
+            let has_saves = !draw.state.slots.is_empty();
+            let load = ui.add_enabled(has_saves, egui::Button::new("Load").min_size(size));
+            if load.clicked() {
+                draw.act(ScreenAction::TitleLoad(true));
+            }
+            ui.add_space(8.0);
+            if ui.add_sized(size, egui::Button::new("Quit")).clicked() {
+                // The title screen has nothing to lose, so it asks nothing.
+                draw.act(ScreenAction::ConfirmQuit(true));
+                draw.act(ScreenAction::Quit);
+            }
+            notice_line(ui, draw);
+        });
+    }
+}
+
+fn title_saves(ui: &mut egui::Ui, draw: &DrawCtx<'_>) {
+    ui.heading("Saved games");
+    egui::ScrollArea::vertical()
+        .max_height(320.0)
+        .show(ui, |ui| {
+            for row in slot_rows(draw.state.slots.clone()) {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{} | {} | {} | day {} | {} members",
+                        row.slot, row.saved_at, row.area, row.day, row.party_size
+                    ));
+                    let gate = if row.loadable {
+                        Ok(())
+                    } else {
+                        Err("Saved by an incompatible version")
+                    };
+                    if gated_button(ui, "Load", gate) {
+                        draw.act(ScreenAction::Load(row.slot.clone()));
+                    }
+                });
+            }
+        });
+    notice_line(ui, draw);
+}

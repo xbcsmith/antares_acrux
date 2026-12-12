@@ -73,7 +73,12 @@ impl Keep<'_> {
             .filter(|a| !only_free || !self.state.on_mission(a))
             .map(|agent| AgentChoice {
                 name: self.state.agent_name(self.def, &agent),
-                rating: self.state.rating(self.def, &agent, role),
+                rating: self.state.rating(
+                    self.def,
+                    &agent,
+                    role,
+                    &self.sim.rules().levels.system.modifier,
+                ),
                 agent,
             })
             .collect()
@@ -338,7 +343,11 @@ pub fn stronghold_view(sim: &Simulation) -> Option<StrongholdView> {
             .map(|(id, n)| (id.to_string(), *n))
             .collect(),
         stats,
-        income: state.daily_income(def, sim.time.day.saturating_add(1)),
+        income: state.daily_income(
+            def,
+            sim.time.day.saturating_add(1),
+            &sim.rules().levels.system.modifier,
+        ),
         upkeep: state.daily_upkeep(def),
         in_arrears: state.in_arrears,
         buildings: (0..def.building_slots.len())

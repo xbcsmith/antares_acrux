@@ -1341,5 +1341,34 @@ section plays as before. The stat names are still the Might and Magic ones.
   reported against the character. The feat level check uses the campaign's cap.
 - **Builder**: the Metadata tab has a `rules` form.
 
-Not covered: the stronghold's companion rating still uses the default modifier
-formula, and `MAX_LEVEL` and `formula_xp` remain as the default values.
+The stronghold follows the same modifier rule: `companion_rating`,
+`StrongholdState::rating`, `stats`, and `daily_income` take the campaign's
+`ModifierRule`, so a companion's rating at a post (and with it the keep's stats
+and income) uses the campaign's formula. `MAX_LEVEL` and `formula_xp` remain as
+the default values.
+
+## Title Screen, Autosave, and Quick Save
+
+- **Title screen**: `Screen::Title` is drawn over the whole window by
+  `draw_title` with New Game, Load, and Quit. Load shows the saved games, and
+  loading one closes the title. New Game closes it, because the campaign's
+  starting state is already in place. Quit exits without asking. The binary
+  inserts the `ShowTitle` marker resource, and `open_title` opens the screen at
+  startup; tests and the headless verifier do not insert it, so they start in
+  the world. While the title is open nothing opens over it, Escape and the
+  hotkeys are ignored, and `run_simulation` does not advance game time, so the
+  world waits behind it.
+- **Autosave**: when the party enters an area (`AreaLoaded`),
+  `ScreenState::autosave_pending` is set, and the `autosave` system saves to the
+  `autosave` slot once the party stands in that area. Entering an area behind
+  the title screen, and areas entered during combat or a conversation (which
+  cannot be saved), do not autosave. The slot appears in the saved games lists
+  like any other.
+- **Quick save and load**: the key map has `quick_save` (F7) and `quick_load`
+  (F8), which write and read the `quicksave` slot. F5 and F6 were not free
+  because the combat hotbar and party slots use them. Both keys are rebindable
+  on the controls screen, are in the campaign's `key_map`, and appear in the
+  builder's key map form. A campaign without them gets the defaults.
+
+The pause menu still does not stop game time, and there is no way back to the
+title screen from play; both are left as they were.

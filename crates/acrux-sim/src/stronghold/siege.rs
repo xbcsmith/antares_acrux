@@ -108,7 +108,11 @@ impl Simulation {
             return;
         }
         let roll: i64 = self.rng.random_range(1..=20);
-        let security = i64::from(self.stronghold.stats(def).security);
+        let security = i64::from(
+            self.stronghold
+                .stats(def, &self.rules.levels.system.modifier)
+                .security,
+        );
         let strength = self
             .stronghold
             .siege

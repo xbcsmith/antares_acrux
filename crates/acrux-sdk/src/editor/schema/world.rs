@@ -231,6 +231,8 @@ static KEY_MAP: Shape = Shape::Struct(&[
     ("combat_disengage", &INPUT_KEY),
     ("combat_end_turn", &INPUT_KEY),
     ("combat_flee", &INPUT_KEY),
+    ("quick_save", &INPUT_KEY),
+    ("quick_load", &INPUT_KEY),
     ("maneuver_hotbar", &MANEUVER_KEYS),
     ("select_member", &MEMBER_KEYS),
 ]);
