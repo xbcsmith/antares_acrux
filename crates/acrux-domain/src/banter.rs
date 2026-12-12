@@ -98,7 +98,7 @@ pub trait BanterContext {
 /// use acrux_domain::banter::game_minutes;
 /// use acrux_domain::types::GameTime;
 ///
-/// assert_eq!(game_minutes(GameTime { day: 2, hour: 1, minute: 5 }), 1440 + 65);
+/// assert_eq!(game_minutes(GameTime { day: 2, hour: 1, minute: 5, second: 0 }), 1440 + 65);
 /// ```
 #[must_use]
 pub fn game_minutes(time: GameTime) -> u64 {
@@ -343,6 +343,7 @@ mod tests {
             day: 1,
             hour,
             minute: 0,
+            second: 0,
         };
         let ron = r#"[(id: "b", lines: [(speaker: "sera", text: "x")], cooldown_minutes: 60)]"#;
         let mut state = BanterState::default();
@@ -356,7 +357,8 @@ mod tests {
                 GameTime {
                     day: 1,
                     hour: 9,
-                    minute: 59
+                    minute: 59,
+                    second: 0
                 }
             ),
             None

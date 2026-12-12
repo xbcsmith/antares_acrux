@@ -1370,5 +1370,48 @@ the default values.
   on the controls screen, are in the campaign's `key_map`, and appear in the
   builder's key map form. A campaign without them gets the defaults.
 
-The pause menu still does not stop game time, and there is no way back to the
-title screen from play; both are left as they were.
+## Pause Stops Time, Main Menu, and the Time System
+
+- **Pause**: `ScreenState::time_frozen` is true while the pause menu or the
+  title screen is anywhere in the screen stack (so Controls opened from Pause
+  stays frozen). `run_simulation` sends no `Advance` command then, which stops
+  the clock, combat, movement, and the sky together. Inventory, spellbook, and
+  the other panels still let time run, as before.
+- **Main menu**: the pause menu has a Main menu button
+  (`ScreenAction::MainMenu`) that clears the stack and opens the title. The
+  first title button reads Resume instead of New Game while a game is in
+  progress. Starting a different game still means loading a save; New Game does
+  not reset the world.
+- **Calendar**: `GameTime::day` is still the count of adventure days, so
+  stronghold timers, shop restocks, and saves are unchanged. `Calendar`
+  (`days_per_month`, `months_per_year`, `start_year`; default 30, 12, 1) decides
+  how that count is shown: `GameTime::date` returns year, month, and day of
+  month, and the HUD clock reads `Y1 M2 D3 07:05`. `GameTime` also gained
+  `advance_hours`, `advance_days`, and `is_night`.
+- **Time rules**: `rules.time` in `campaign.ron` holds `minutes_per_second`
+  (game minutes per real second; `0.0` makes time move only when the party rests
+  or trains) and the `calendar`. The simulation reads the rate each frame,
+  `SystemRules::problems` rejects a negative rate or an empty calendar, and the
+  builder's Campaign tab edits both.
+
+## Clock Seconds, Month Names, Combat and Travel Time
+
+- **Seconds**: `GameTime` has `second` (serde default 0, so old saves load) and
+  `advance_seconds`, which returns the whole minutes crossed. The simulation
+  clock now counts game seconds (`minutes_per_second * 60` per real second) and
+  `Simulation::pass_seconds` hands the crossed minutes to `minutes_passed`, so
+  conditions and spell durations still tick on whole minutes. The HUD still
+  shows minutes only.
+- **Month names**: `Calendar.month_names` is empty (months show as `M2`) or has
+  one name per month (`Y1 Frostmoot D3 07:05`). `SystemRules::problems` rejects
+  any other length. `Calendar`, `TimeRules`, and `SystemRules` are no longer
+  `Copy`.
+- **Combat rounds**: each `RoundStarted` advances the clock by
+  `time.combat_seconds_per_round` (default 6; 0 is free). Only the clock moves,
+  because combat conditions already count in rounds.
+- **Travel**: `LoadArea` spends `time.travel_minutes` (default 10; 0 is free)
+  when the party is already in an area, through `pass_seconds`. The first area
+  of a game and loading a save are free. Walking inside an area already costs
+  time through the real-time rate.
+- The builder edits the two settings and the month names on the Metadata tab,
+  and the test campaign names its twelve months.

@@ -27,7 +27,7 @@ pub const MAX_LEDGER_ENTRIES: usize = 100;
 /// use acrux_domain::stronghold::total_minutes;
 /// use acrux_domain::types::GameTime;
 ///
-/// assert_eq!(total_minutes(GameTime { day: 2, hour: 1, minute: 5 }), 1505);
+/// assert_eq!(total_minutes(GameTime { day: 2, hour: 1, minute: 5, second: 0 }), 1505);
 /// ```
 #[must_use]
 pub fn total_minutes(time: GameTime) -> u64 {

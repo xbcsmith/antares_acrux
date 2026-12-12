@@ -402,6 +402,7 @@ mod tests {
             day: 1,
             hour,
             minute,
+            second: 0,
         }
     }
 

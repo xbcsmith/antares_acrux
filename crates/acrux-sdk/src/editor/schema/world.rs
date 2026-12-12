@@ -90,6 +90,43 @@ static BASE_XP: Shape = Shape::Int {
     min: 0,
     max: 9_007_199_254_740_991,
 };
+static DAYS_IN_MONTH: Shape = Shape::Int {
+    default: 30,
+    min: 1,
+    max: 4_294_967_295,
+};
+static MONTHS_IN_YEAR: Shape = Shape::Int {
+    default: 12,
+    min: 1,
+    max: 4_294_967_295,
+};
+static START_YEAR: Shape = Shape::Int {
+    default: 1,
+    min: 0,
+    max: 4_294_967_295,
+};
+static ROUND_SECONDS: Shape = Shape::Int {
+    default: 6,
+    min: 0,
+    max: 4_294_967_295,
+};
+static TRAVEL_MINUTES: Shape = Shape::Int {
+    default: 10,
+    min: 0,
+    max: 4_294_967_295,
+};
+static CALENDAR: Shape = Shape::Struct(&[
+    ("days_per_month", &DAYS_IN_MONTH),
+    ("months_per_year", &MONTHS_IN_YEAR),
+    ("start_year", &START_YEAR),
+    ("month_names", &TEXT_LIST),
+]);
+static TIME_RULES: Shape = Shape::Struct(&[
+    ("minutes_per_second", &ONE),
+    ("combat_seconds_per_round", &ROUND_SECONDS),
+    ("travel_minutes", &TRAVEL_MINUTES),
+    ("calendar", &CALENDAR),
+]);
 static LEVEL_UP_MODE: Shape = Shape::Choice(&["Auto", "NpcTrainer"]);
 static HP_GAIN: Shape = Shape::Choice(&["Roll", "Average", "Max"]);
 static STAT_RULES: Shape =
@@ -108,6 +145,7 @@ static LEVEL_RULES: Shape = Shape::Struct(&[
 ]);
 /// `SystemRules` (the `rules` section of `campaign.ron`).
 static SYSTEM_RULES: Shape = Shape::Struct(&[
+    ("time", &TIME_RULES),
     ("stats", &STAT_RULES),
     ("modifier", &MODIFIER_RULE),
     ("leveling", &LEVEL_RULES),

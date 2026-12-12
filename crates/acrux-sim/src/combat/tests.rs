@@ -606,3 +606,40 @@ fn test_defeated_area_monster_is_remembered_until_an_earlier_save_is_loaded() ->
     assert!(!s.sim.is_defeated("meadow/goblin"));
     Ok(())
 }
+
+#[test]
+fn test_each_combat_round_spends_the_campaign_seconds() -> TestResult {
+    // (seconds per round, rounds to play)
+    for (seconds, rounds) in [(0, 2), (6, 2), (30, 3)] {
+        let mut s = scene(&[WorldPos::from_xyz(40.0, 0.0, 0.0)])?;
+        std::sync::Arc::make_mut(&mut s.sim.rules)
+            .levels
+            .system
+            .time
+            .combat_seconds_per_round = seconds;
+        let total = |sim: &Simulation| {
+            u32::from(sim.time.hour) * 3600
+                + u32::from(sim.time.minute) * 60
+                + u32::from(sim.time.second)
+        };
+        let foe = s.foes[0];
+        s.sim.step(GameCommand::Combat(CombatCommand::Start {
+            hostiles: vec![foe],
+        }));
+        let start = total(&s.sim);
+        let mut started = 0;
+        for _ in 0..200 {
+            if started == rounds {
+                break;
+            }
+            for event in s.run(&FLAT, CombatCommand::EndTurn) {
+                if matches!(event, GameEvent::Combat(CombatEvent::RoundStarted { .. })) {
+                    started += 1;
+                }
+            }
+        }
+        assert_eq!(started, rounds);
+        assert_eq!(total(&s.sim) - start, seconds * rounds, "{seconds}s rounds");
+    }
+    Ok(())
+}

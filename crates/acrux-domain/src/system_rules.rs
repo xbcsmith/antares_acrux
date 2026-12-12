@@ -9,6 +9,7 @@
 
 use crate::progression::ProgressionMode;
 use crate::stats::{AttributePair, Stats};
+use crate::types::Calendar;
 use serde::{Deserialize, Serialize};
 
 /// The smallest, largest, and default value of an attribute.
@@ -223,10 +224,42 @@ impl LevelRules {
     }
 }
 
-/// Every campaign-level rule for stats and leveling.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// How fast the game clock runs and how days are grouped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimeRules {
+    /// Game minutes that pass per real second while the world is running.
+    /// `0.0` stops the clock, so time only moves when something spends it
+    /// (resting, training, scripts).
+    pub minutes_per_second: f32,
+    /// Game seconds one combat round takes. The real-time clock stands still
+    /// during combat, so each round that begins spends this much instead.
+    /// `0` makes fights free.
+    pub combat_seconds_per_round: u32,
+    /// Game minutes spent crossing from one area to another. `0` makes
+    /// travel free.
+    pub travel_minutes: u32,
+    /// Months and years.
+    pub calendar: Calendar,
+}
+
+impl Default for TimeRules {
+    fn default() -> Self {
+        Self {
+            minutes_per_second: 1.0,
+            combat_seconds_per_round: 6,
+            travel_minutes: 10,
+            calendar: Calendar::default(),
+        }
+    }
+}
+
+/// Every campaign-level rule for stats, leveling, and time.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SystemRules {
+    /// The clock and calendar.
+    pub time: TimeRules,
     /// Attribute limits.
     pub stats: StatRules,
     /// Attribute bonus formula.
@@ -264,6 +297,17 @@ impl SystemRules {
         }
         if !l.xp_multiplier.is_finite() || l.xp_multiplier <= 0.0 {
             found.push("leveling.xp_multiplier must be positive".to_string());
+        }
+        let t = &self.time;
+        if !t.minutes_per_second.is_finite() || t.minutes_per_second < 0.0 {
+            found.push("time.minutes_per_second cannot be negative".to_string());
+        }
+        if t.calendar.days_per_month == 0 || t.calendar.months_per_year == 0 {
+            found.push("time.calendar needs at least one day and one month".to_string());
+        }
+        let names = t.calendar.month_names.len();
+        if names != 0 && names != t.calendar.months_per_year as usize {
+            found.push("time.calendar.month_names must be empty or name every month".to_string());
         }
         found
     }

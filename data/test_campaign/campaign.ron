@@ -39,6 +39,21 @@
     // Stat limits, the modifier formula (value - base) / divisor, and leveling.
     // Every value shown is the default.
     rules: (
+        time: (
+            minutes_per_second: 1.0,
+            combat_seconds_per_round: 6,
+            travel_minutes: 10,
+            calendar: (
+                days_per_month: 30,
+                months_per_year: 12,
+                start_year: 1,
+                month_names: [
+                    "Frostmoot", "Thawrise", "Seedfall", "Greenwake",
+                    "Brightmeet", "Highsun", "Harvestide", "Goldleaf",
+                    "Mistwane", "Emberwatch", "Darkfall", "Longnight",
+                ],
+            ),
+        ),
         stats: (min: 0, max: 255, default: 10),
         modifier: (base: 10, divisor: 2),
         leveling: (

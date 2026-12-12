@@ -253,6 +253,78 @@ pub enum TimeOfDay {
     Evening,
 }
 
+/// How adventure days group into months and years.
+///
+/// `GameTime::day` counts days from the start of the adventure; the calendar
+/// only decides how that count is shown. The default is twelve months of
+/// thirty days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Calendar {
+    /// Days in one month (at least 1).
+    pub days_per_month: u32,
+    /// Months in one year (at least 1).
+    pub months_per_year: u32,
+    /// Year number on the first day of the adventure.
+    pub start_year: u32,
+    /// Name of each month in order. Empty means months are shown by number;
+    /// otherwise there must be one name per month.
+    pub month_names: Vec<String>,
+}
+
+impl Default for Calendar {
+    fn default() -> Self {
+        Self {
+            days_per_month: 30,
+            months_per_year: 12,
+            start_year: 1,
+            month_names: Vec::new(),
+        }
+    }
+}
+
+impl Calendar {
+    /// The name of `month` (counted from 1), or `M<number>` when the calendar
+    /// has no name for it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::types::Calendar;
+    ///
+    /// let mut calendar = Calendar::default();
+    /// assert_eq!(calendar.month_name(2), "M2");
+    /// calendar.month_names = vec!["Frost".into(), "Thaw".into()];
+    /// assert_eq!(calendar.month_name(2), "Thaw");
+    /// ```
+    #[must_use]
+    pub fn month_name(&self, month: u32) -> String {
+        usize::try_from(month.saturating_sub(1))
+            .ok()
+            .and_then(|i| self.month_names.get(i))
+            .map_or_else(|| format!("M{month}"), Clone::clone)
+    }
+
+    /// Days in one year, never less than 1.
+    #[must_use]
+    pub fn days_per_year(&self) -> u32 {
+        self.days_per_month
+            .max(1)
+            .saturating_mul(self.months_per_year.max(1))
+    }
+}
+
+/// A calendar year, month, and day of month, all counted from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Date {
+    /// Year number.
+    pub year: u32,
+    /// Month of the year.
+    pub month: u32,
+    /// Day of the month.
+    pub day: u32,
+}
+
 /// In-game calendar and clock state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameTime {
@@ -262,6 +334,9 @@ pub struct GameTime {
     pub hour: u8,
     /// Minute of hour (`0..60`).
     pub minute: u8,
+    /// Second of minute (`0..60`). Saves from before seconds existed read 0.
+    #[serde(default)]
+    pub second: u8,
 }
 
 impl Default for GameTime {
@@ -270,6 +345,7 @@ impl Default for GameTime {
             day: 1,
             hour: 9,
             minute: 0,
+            second: 0,
         }
     }
 }
@@ -282,7 +358,7 @@ impl GameTime {
     /// ```
     /// use acrux_domain::types::{GameTime, TimeOfDay};
     ///
-    /// let t = GameTime { day: 1, hour: 6, minute: 30 };
+    /// let t = GameTime { day: 1, hour: 6, minute: 30, second: 0 };
     /// assert_eq!(t.time_of_day(), TimeOfDay::Dawn);
     /// ```
     #[must_use]
@@ -301,6 +377,67 @@ impl GameTime {
     #[must_use]
     pub fn fractional_hour(self) -> f32 {
         f32::from(self.hour % 24) + f32::from(self.minute % 60) / 60.0
+    }
+
+    /// Whether the hour falls in the dark period (`Night`).
+    #[must_use]
+    pub const fn is_night(self) -> bool {
+        matches!(self.time_of_day(), TimeOfDay::Night)
+    }
+
+    /// The calendar date of this day under `calendar`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::types::{Calendar, GameTime};
+    ///
+    /// let t = GameTime { day: 31, hour: 8, minute: 0, second: 0 };
+    /// let date = t.date(&Calendar::default());
+    /// assert_eq!((date.year, date.month, date.day), (1, 2, 1));
+    /// ```
+    #[must_use]
+    pub fn date(self, calendar: &Calendar) -> Date {
+        let days_per_month = calendar.days_per_month.max(1);
+        let days_per_year = calendar.days_per_year();
+        let index = self.day.saturating_sub(1);
+        let in_year = index % days_per_year;
+        Date {
+            year: calendar.start_year.saturating_add(index / days_per_year),
+            month: in_year / days_per_month + 1,
+            day: in_year % days_per_month + 1,
+        }
+    }
+
+    /// Advances the game clock by `seconds` seconds, rolling over minutes,
+    /// hours, and days. Returns the number of whole minute boundaries crossed,
+    /// which is what conditions and spell durations count down on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::types::GameTime;
+    ///
+    /// let mut t = GameTime { day: 1, hour: 0, minute: 0, second: 50 };
+    /// assert_eq!(t.advance_seconds(20), 1);
+    /// assert_eq!((t.minute, t.second), (1, 10));
+    /// ```
+    pub fn advance_seconds(&mut self, seconds: u32) -> u32 {
+        let total = u32::from(self.second).saturating_add(seconds);
+        self.second = (total % 60) as u8;
+        let minutes = total / 60;
+        self.advance_minutes(minutes);
+        minutes
+    }
+
+    /// Advances the game clock by `hours` hours.
+    pub fn advance_hours(&mut self, hours: u32) {
+        self.advance_minutes(hours.saturating_mul(60));
+    }
+
+    /// Advances the game clock by `days` whole days.
+    pub fn advance_days(&mut self, days: u32) {
+        self.day = self.day.saturating_add(days);
     }
 
     /// Advances the game clock by `minutes` minutes, rolling over hours and days.
@@ -392,11 +529,41 @@ mod tests {
             day: 1,
             hour: 23,
             minute: 30,
+            second: 0,
         };
         t.advance_minutes(90);
         assert_eq!(t.day, 2);
         assert_eq!(t.hour, 1);
         assert_eq!(t.minute, 0);
         assert_eq!(t.time_of_day(), TimeOfDay::Night);
+    }
+
+    #[test]
+    fn test_game_time_date_follows_the_calendar() {
+        let default = Calendar::default();
+        let short = Calendar {
+            days_per_month: 10,
+            months_per_year: 4,
+            start_year: 1000,
+            month_names: Vec::new(),
+        };
+        let cases = [
+            (1, &default, (1, 1, 1)),
+            (30, &default, (1, 1, 30)),
+            (31, &default, (1, 2, 1)),
+            (361, &default, (2, 1, 1)),
+            (41, &short, (1001, 1, 1)),
+            (35, &short, (1000, 4, 5)),
+        ];
+        for (day, calendar, expected) in cases {
+            let time = GameTime {
+                day,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            };
+            let d = time.date(calendar);
+            assert_eq!((d.year, d.month, d.day), expected, "day {day}");
+        }
     }
 }
