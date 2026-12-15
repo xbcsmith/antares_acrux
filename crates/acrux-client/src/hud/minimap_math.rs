@@ -151,6 +151,53 @@ impl Footprint {
     }
 }
 
+/// Map color of an outdoor point, shading impassable steep slopes as dark cliff rock.
+///
+/// `water` is the water surface height there, `road` the road mask in
+/// `[0.0, 1.0]`, `rise` the height gained toward the south-east for hill
+/// shading, and `slope_deg` the surface slope in degrees (slopes above `36..42`
+/// deg blend into dark slate to mark impassable terrain).
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::hud::minimap_math::terrain_color_with_slope;
+///
+/// let flat = terrain_color_with_slope(2.0, None, 0.0, 0.0, 5.0);
+/// let cliff = terrain_color_with_slope(2.0, None, 0.0, 0.0, 50.0);
+/// assert!(flat[1] > cliff[1]);
+/// ```
+#[must_use]
+pub fn terrain_color_with_slope(
+    height: f32,
+    water: Option<f32>,
+    road: f32,
+    rise: f32,
+    slope_deg: f32,
+) -> [u8; 4] {
+    if let Some(level) = water
+        && height < level
+    {
+        let depth = ((level - height) / 4.0).clamp(0.0, 1.0);
+        let shade = 1.0 - 0.45 * depth;
+        return rgba([60.0 * shade, 120.0 * shade, 180.0 * shade]);
+    }
+    let high = (height / 18.0).clamp(0.0, 1.0);
+    let low = [62.0, 118.0, 48.0];
+    let peak = [110.0, 124.0, 88.0];
+    let path = [166.0, 130.0, 86.0];
+    let cliff = [64.0, 66.0, 74.0];
+    let road = road.clamp(0.0, 1.0);
+    let cliff_t = ((slope_deg - 36.0) / 6.0).clamp(0.0, 1.0);
+    let shade = (1.0 - rise * 0.25).clamp(0.65, 1.35);
+    rgba(std::array::from_fn(|i| {
+        let ground = low[i] + (peak[i] - low[i]) * high;
+        let walkable = ground + (path[i] - ground) * road;
+        let surface = walkable + (cliff[i] - walkable) * cliff_t;
+        surface * shade
+    }))
+}
+
 /// Map color of an outdoor point.
 ///
 /// `water` is the water surface height there, `road` the road mask in
@@ -169,23 +216,7 @@ impl Footprint {
 /// ```
 #[must_use]
 pub fn terrain_color(height: f32, water: Option<f32>, road: f32, rise: f32) -> [u8; 4] {
-    if let Some(level) = water
-        && height < level
-    {
-        let depth = ((level - height) / 4.0).clamp(0.0, 1.0);
-        let shade = 1.0 - 0.45 * depth;
-        return rgba([60.0 * shade, 120.0 * shade, 180.0 * shade]);
-    }
-    let high = (height / 18.0).clamp(0.0, 1.0);
-    let low = [72.0, 112.0, 58.0];
-    let peak = [150.0, 136.0, 112.0];
-    let path = [158.0, 130.0, 90.0];
-    let road = road.clamp(0.0, 1.0);
-    let shade = (1.0 - rise * 0.25).clamp(0.65, 1.35);
-    rgba(std::array::from_fn(|i| {
-        let ground = low[i] + (peak[i] - low[i]) * high;
-        (ground + (path[i] - ground) * road) * shade
-    }))
+    terrain_color_with_slope(height, water, road, rise, 0.0)
 }
 
 fn rgba(color: [f32; 3]) -> [u8; 4] {
@@ -232,5 +263,18 @@ mod tests {
     fn test_texel_to_world_spans_the_image() {
         let last = texel_to_world(3, 3, 4, Vec2::new(10.0, 20.0), 4.0);
         assert_eq!(last, Vec2::new(13.0, 23.0));
+    }
+
+    #[test]
+    fn test_terrain_color_with_slope_marks_impassable_cliffs_darker_than_meadow() {
+        let meadow = terrain_color_with_slope(2.5, None, 0.0, 0.0, 4.0);
+        let road = terrain_color_with_slope(2.5, None, 1.0, 0.0, 4.0);
+        let cliff = terrain_color_with_slope(2.5, None, 0.0, 0.0, 45.0);
+        assert!(meadow[1] > meadow[0], "meadow should be green-dominant");
+        assert!(road[0] > road[1], "road should be warm earth-dominant");
+        assert!(
+            cliff[1] < meadow[1] && cliff[0] < road[0],
+            "impassable cliff should read darker than walkable meadow and road"
+        );
     }
 }

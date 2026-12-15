@@ -187,7 +187,14 @@ impl CombatView {
                 (bar.action, bar.bonus_action, bar.reaction) = (*action, *bonus_action, *reaction);
             }
             CombatEvent::HealthChanged { uid, hp, max_hp } => {
+                let was_down = self.health.get(uid).is_some_and(|(old, _)| *old == 0);
                 self.health.insert(*uid, (*hp, *max_hp));
+                if was_down
+                    && *hp > 0
+                    && let Some(entry) = self.order.iter_mut().find(|e| e.uid == *uid)
+                {
+                    entry.out = false;
+                }
             }
             CombatEvent::ConditionChanged {
                 uid,
@@ -288,8 +295,19 @@ mod tests {
         assert_eq!(view.conditions[&a.uid], ["poisoned"]);
         view.apply(&change(false));
         assert!(view.conditions[&a.uid].is_empty());
+        view.apply(&CombatEvent::HealthChanged {
+            uid: a.uid,
+            hp: 0,
+            max_hp: 10,
+        });
         view.apply(&CombatEvent::ActorDied { uid: a.uid });
         assert!(view.order[0].out);
+        view.apply(&CombatEvent::HealthChanged {
+            uid: a.uid,
+            hp: 5,
+            max_hp: 10,
+        });
+        assert!(!view.order[0].out);
         view.apply(&CombatEvent::Ended {
             encounter_uid: EntityUid::new(),
             outcome: CombatOutcome::Victory,

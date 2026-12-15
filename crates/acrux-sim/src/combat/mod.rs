@@ -317,7 +317,7 @@ impl Simulation {
         out: &mut Vec<CombatEvent>,
     ) -> Result<(), String> {
         let actor = self.player_turn()?;
-        match command {
+        let result = match command {
             CombatCommand::Move { target } => self.walk_to(world, actor, target, out),
             CombatCommand::Dash => self.cmd_dash(actor, out),
             CombatCommand::Disengage => self.cmd_disengage(actor, out),
@@ -338,11 +338,20 @@ impl Simulation {
             } => self.cmd_use_item(actor, inventory_index, target_uid, out),
             CombatCommand::EndTurn => {
                 self.end_turn(world, out);
-                Ok(())
+                return Ok(());
             }
             CombatCommand::Flee => self.cmd_flee(actor, out),
-            CombatCommand::Start { .. } => Ok(()),
+            CombatCommand::Start { .. } => return Ok(()),
+        };
+        if self.combat_active()
+            && self.current_combatant() == Some(actor)
+            && self
+                .combatant(actor)
+                .is_none_or(|c| !c.alive() || c.mods.incapacitated)
+        {
+            self.end_turn(world, out);
         }
+        result
     }
 
     /// The party member whose turn it is, or why nobody may act.

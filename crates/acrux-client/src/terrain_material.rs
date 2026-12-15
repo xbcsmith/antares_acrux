@@ -28,28 +28,74 @@ pub const TERRAIN_SPLAT_SHADER_SOURCE: &str = include_str!("../assets/shaders/te
 /// Default triplanar blend sharpness exponent.
 pub const DEFAULT_TRIPLANAR_SHARPNESS: f32 = 4.0;
 
-/// Default cosine threshold below which steep faces blend toward cliff rock (~37 degrees).
-pub const DEFAULT_CLIFF_SLOPE_COS: f32 = 0.8;
+/// Default cosine threshold below which steep faces begin blending toward cliff rock (~36 deg).
+pub const DEFAULT_CLIFF_SLOPE_COS: f32 = 0.809;
 
 /// Default procedural micro-detail contrast multiplier.
-pub const DEFAULT_DETAIL_CONTRAST: f32 = 0.14;
+pub const DEFAULT_DETAIL_CONTRAST: f32 = 0.24;
 
 /// Default smoothstep transition width for cliff slope blending.
-pub const DEFAULT_CLIFF_TRANSITION: f32 = 0.22;
+///
+/// Reaches full cliff rock at `cos ~= 0.739` (~42.3 deg), matching `NavConfig::max_slope_deg`.
+pub const DEFAULT_CLIFF_TRANSITION: f32 = 0.07;
+
+/// Default macro color variation strength across world-space patches.
+pub const DEFAULT_MACRO_VARIATION: f32 = 0.14;
 
 /// Complete PBR terrain splat material combining [`StandardMaterial`] and [`TerrainSplatExtension`].
 pub type TerrainSplatMaterial = ExtendedMaterial<StandardMaterial, TerrainSplatExtension>;
 
+/// Converts an authored sRGB `[r, g, b, a]` color into linear space for PBR uniforms.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::terrain_material::srgb_array_to_linear_vec4;
+///
+/// let lin = srgb_array_to_linear_vec4([0.5, 0.5, 0.5, 1.0]);
+/// assert!(lin.x > 0.20 && lin.x < 0.22);
+/// assert!((lin.w - 1.0).abs() < 1e-6);
+/// ```
+#[must_use]
+pub fn srgb_array_to_linear_vec4(srgb: [f32; 4]) -> Vec4 {
+    Color::srgba(srgb[0], srgb[1], srgb[2], srgb[3])
+        .to_linear()
+        .to_vec4()
+}
+
+/// Selects the splat layer index (`0..=3`) used for steep cliff rock slopes.
+///
+/// Matches the first layer whose ID contains `"rock"`, `"cliff"`, or `"stone"`,
+/// falling back to layer `1` (the default rock slot).
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::terrain_material::select_cliff_layer_index;
+///
+/// assert_eq!(select_cliff_layer_index(&[]), 1);
+/// ```
+#[must_use]
+pub fn select_cliff_layer_index(layers: &[BiomeSplatLayer]) -> u32 {
+    for (idx, layer) in layers.iter().take(4).enumerate() {
+        let id = layer.id.as_str();
+        if id.contains("rock") || id.contains("cliff") || id.contains("stone") {
+            return idx as u32;
+        }
+    }
+    1
+}
+
 /// GPU uniform buffer uploaded to `@group(constants::MATERIAL_BIND_GROUP) @binding(100)`.
 #[derive(ShaderType, Reflect, Clone, Debug, PartialEq)]
 pub struct TerrainSplatUniform {
-    /// Albedo RGBA color for splat layer 0 (typically meadow/grass).
+    /// Linear albedo RGBA color for splat layer 0 (typically meadow/grass).
     pub layer0_color: Vec4,
-    /// Albedo RGBA color for splat layer 1 (typically cliff/rock).
+    /// Linear albedo RGBA color for splat layer 1 (typically cliff/rock or dirt).
     pub layer1_color: Vec4,
-    /// Albedo RGBA color for splat layer 2 (typically dirt/path).
+    /// Linear albedo RGBA color for splat layer 2 (typically dirt/path or rock).
     pub layer2_color: Vec4,
-    /// Albedo RGBA color for splat layer 3 (typically alpine/snow/sand).
+    /// Linear albedo RGBA color for splat layer 3 (typically alpine/snow/sand).
     pub layer3_color: Vec4,
     /// Perceptual roughness values for layers 0..=3 packed into XYZW.
     pub layer_roughness: Vec4,
@@ -57,15 +103,17 @@ pub struct TerrainSplatUniform {
     pub layer_uv_scale: Vec4,
     /// Packed triplanar controls: `(sharpness, cliff_slope_cos, detail_contrast, cliff_transition)`.
     pub triplanar_params: Vec4,
+    /// Packed extra controls: `(cliff_layer_index, macro_variation, 0.0, 0.0)`.
+    pub extra_params: Vec4,
 }
 
 impl Default for TerrainSplatUniform {
     fn default() -> Self {
         Self {
-            layer0_color: Vec4::new(0.24, 0.44, 0.19, 1.0),
-            layer1_color: Vec4::new(0.38, 0.37, 0.35, 1.0),
-            layer2_color: Vec4::new(0.45, 0.34, 0.22, 1.0),
-            layer3_color: Vec4::new(0.84, 0.87, 0.90, 1.0),
+            layer0_color: srgb_array_to_linear_vec4([0.18, 0.44, 0.13, 1.0]),
+            layer1_color: srgb_array_to_linear_vec4([0.26, 0.27, 0.30, 1.0]),
+            layer2_color: srgb_array_to_linear_vec4([0.42, 0.30, 0.18, 1.0]),
+            layer3_color: srgb_array_to_linear_vec4([0.84, 0.87, 0.90, 1.0]),
             layer_roughness: Vec4::new(0.86, 0.92, 0.88, 0.65),
             layer_uv_scale: Vec4::new(0.35, 0.25, 0.40, 0.30),
             triplanar_params: Vec4::new(
@@ -74,6 +122,7 @@ impl Default for TerrainSplatUniform {
                 DEFAULT_DETAIL_CONTRAST,
                 DEFAULT_CLIFF_TRANSITION,
             ),
+            extra_params: Vec4::new(1.0, DEFAULT_MACRO_VARIATION, 0.0, 0.0),
         }
     }
 }
@@ -81,8 +130,8 @@ impl Default for TerrainSplatUniform {
 impl TerrainSplatUniform {
     /// Builds a [`TerrainSplatUniform`] from up to four authored [`BiomeSplatLayer`] entries.
     ///
-    /// Missing slots fall back to [`TerrainSplatUniform::default`], while roughness
-    /// and UV scale values are clamped into safe GPU rendering ranges.
+    /// Converts authored sRGB colors to linear space, resolves the cliff rock layer
+    /// index by ID, and clamps roughness and UV scale into safe GPU rendering ranges.
     ///
     /// # Examples
     ///
@@ -97,26 +146,27 @@ impl TerrainSplatUniform {
         let mut uniform = Self::default();
 
         if let Some(l0) = layers.first() {
-            uniform.layer0_color = Vec4::from_array(l0.albedo_color);
+            uniform.layer0_color = srgb_array_to_linear_vec4(l0.albedo_color);
             uniform.layer_roughness.x = l0.roughness.clamp(0.04, 1.0);
             uniform.layer_uv_scale.x = l0.uv_scale.max(0.01);
         }
         if let Some(l1) = layers.get(1) {
-            uniform.layer1_color = Vec4::from_array(l1.albedo_color);
+            uniform.layer1_color = srgb_array_to_linear_vec4(l1.albedo_color);
             uniform.layer_roughness.y = l1.roughness.clamp(0.04, 1.0);
             uniform.layer_uv_scale.y = l1.uv_scale.max(0.01);
         }
         if let Some(l2) = layers.get(2) {
-            uniform.layer2_color = Vec4::from_array(l2.albedo_color);
+            uniform.layer2_color = srgb_array_to_linear_vec4(l2.albedo_color);
             uniform.layer_roughness.z = l2.roughness.clamp(0.04, 1.0);
             uniform.layer_uv_scale.z = l2.uv_scale.max(0.01);
         }
         if let Some(l3) = layers.get(3) {
-            uniform.layer3_color = Vec4::from_array(l3.albedo_color);
+            uniform.layer3_color = srgb_array_to_linear_vec4(l3.albedo_color);
             uniform.layer_roughness.w = l3.roughness.clamp(0.04, 1.0);
             uniform.layer_uv_scale.w = l3.uv_scale.max(0.01);
         }
 
+        uniform.extra_params.x = select_cliff_layer_index(layers) as f32;
         uniform
     }
 }
@@ -225,25 +275,37 @@ mod tests {
     }
 
     #[test]
-    fn test_terrain_splat_uniform_from_layers_clamps_and_maps_all_four() {
+    fn test_terrain_splat_uniform_from_layers_clamps_converts_linear_and_selects_cliff() {
         let layers = vec![
             sample_layer("grass", [0.1, 0.5, 0.2, 1.0], 0.0, 0.0),
-            sample_layer("rock", [0.4, 0.4, 0.4, 1.0], 1.5, 0.5),
             sample_layer("dirt", [0.5, 0.3, 0.1, 1.0], 0.75, 0.8),
+            sample_layer("rock", [0.4, 0.4, 0.4, 1.0], 1.5, 0.5),
             sample_layer("snow", [0.9, 0.95, 1.0, 1.0], 0.55, 1.2),
         ];
 
         let u = TerrainSplatUniform::from_layers(&layers);
-        assert_eq!(u.layer0_color, Vec4::new(0.1, 0.5, 0.2, 1.0));
-        assert_eq!(u.layer1_color, Vec4::new(0.4, 0.4, 0.4, 1.0));
-        assert_eq!(u.layer2_color, Vec4::new(0.5, 0.3, 0.1, 1.0));
-        assert_eq!(u.layer3_color, Vec4::new(0.9, 0.95, 1.0, 1.0));
+        assert_eq!(
+            u.layer0_color,
+            srgb_array_to_linear_vec4([0.1, 0.5, 0.2, 1.0])
+        );
+        assert_eq!(
+            u.layer1_color,
+            srgb_array_to_linear_vec4([0.5, 0.3, 0.1, 1.0])
+        );
+        assert_eq!(
+            u.layer2_color,
+            srgb_array_to_linear_vec4([0.4, 0.4, 0.4, 1.0])
+        );
+        assert_eq!(
+            u.layer3_color,
+            srgb_array_to_linear_vec4([0.9, 0.95, 1.0, 1.0])
+        );
         assert!((u.layer_roughness.x - 0.04).abs() < 1e-6);
-        assert!((u.layer_roughness.y - 1.0).abs() < 1e-6);
-        assert!((u.layer_roughness.z - 0.75).abs() < 1e-6);
-        assert!((u.layer_roughness.w - 0.55).abs() < 1e-6);
+        assert!((u.layer_roughness.z - 1.0).abs() < 1e-6);
         assert!((u.layer_uv_scale.x - 0.01).abs() < 1e-6);
         assert!((u.layer_uv_scale.w - 1.2).abs() < 1e-6);
+        // Rock is at index 2 in this ordering (matching outdoor_meadow.ron).
+        assert!((u.extra_params.x - 2.0).abs() < 1e-6);
     }
 
     #[test]
@@ -277,7 +339,7 @@ mod tests {
         let mat = build_terrain_splat_material(&layers);
         assert_eq!(
             mat.extension.params.layer0_color,
-            Vec4::new(0.2, 0.6, 0.25, 1.0)
+            srgb_array_to_linear_vec4([0.2, 0.6, 0.25, 1.0])
         );
         assert!((mat.extension.params.layer_roughness.x - 0.8).abs() < 1e-6);
     }

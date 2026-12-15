@@ -282,7 +282,7 @@ fn derive_scatter_seed(
         ^ rule_index.wrapping_mul(0x94D0_49BB_1331_11EB);
 
     let mut out = [0_u8; 32];
-    for chunk in out.chunks_exact_mut(8) {
+    for chunk in out.as_chunks_mut::<8>().0 {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
