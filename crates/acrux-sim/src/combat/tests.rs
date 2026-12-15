@@ -643,3 +643,86 @@ fn test_each_combat_round_spends_the_campaign_seconds() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn test_falling_during_own_turn_advances_to_next_living_combatant() -> TestResult {
+    // Both paths drop the active party member to 0 HP during their own turn:
+    // walking out of melee reach (opportunity attack) and catching themselves
+    // in an area spell.
+    for self_spell in [false, true] {
+        let mut s = scene(&[WorldPos::from_xyz(1.0, 0.0, 0.0)])?;
+        let (actor, goblin) = (s.party[3], s.foes[0]);
+        if !self_spell {
+            // Lower armor and speed so the goblin's opportunity attack lands.
+            let party = s.sim.party.as_mut().ok_or("no party")?;
+            let sheet = party
+                .members_mut()
+                .iter_mut()
+                .find(|m| m.uid == actor)
+                .and_then(|m| m.sheet.as_mut())
+                .ok_or("no sheet")?;
+            sheet.equipment = Default::default();
+            sheet.stats.speed = acrux_domain::stats::AttributePair::new(1);
+        } else {
+            let party = s.sim.party.as_mut().ok_or("no party")?;
+            let sheet = party
+                .members_mut()
+                .iter_mut()
+                .find(|m| m.uid == actor)
+                .and_then(|m| m.sheet.as_mut())
+                .ok_or("no sheet")?;
+            sheet.level = 5;
+            sheet.sp = AttributePair16::new(30);
+            sheet.known_spells.insert(id("fireball")?);
+        }
+        s.start_with_turn(&[goblin], actor);
+        // Move the rest of the party well away from the goblin / blast.
+        for ally in s.party.clone() {
+            if ally != actor {
+                s.put(ally, 40.0, 0.0, 0.0);
+            }
+        }
+        s.put(actor, 0.0, 0.0, 0.0);
+        s.put(goblin, if self_spell { 40.0 } else { 1.0 }, 0.0, 0.0);
+        s.sim.set_hit_points(actor, 1);
+
+        let command = if self_spell {
+            CombatCommand::CastSpell {
+                spell_id: id("fireball")?,
+                aim: SpellAim::Point(WorldPos::ZERO),
+                metamagic: Vec::new(),
+            }
+        } else {
+            CombatCommand::Move {
+                target: WorldPos::from_xyz(-6.0, 0.0, 0.0),
+            }
+        };
+        let events = s.run(&FLAT, command);
+        let combat = combat_events(&events);
+        assert!(
+            combat
+                .iter()
+                .any(|e| matches!(e, CombatEvent::ActorDied { uid } if *uid == actor)),
+            "self_spell={self_spell}: actor should fall"
+        );
+        assert!(
+            combat
+                .iter()
+                .any(|e| matches!(e, CombatEvent::TurnEnded { uid } if *uid == actor)),
+            "self_spell={self_spell}: fallen actor's turn should end"
+        );
+        assert!(s.sim.combat_active(), "self_spell={self_spell}");
+        let next = s.sim.current_combatant().ok_or("next combatant")?;
+        assert_ne!(
+            next, actor,
+            "self_spell={self_spell}: turn must advance off fallen actor"
+        );
+        assert!(
+            s.sim
+                .combatant(next)
+                .is_some_and(|c| c.is_party && c.alive()),
+            "self_spell={self_spell}: next turn must belong to a living party member"
+        );
+    }
+    Ok(())
+}

@@ -35,6 +35,8 @@ struct TerrainSplatUniform {
     // x = triplanar blend sharpness, y = cliff slope cos threshold,
     // z = procedural micro-detail contrast, w = cliff blend transition width
     triplanar_params: vec4<f32>,
+    // x = cliff rock layer index (0..3), y = macro color variation strength
+    extra_params: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -148,10 +150,38 @@ fn fragment(
     var blended_rgb = c0 * weights.x + c1 * weights.y + c2 * weights.z + c3 * weights.w;
     var blended_roughness = dot(weights, splat_params.layer_roughness);
 
-    // Automatically blend cliff rock (layer 1) onto steep slopes.
+    // Subtle macro ground color variation so broad meadows do not look flat.
+    let macro_strength = clamp(splat_params.extra_params.y, 0.0, 0.35);
+    let macro_noise = fbm2(world_pos.xz * 0.065);
+    blended_rgb = clamp(
+        blended_rgb * (1.0 + macro_noise * macro_strength),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+
+    // Resolve the authored cliff rock layer dynamically and blend crisply onto
+    // impassable slopes (matching NavConfig::max_slope_deg ~= 42 deg).
+    let cliff_idx = u32(clamp(round(splat_params.extra_params.x), 0.0, 3.0));
+    var cliff_rgb = c1;
+    var cliff_rough = splat_params.layer_roughness.y;
+    if cliff_idx == 0u {
+        cliff_rgb = c0;
+        cliff_rough = splat_params.layer_roughness.x;
+    } else if cliff_idx == 2u {
+        cliff_rgb = c2;
+        cliff_rough = splat_params.layer_roughness.z;
+    } else if cliff_idx == 3u {
+        cliff_rgb = c3;
+        cliff_rough = splat_params.layer_roughness.w;
+    }
+
+    // Add rock strata banding on steep cliff faces for immediate readability.
+    let strata = fbm2(vec2<f32>(world_pos.y * 1.35, (world_pos.x + world_pos.z) * 0.18));
+    cliff_rgb = clamp(cliff_rgb * (0.82 + strata * 0.24), vec3<f32>(0.0), vec3<f32>(1.0));
+
     let cliff_factor = smoothstep(slope_cos, max(slope_cos - transition, 0.0), abs(world_n.y));
-    blended_rgb = mix(blended_rgb, c1, cliff_factor);
-    blended_roughness = mix(blended_roughness, splat_params.layer_roughness.y, cliff_factor);
+    blended_rgb = mix(blended_rgb, cliff_rgb, cliff_factor);
+    blended_roughness = mix(blended_roughness, cliff_rough, cliff_factor);
 
     pbr_input.material.base_color = vec4<f32>(blended_rgb, 1.0);
     pbr_input.material.perceptual_roughness = clamp(blended_roughness, 0.04, 1.0);

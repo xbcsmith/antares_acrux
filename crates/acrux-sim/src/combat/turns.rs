@@ -357,6 +357,9 @@ impl Simulation {
             let Some(me) = self.combatant(uid) else {
                 return;
             };
+            if !me.alive() || me.mods.incapacitated {
+                return;
+            }
             let Some(foe) = self.nearest_enemy(&me) else {
                 return;
             };

@@ -289,7 +289,9 @@ impl Builder<'_> {
             self.mesh.triangles.extend(
                 chunk
                     .indices
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .filter(|t| t.iter().all(|&i| (i as usize) < surface))
                     .map(|t| [first + t[0], first + t[1], first + t[2]]),
             );

@@ -8,8 +8,8 @@ use crate::gltf_avatar::{
     GlbHandleCache, ModelDatabaseResource, attach_glb_model, collider_from_spec, spec_half_extents,
 };
 use crate::grass::{
-    GrassInstanceBatch, GrassInstanceGpu, GrassInstancingPlugin, GrassWindSettings,
-    build_grass_blade_mesh,
+    DEFAULT_GRASS_PATCH_RADIUS_M, GrassInstanceBatch, GrassInstanceGpu, GrassInstancingPlugin,
+    GrassWindSettings, build_grass_patch_mesh,
 };
 use crate::session::Occluder;
 use crate::sky::SkyPlugin;
@@ -198,16 +198,30 @@ pub fn build_chunk_heightfield_collider(data: &ChunkMeshData) -> Collider {
     )
 }
 
-/// Deterministically generates a [`GrassInstanceBatch`] of wind-swaying blades for one chunk.
+/// Deterministically generates a [`GrassInstanceBatch`] of dense grass patches for one chunk.
+///
+/// Uses a jittered stratified grid scaled by `lod` (`Lod0 = 100%`, `Lod1 = 45%`, `Lod2 = 15%`)
+/// so walkable meadows get an even, continuous carpet while roads, pads, water, and steep
+/// slopes remain crisp and clear.
 #[must_use]
 pub fn build_chunk_grass_batch(
     sampler: &TerrainSampler,
     coord: ChunkCoord,
     grass: &GrassConfig,
+    lod: LodLevel,
 ) -> GrassInstanceBatch {
     if !grass.enabled || grass.blades_per_chunk == 0 {
         return GrassInstanceBatch::default();
     }
+
+    let lod_factor = match lod {
+        LodLevel::Lod0 => 1.0_f32,
+        LodLevel::Lod1 => 0.45_f32,
+        LodLevel::Lod2 => 0.15_f32,
+    };
+    let target = ((grass.blades_per_chunk as f32) * lod_factor)
+        .round()
+        .max(1.0) as usize;
 
     let cfg = sampler.config();
     let chunk_size = cfg.chunk_size_m;
@@ -219,36 +233,40 @@ pub fn build_chunk_grass_batch(
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((coord.x as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
         .wrapping_add((coord.z as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
-        ^ 0x6772_6173_735F_7631;
+        ^ 0x6772_6173_735F_7632;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-    let target = grass.blades_per_chunk as usize;
-    let attempts = target.saturating_mul(2);
+    let cells_per_axis = (target as f32).sqrt().ceil().max(1.0) as usize;
+    let cell_size = chunk_size / cells_per_axis as f32;
     let mut instances = Vec::with_capacity(target);
 
-    for _ in 0..attempts {
-        if instances.len() >= target {
-            break;
+    for cz in 0..cells_per_axis {
+        for cx in 0..cells_per_axis {
+            let wx = origin_x + (cx as f32 + rng.random_range(0.08_f32..0.92_f32)) * cell_size;
+            let wz = origin_z + (cz as f32 + rng.random_range(0.08_f32..0.92_f32)) * cell_size;
+            let sample = sampler.sample(wx, wz);
+            if sample.height < grass.min_elevation
+                || sample.height > grass.max_elevation
+                || sample.slope_deg > grass.max_slope_deg
+                || sample.road_mask > 0.15
+                || is_excluded_from_scatter(wx, wz, sample.height, &cfg.stamps)
+            {
+                continue;
+            }
+            // Gently taper blade height near the cliff slope limit so the rock border reads cleanly.
+            let slope_fade =
+                1.0 - ((sample.slope_deg - (grass.max_slope_deg - 6.0)) / 6.0).clamp(0.0, 0.45);
+            let scale = rng.random_range(0.78_f32..1.38_f32) * slope_fade;
+            instances.push(GrassInstanceGpu::new(
+                [wx, sample.height, wz],
+                sample.normal,
+                scale,
+                rng.random_range(0.0_f32..std::f32::consts::TAU),
+            ));
         }
-        let wx = origin_x + rng.random_range(0.0..chunk_size);
-        let wz = origin_z + rng.random_range(0.0..chunk_size);
-        let sample = sampler.sample(wx, wz);
-        if sample.height < grass.min_elevation
-            || sample.height > grass.max_elevation
-            || sample.slope_deg > grass.max_slope_deg
-            || is_excluded_from_scatter(wx, wz, sample.height, &cfg.stamps)
-        {
-            continue;
-        }
-        instances.push(GrassInstanceGpu::new(
-            [wx, sample.height, wz],
-            sample.normal,
-            rng.random_range(0.75_f32..1.35_f32),
-            rng.random_range(0.0_f32..std::f32::consts::TAU),
-        ));
     }
 
-    GrassInstanceBatch { instances }
+    GrassInstanceBatch::new(instances)
 }
 
 /// System streaming active terrain chunks (`3x3` / `5x5`) around [`TerrainFocus`],
@@ -286,11 +304,12 @@ pub fn stream_terrain_chunks(
         && terrain.grass_config.enabled
         && let Some(ref mut mesh_assets) = meshes
     {
-        let blade = build_grass_blade_mesh(
+        let patch = build_grass_patch_mesh(
             terrain.grass_config.blade_width,
             terrain.grass_config.blade_height,
+            DEFAULT_GRASS_PATCH_RADIUS_M,
         );
-        terrain.grass_blade_mesh = Some(mesh_assets.add(blade));
+        terrain.grass_blade_mesh = Some(mesh_assets.add(patch));
     }
 
     let mut desired = HashSet::new();
@@ -347,7 +366,7 @@ pub fn stream_terrain_chunks(
         let chunk_entity = chunk_cmd.id();
 
         if grass_cfg.enabled {
-            let batch = build_chunk_grass_batch(&sampler, coord, &grass_cfg);
+            let batch = build_chunk_grass_batch(&sampler, coord, &grass_cfg, lod);
             if !batch.instances.is_empty() {
                 let mut grass_cmd = commands.spawn((
                     TerrainGrassEntity { chunk: coord },

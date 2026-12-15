@@ -1426,3 +1426,54 @@ into the simulation and asks for the area to be rebuilt the same way a load
 does. It is refused during combat, which a restore would leave running. When the
 title was reached from play it shows Resume, New Game, Load, and Quit; at
 startup it shows New Game, Load, and Quit and New Game only closes the title.
+
+## Advancing Past a Fallen Combatant Mid-Turn
+
+- **Simulation turn handoff**: `Simulation::cmd_turn` now checks after every
+  turn command whether the encounter is still active and the current party
+  member has fallen (`hp == 0`) or become incapacitated (for example, from a
+  provoked Opportunity Attack during `walk_to` or catching themselves in an area
+  spell). When so, it ends that turn immediately via `end_turn`, advancing to
+  the next living, capable combatant instead of leaving the turn stuck on a
+  fallen character.
+- **Opportunity attacks and monster turns**: `walk_to` stops movement when an
+  opportunity attack incapacitates the mover as well as when it downs them, and
+  `monster_turn` stops its action loop if the monster falls or is incapacitated
+  mid-turn.
+- **Client combat view**: `CombatView::apply` clears `RibbonEntry::out` when a
+  combatant previously at 0 HP receives a `HealthChanged` event with `hp > 0`
+  (resurrection), so `is_party_turn` does not block input on their next turn.
+
+## Outdoor Terrain Contrast, Passability Readability, and Dense Native Grass
+
+- **Splat-weight contrast (`acrux-terrain/src/chunk_mesh.rs`)**:
+  `score_splat_layer` now uses exponential elevation falloff, sharp slope and
+  moisture cutoffs, cliff-layer slope preference (`rock`/`cliff`/`stone`), and
+  squared contrast sharpening so flat meadow, dirt roads, shore sand, and steep
+  rock separate cleanly instead of averaging into low-contrast beige.
+- **Linear PBR albedo and dynamic cliff rock (`terrain_material.rs`,
+  `terrain_splat.wgsl`)**: `TerrainSplatUniform::from_layers` converts authored
+  sRGB layer colors to linear space via `srgb_array_to_linear_vec4`, resolves
+  the cliff rock layer index dynamically via `select_cliff_layer_index` instead
+  of hardcoding layer 1, aligns the cliff slope transition (`36..42 deg`) with
+  `NavConfig::max_slope_deg`, and adds macro color variation and cliff strata
+  banding. `outdoor_meadow.ron` drops its duplicate `meadow_sun` directional
+  light (`SkyPlugin` already drives `SkySunLight`) and sharpens its biome layer
+  ranges and colors.
+- **Minimap steep-slope shading (`minimap_math.rs`, `minimap.rs`)**:
+  `terrain_color_with_slope` shades slopes above `36..42 deg` as dark slate so
+  impassable cliffs stand out on the outdoor minimap as well as in 3D.
+- **Dense native WESL grass (`grass.rs`, `grass/pipeline.rs`,
+  `grass_instanced.wgsl`, `terrain_render.rs`)**:
+  - `build_grass_patch_mesh` packs 15 curved 3-segment blades into each
+    instanced patch with golden-angle spacing, varied lean/height/yaw, and deep
+    root-to-tip ambient occlusion.
+  - `GrassInstanceBatch` is backed by `Arc<Vec<GrassInstanceGpu>>` and
+    `prepare_grass_instance_buffers` tracks `source_ptr`, eliminating per-frame
+    CPU cloning and GPU vertex buffer re-uploads.
+  - `build_chunk_grass_batch` uses a jittered stratified grid scaled by chunk
+    `LodLevel` (`100%` / `45%` / `15%`), excluding roads (`road_mask > 0.15`),
+    flattened pads, water, and slopes above `max_slope_deg`.
+  - `grass_instanced.wgsl` and `GrassWindUniform` (144 bytes) add linear tint
+    conversion, camera distance fade, rolling two-octave wind gusts, world-space
+    hue variation, and live party trampling via `sync_grass_interactors`.

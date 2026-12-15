@@ -135,12 +135,14 @@ fn score_splat_layer(layer: &BiomeSplatLayer, sample: &TerrainSample) -> f32 {
     } else {
         0.0
     };
-    let elev_score = 1.0 / (1.0 + elev_excess * 0.35);
+    let elev_score = (-elev_excess * 1.4).exp();
 
-    let slope_score = if sample.slope_deg <= layer.max_slope_deg {
+    let slope_score = if is_cliff_layer(layer) {
+        0.02 + 0.98 * stamps::smoothstep(28.0, 42.0, sample.slope_deg)
+    } else if sample.slope_deg <= layer.max_slope_deg {
         1.0
     } else {
-        (1.0 - (sample.slope_deg - layer.max_slope_deg) / 15.0).clamp(0.01, 1.0)
+        (1.0 - (sample.slope_deg - layer.max_slope_deg) / 8.0).clamp(0.0, 1.0)
     };
 
     let moist_excess = if sample.moisture < layer.min_moisture {
@@ -150,9 +152,16 @@ fn score_splat_layer(layer: &BiomeSplatLayer, sample: &TerrainSample) -> f32 {
     } else {
         0.0
     };
-    let moist_score = (1.0 - moist_excess * 2.5).clamp(0.05, 1.0);
+    let moist_score = (1.0 - moist_excess * 4.5).clamp(0.0, 1.0);
 
-    elev_score * slope_score * moist_score
+    let raw = elev_score * slope_score * moist_score;
+    raw * raw
+}
+
+/// Returns `true` when `layer` represents steep cliff/rock terrain.
+fn is_cliff_layer(layer: &BiomeSplatLayer) -> bool {
+    let id = layer.id.as_str();
+    id.contains("rock") || id.contains("cliff") || id.contains("stone")
 }
 
 /// Selects the splat channel index (`0..4`) boosted by road splines.
@@ -366,7 +375,7 @@ mod tests {
             assert_eq!(mesh.indices.len() % 3, 0);
 
             let surface_tri_count = (g - 1) * (g - 1) * 2;
-            for tri in mesh.indices[..(surface_tri_count * 3)].chunks_exact(3) {
+            for tri in mesh.indices[..(surface_tri_count * 3)].as_chunks::<3>().0 {
                 let p0 = mesh.positions[tri[0] as usize];
                 let p1 = mesh.positions[tri[1] as usize];
                 let p2 = mesh.positions[tri[2] as usize];
@@ -394,5 +403,64 @@ mod tests {
         assert_eq!(cache.len(), 9);
         cache.evict_outside(ChunkCoord::new(0, 0), -1);
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn test_compute_splat_weights_separates_meadow_road_cliff_and_shore() {
+        use acrux_domain::types::ContentId;
+        let layer = |slug: &str,
+                     min_e: f32,
+                     max_e: f32,
+                     max_slope: f32,
+                     min_m: f32,
+                     max_m: f32|
+         -> BiomeSplatLayer {
+            let Ok(id) = ContentId::new(slug) else {
+                panic!("valid layer id");
+            };
+            BiomeSplatLayer {
+                id,
+                name: slug.to_string(),
+                albedo_color: [0.5, 0.5, 0.5, 1.0],
+                roughness: 0.85,
+                uv_scale: 0.3,
+                min_elevation: min_e,
+                max_elevation: max_e,
+                max_slope_deg: max_slope,
+                min_moisture: min_m,
+                max_moisture: max_m,
+                albedo_texture: None,
+                normal_texture: None,
+            }
+        };
+        let layers = vec![
+            layer("grass", 0.8, 18.0, 34.0, 0.30, 1.0),
+            layer("dirt", 0.2, 22.0, 38.0, 0.0, 0.32),
+            layer("rock", -5.0, 60.0, 90.0, 0.0, 1.0),
+            layer("sand", -6.0, 0.9, 25.0, 0.0, 1.0),
+        ];
+
+        // (height, moisture, slope_deg, road_mask, expected_dominant_channel)
+        let cases = [
+            (2.5, 0.55, 4.0, 0.0, 0usize),
+            (2.5, 0.55, 4.0, 1.0, 1usize),
+            (6.0, 0.55, 44.0, 0.0, 2usize),
+            (0.1, 0.55, 5.0, 0.0, 3usize),
+        ];
+        for (height, moisture, slope_deg, road_mask, expected_idx) in cases {
+            let sample = TerrainSample {
+                height,
+                moisture,
+                temperature: 0.5,
+                normal: [0.0, 1.0, 0.0],
+                slope_deg,
+                road_mask,
+            };
+            let w = compute_splat_weights_impl(&layers, &sample);
+            assert!(
+                w[expected_idx] > 0.80,
+                "expected channel {expected_idx} to dominate, got {w:?}"
+            );
+        }
     }
 }

@@ -107,7 +107,9 @@ fn add_node(node: &gltf::Node<'_>, parent: &Matrix, blob: Option<&[u8]>, mesh: &
                 .map_or_else(|| (0..count).collect(), |i| i.into_u32().collect());
             mesh.triangles.extend(
                 indices
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .filter(|t| t.iter().all(|&i| i < count))
                     .map(|t| [first + t[0], first + t[1], first + t[2]]),
             );
