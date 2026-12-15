@@ -189,3 +189,17 @@ Bevy 0.20 WESL terrain and grass pipelines:
 
 
 ## Bugs
+
+arning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:19:1
+   |
+19 | authors = ["Brett Smith <xbcsmith@gmail.com>"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:20:1
+   |
+20 | repository = "https://github.com/xbcsmith/acrux"
+   | ^^^^^^^^^^
