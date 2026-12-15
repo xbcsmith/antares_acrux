@@ -24,6 +24,7 @@ use acrux_terrain::{
 };
 use avian3d::prelude::{Collider, RigidBody};
 use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use rand::RngExt;
@@ -373,6 +374,7 @@ pub fn stream_terrain_chunks(
                     batch,
                     Transform::IDENTITY,
                     Visibility::default(),
+                    NotShadowCaster,
                     ChildOf(chunk_entity),
                 ));
                 if let Some(ref blade) = blade_mesh_handle {
