@@ -204,7 +204,10 @@ impl Simulation {
             // The mover is where the attacker saw them leave reach.
             self.set_position(uid, trigger.at);
             self.opportunity_attack(world, trigger.attacker, uid, out);
-            if self.combatant(uid).is_none_or(|c| !c.alive()) {
+            if self
+                .combatant(uid)
+                .is_none_or(|c| !c.alive() || c.mods.incapacitated)
+            {
                 points = prefix_by_distance(&points, trigger.distance_along_m);
                 break;
             }

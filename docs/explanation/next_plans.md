@@ -156,3 +156,36 @@ not renamed to the Dungeons and Dragons names.
 - **Autosave and quicksave (done).** Save automatically when entering an area,
   and let the player save and load with one key each, so a defeat does not cost
   much progress.
+
+## Combat
+
+- **Advance after Character 0 HP (done)** During combat a character during its turn was reduced to 0 hit points, fell, and now I cannot move to the next character to continue the battle
+
+## Grass
+
+The outdoor meadow in the test campaign currently reads like a washed-out desert
+with stray blades of grass, making passable ground and steep cliffs hard to tell
+apart. We will keep zero new rendering dependencies and upgrade the native
+Bevy 0.20 WESL terrain and grass pipelines:
+
+- **Terrain contrast and passability readability (done).** Sharpen biome splat
+  scoring so flat meadow, dirt roads, shore sand, and granite cliffs separate
+  cleanly instead of averaging into beige. Resolve the cliff rock layer
+  dynamically instead of hardcoding layer 1, align the cliff slope transition
+  with `NavConfig::max_slope_deg` (42 deg), convert authored sRGB colors to
+  linear albedo, remove the duplicate `meadow_sun` directional light in
+  `outdoor_meadow.ron`, boost triplanar detail contrast, and shade impassable
+  slopes on the outdoor minimap.
+- **Dense native WESL grass fields (done).** Replace the single scattered blade
+  mesh with a dense curved multi-blade grass patch mesh (deep root ambient
+  occlusion to sunlit tips), fix the per-frame CPU clone and GPU buffer
+  re-upload bug in `GrassInstancingPlugin`, scale chunk density with distance
+  LOD and stratified grid coverage while keeping roads, pads, water, and steep
+  slopes clear, and upgrade `grass_instanced.wgsl` with sRGB-to-linear tinting,
+  world-noise color variation, rolling wind gusts, distance fade, and
+  party-position trampling.
+
+## Trees
+
+
+## Bugs

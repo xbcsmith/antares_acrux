@@ -42,6 +42,8 @@ pub struct GrassInstanceBuffer {
     pub buffer: Buffer,
     /// Number of instances to render in the draw call.
     pub count: u32,
+    /// Identity address of the source [`GrassInstanceBatch`] slice to avoid per-frame re-uploads.
+    pub source_ptr: usize,
 }
 
 /// Render-world resource caching the `@group(3)` bind group for grass wind uniforms.
@@ -241,14 +243,20 @@ pub fn init_grass_instanced_pipeline(mut commands: Commands, mesh_pipeline: Res<
     });
 }
 
-/// Uploads [`GrassInstanceBatch`] slices into per-entity GPU vertex buffers.
+/// Uploads [`GrassInstanceBatch`] slices into per-entity GPU vertex buffers once per batch.
 pub fn prepare_grass_instance_buffers(
     mut commands: Commands,
-    query: Query<(Entity, &GrassInstanceBatch)>,
+    query: Query<(Entity, &GrassInstanceBatch, Option<&GrassInstanceBuffer>)>,
     render_device: Res<RenderDevice>,
 ) {
-    for (entity, batch) in &query {
+    for (entity, batch, existing) in &query {
         if batch.instances.is_empty() {
+            continue;
+        }
+        let source_ptr = batch.data_ptr();
+        if let Some(buf) = existing
+            && buf.source_ptr == source_ptr
+        {
             continue;
         }
         let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
@@ -259,6 +267,7 @@ pub fn prepare_grass_instance_buffers(
         commands.entity(entity).insert(GrassInstanceBuffer {
             buffer,
             count: batch.instances.len() as u32,
+            source_ptr,
         });
     }
 }

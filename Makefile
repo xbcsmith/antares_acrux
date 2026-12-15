@@ -95,6 +95,20 @@ megalint: ; $(info $(M) running all quality gates...) @ ## Run fmt, check, clipp
 doc: ; $(info $(M) generating workspace documentation...) @ ## Build and open workspace rustdoc
 	$Q $(CARGO) doc --workspace --no-deps --open
 
+install-deps-fedora: ; $(info $(M) installing Fedora Linux build dependencies...) @ ## Install system libraries required to build on Fedora/RHEL
+	sudo dnf install -y \
+		alsa-lib-devel \
+		libudev-devel \
+		vulkan-loader-devel \
+		libxkbcommon-devel \
+		wayland-devel \
+		libX11-devel \
+		libXcursor-devel \
+		libXrandr-devel \
+		libXi-devel \
+		fontconfig-devel \
+		dbus-devel
+
 clean: ; $(info $(M) cleaning build artifacts...) @ ## Remove Cargo build artifacts
 	$Q $(CARGO) clean
 
@@ -102,6 +116,6 @@ help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: all build build-release build-linux build-aarch64 build-windows build-macos \
+.PHONY: all build build-release build-linux build-aarch64 build-windows build-macos install-deps-fedora \
 	run run-outdoor run-dungeon run-sdk verify-headless validate gen-test-glbs gen-test-audio \
 	format format-check check lint test doctest audit md-lint megalint doc clean help

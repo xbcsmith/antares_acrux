@@ -10,7 +10,7 @@
 //! [`super::minimap_math`] for the orientation convention.
 
 use super::minimap_math::{
-    Footprint, arrow_rotation, clamp_to_panel, scale_bar, terrain_color, texel_to_world,
+    Footprint, arrow_rotation, clamp_to_panel, scale_bar, terrain_color_with_slope, texel_to_world,
     world_to_minimap,
 };
 use super::{MUTED_TEXT_COLOR, SCREEN_MARGIN_PX, TEXT_COLOR, label, panel};
@@ -203,18 +203,34 @@ fn outdoor_pixels(sampler: &TerrainSampler, center: Vec2) -> Vec<u8> {
         .collect();
     let stamps = &sampler.config().stamps;
     let side = TEXTURE_PX as usize;
+    let texel_step_m = 2.0 * IMAGE_HALF_SPAN_M / TEXTURE_PX as f32;
     let mut data = Vec::with_capacity(heights.len() * 4);
     for (i, &(at, height)) in heights.iter().enumerate() {
-        let south_east = if i % side + 1 < side && i / side + 1 < side {
+        let col = i % side;
+        let row = i / side;
+        let east = if col + 1 < side {
+            heights[i + 1].1
+        } else {
+            height
+        };
+        let south = if row + 1 < side {
+            heights[i + side].1
+        } else {
+            height
+        };
+        let south_east = if col + 1 < side && row + 1 < side {
             heights[i + side + 1].1
         } else {
             height
         };
-        data.extend(terrain_color(
+        let grad = ((east - height) / texel_step_m).hypot((south - height) / texel_step_m);
+        let slope_deg = grad.atan().to_degrees();
+        data.extend(terrain_color_with_slope(
             height,
             water_elevation_at(at.x, at.y, stamps),
             road_mask(at.x, at.y, stamps),
             south_east - height,
+            slope_deg,
         ));
     }
     data
