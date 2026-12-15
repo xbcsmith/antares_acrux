@@ -14,7 +14,7 @@ pub use meshes::{build_cloud_layer_mesh, build_star_field_mesh, build_sun_disc_m
 
 use acrux_domain::areas::SkyConfig;
 use acrux_domain::types::GameTime;
-use bevy::light::GlobalAmbientLight;
+use bevy::light::{GlobalAmbientLight, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use std::f32::consts::TAU;
@@ -166,7 +166,7 @@ pub fn sky_color_for_time(config: &SkyConfig, time: GameTime) -> [f32; 4] {
 #[must_use]
 pub fn sun_direction_for_time(time: GameTime) -> Vec3 {
     let angle = ((time.fractional_hour() - 6.0) / 24.0) * TAU;
-    Vec3::new(angle.cos(), angle.sin(), 0.28).normalize()
+    Vec3::new(angle.cos(), angle.sin(), 0.52).normalize()
 }
 
 /// Computes global ambient light brightness (cd/m^2) for the given [`GameTime`] and area type.
@@ -203,9 +203,9 @@ pub fn sync_sky_lighting(
     if let Some(mut ambient_light) = ambient {
         ambient_light.brightness = ambient_brightness_for_time(clock.time, clock.is_outdoor);
         ambient_light.color = Color::srgb(
-            (rgba[0] * 0.4 + 0.6).clamp(0.0, 1.0),
-            (rgba[1] * 0.4 + 0.6).clamp(0.0, 1.0),
-            (rgba[2] * 0.4 + 0.6).clamp(0.0, 1.0),
+            (rgba[0] * 0.55 + 0.45).clamp(0.0, 1.0),
+            (rgba[1] * 0.55 + 0.45).clamp(0.0, 1.0),
+            (rgba[2] * 0.55 + 0.45).clamp(0.0, 1.0),
         );
     }
 
@@ -327,6 +327,8 @@ pub fn sync_sky_celestials(
                 MeshMaterial3d(disc_mat.clone()),
                 Transform::from_translation(sun_dir * SUN_ORBIT_RADIUS)
                     .looking_at(Vec3::ZERO, Vec3::Y),
+                NotShadowCaster,
+                NotShadowReceiver,
             ));
         }
     }
@@ -350,6 +352,8 @@ pub fn sync_sky_celestials(
             MeshMaterial3d(star_mat),
             Transform::IDENTITY,
             star_vis,
+            NotShadowCaster,
+            NotShadowReceiver,
         ));
     }
 
@@ -371,6 +375,8 @@ pub fn sync_sky_celestials(
             Mesh3d(cloud_mesh),
             MeshMaterial3d(cloud_mat),
             Transform::IDENTITY,
+            NotShadowCaster,
+            NotShadowReceiver,
         ));
     }
 }

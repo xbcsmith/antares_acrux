@@ -110,11 +110,11 @@ pub struct TerrainSplatUniform {
 impl Default for TerrainSplatUniform {
     fn default() -> Self {
         Self {
-            layer0_color: srgb_array_to_linear_vec4([0.18, 0.44, 0.13, 1.0]),
-            layer1_color: srgb_array_to_linear_vec4([0.26, 0.27, 0.30, 1.0]),
-            layer2_color: srgb_array_to_linear_vec4([0.42, 0.30, 0.18, 1.0]),
-            layer3_color: srgb_array_to_linear_vec4([0.84, 0.87, 0.90, 1.0]),
-            layer_roughness: Vec4::new(0.86, 0.92, 0.88, 0.65),
+            layer0_color: srgb_array_to_linear_vec4([0.27, 0.45, 0.18, 1.0]),
+            layer1_color: srgb_array_to_linear_vec4([0.52, 0.51, 0.48, 1.0]),
+            layer2_color: srgb_array_to_linear_vec4([0.48, 0.37, 0.24, 1.0]),
+            layer3_color: srgb_array_to_linear_vec4([0.74, 0.69, 0.56, 1.0]),
+            layer_roughness: Vec4::new(0.88, 0.86, 0.90, 0.78),
             layer_uv_scale: Vec4::new(0.35, 0.25, 0.40, 0.30),
             triplanar_params: Vec4::new(
                 DEFAULT_TRIPLANAR_SHARPNESS,

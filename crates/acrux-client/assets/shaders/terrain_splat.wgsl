@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-// Triplanar PBR terrain splatmap shader (WESL for Bevy 0.20.1).
+// Triplanar PBR alpine terrain splatmap shader with procedural normal relief
+// and crevice ambient occlusion (WESL for Bevy 0.20.1).
 //
 // Blends four biome splat layers using vertex RGBA weights (`in.color`),
-// computes world-space triplanar procedural micro-detail across X/Y/Z planes
-// weighted by `abs(world_normal)^sharpness`, and automatically blends cliff
-// rock (layer 1) onto steep terrain slopes.
+// computes multi-octave triplanar ridged rock fractures, downslope erosion
+// flutes, and organic turf/gravel micro-relief, perturbs `pbr_input.N` in
+// world space, and blends chiseled granite cliff faces onto steep slopes.
 
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
@@ -61,18 +62,81 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-fn fbm2(p: vec2<f32>) -> f32 {
-    let n0 = value_noise(p);
-    let n1 = value_noise(p * 2.03 + vec2<f32>(17.1, 31.7));
-    return (n0 * 0.65 + n1 * 0.35) * 2.0 - 1.0;
+// 3-octave FBM in [-1, 1] with domain rotation between octaves to avoid grid axes.
+fn fbm3(p: vec2<f32>) -> f32 {
+    let m = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
+    var q = p;
+    let n0 = value_noise(q);
+    q = m * q * 2.07 + vec2<f32>(17.1, 31.7);
+    let n1 = value_noise(q);
+    q = m * q * 2.11 + vec2<f32>(-23.4, 11.9);
+    let n2 = value_noise(q);
+    return (n0 * 0.56 + n1 * 0.29 + n2 * 0.15) * 2.0 - 1.0;
 }
 
-fn triplanar_detail(world_pos: vec3<f32>, tri_w: vec3<f32>, scale: f32) -> f32 {
+// 3-octave ridged multifractal in [0, 1] producing sharp alpine rock ribs and fissures.
+fn ridged_fbm(p: vec2<f32>) -> f32 {
+    let m = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
+    var q = p;
+    let r0 = 1.0 - abs(value_noise(q) * 2.0 - 1.0);
+    q = m * q * 2.13 + vec2<f32>(13.7, -27.3);
+    let r1 = 1.0 - abs(value_noise(q) * 2.0 - 1.0);
+    q = m * q * 2.09 + vec2<f32>(-19.2, 41.5);
+    let r2 = 1.0 - abs(value_noise(q) * 2.0 - 1.0);
+    return r0 * r0 * 0.56 + r1 * r1 * 0.29 + r2 * r2 * 0.15;
+}
+
+fn triplanar_fbm(world_pos: vec3<f32>, tri_w: vec3<f32>, scale: f32) -> f32 {
     let s = max(scale, 0.01);
-    let dx = fbm2(world_pos.zy * s);
-    let dy = fbm2(world_pos.xz * s);
-    let dz = fbm2(world_pos.xy * s);
+    let dx = fbm3(world_pos.zy * s);
+    let dy = fbm3(world_pos.xz * s);
+    let dz = fbm3(world_pos.xy * s);
     return dx * tri_w.x + dy * tri_w.y + dz * tri_w.z;
+}
+
+fn triplanar_ridged(world_pos: vec3<f32>, tri_w: vec3<f32>, scale: f32) -> f32 {
+    let s = max(scale, 0.01);
+    let dx = ridged_fbm(world_pos.zy * s);
+    let dy = ridged_fbm(world_pos.xz * s);
+    let dz = ridged_fbm(world_pos.xy * s);
+    return dx * tri_w.x + dy * tri_w.y + dz * tri_w.z;
+}
+
+// Procedural alpine rock relief height in [0, 1] combining angular crags,
+// downslope erosion gullies, tilted strata, and fine granite grain.
+fn rock_relief(world_pos: vec3<f32>, tri_w: vec3<f32>) -> f32 {
+    let crags = triplanar_ridged(world_pos, tri_w, 0.24);
+    let fractures = triplanar_ridged(world_pos, tri_w, 0.92);
+    // Downslope vertical erosion flutes stretched along elevation.
+    let flute_warp = fbm3(world_pos.xz * 0.14) * 1.4;
+    let flutes = ridged_fbm(vec2<f32>(
+        (world_pos.x + world_pos.z) * 0.42 + flute_warp,
+        world_pos.y * 0.16,
+    ));
+    let strata_wave = sin(world_pos.y * 2.2 + fbm3(world_pos.xz * 0.16) * 2.4) * 0.5 + 0.5;
+    let grain = triplanar_fbm(world_pos, tri_w, 3.2) * 0.5 + 0.5;
+    return crags * 0.36 + fractures * 0.28 + flutes * 0.18 + strata_wave * 0.10 + grain * 0.08;
+}
+
+// Procedural turf, soil, and gravel micro-relief for walkable ground.
+fn ground_relief(world_pos: vec3<f32>, dirt_weight: f32) -> f32 {
+    let turf = fbm3(world_pos.xz * 0.85) * 0.5 + 0.5;
+    let micro = fbm3(world_pos.xz * 3.4) * 0.5 + 0.5;
+    let pebbles = ridged_fbm(world_pos.xz * 4.5);
+    let grass_h = turf * 0.65 + micro * 0.35;
+    let dirt_h = turf * 0.35 + micro * 0.35 + pebbles * 0.30;
+    return mix(grass_h, dirt_h, clamp(dirt_weight, 0.0, 1.0));
+}
+
+fn surface_height_field(
+    world_pos: vec3<f32>,
+    tri_w: vec3<f32>,
+    rock_amount: f32,
+    dirt_weight: f32,
+) -> f32 {
+    let g_h = ground_relief(world_pos, dirt_weight);
+    let r_h = rock_relief(world_pos, tri_w);
+    return mix(g_h, r_h, clamp(rock_amount, 0.0, 1.0));
 }
 
 fn sample_layer_color(
@@ -82,8 +146,9 @@ fn sample_layer_color(
     uv_scale: f32,
     contrast: f32,
 ) -> vec3<f32> {
-    let detail = triplanar_detail(world_pos, tri_w, uv_scale);
-    let modulation = clamp(1.0 + detail * contrast, 0.65, 1.35);
+    let detail = triplanar_fbm(world_pos, tri_w, uv_scale);
+    let fine = triplanar_fbm(world_pos, tri_w, uv_scale * 4.2);
+    let modulation = clamp(1.0 + (detail * 0.72 + fine * 0.28) * contrast, 0.58, 1.42);
     return clamp(base_color.rgb * modulation, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -147,41 +212,96 @@ fn fragment(
         contrast,
     );
 
-    var blended_rgb = c0 * weights.x + c1 * weights.y + c2 * weights.z + c3 * weights.w;
-    var blended_roughness = dot(weights, splat_params.layer_roughness);
-
-    // Subtle macro ground color variation so broad meadows do not look flat.
+    // Organic alpine meadow hue mottling (lush emerald valleys <-> warm olive slopes).
     let macro_strength = clamp(splat_params.extra_params.y, 0.0, 0.35);
-    let macro_noise = fbm2(world_pos.xz * 0.065);
-    blended_rgb = clamp(
-        blended_rgb * (1.0 + macro_noise * macro_strength),
+    let macro_a = fbm3(world_pos.xz * 0.055);
+    let macro_b = fbm3(world_pos.xz * 0.19 + vec2<f32>(37.2, -14.8));
+    let warm_olive = vec3<f32>(1.18, 1.06, 0.78);
+    let cool_alpine = vec3<f32>(0.84, 1.02, 0.92);
+    let meadow_tint = mix(cool_alpine, warm_olive, clamp(macro_a * 0.5 + 0.5, 0.0, 1.0));
+    let c0_varied = clamp(
+        c0 * meadow_tint * (1.0 + macro_b * macro_strength),
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
 
-    // Resolve the authored cliff rock layer dynamically and blend crisply onto
-    // impassable slopes (matching NavConfig::max_slope_deg ~= 42 deg).
+    var blended_rgb = c0_varied * weights.x + c1 * weights.y + c2 * weights.z + c3 * weights.w;
+    var blended_roughness = dot(weights, splat_params.layer_roughness);
+
+    // Resolve the authored cliff rock layer dynamically.
     let cliff_idx = u32(clamp(round(splat_params.extra_params.x), 0.0, 3.0));
     var cliff_rgb = c1;
     var cliff_rough = splat_params.layer_roughness.y;
+    var rock_weight = weights.y;
+    var dirt_weight = weights.z;
     if cliff_idx == 0u {
         cliff_rgb = c0;
         cliff_rough = splat_params.layer_roughness.x;
+        rock_weight = weights.x;
     } else if cliff_idx == 2u {
         cliff_rgb = c2;
         cliff_rough = splat_params.layer_roughness.z;
+        rock_weight = weights.z;
+        dirt_weight = weights.y;
     } else if cliff_idx == 3u {
         cliff_rgb = c3;
         cliff_rough = splat_params.layer_roughness.w;
+        rock_weight = weights.w;
     }
 
-    // Add rock strata banding on steep cliff faces for immediate readability.
-    let strata = fbm2(vec2<f32>(world_pos.y * 1.35, (world_pos.x + world_pos.z) * 0.18));
-    cliff_rgb = clamp(cliff_rgb * (0.82 + strata * 0.24), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Perturb slope cutoff slightly with rock noise so cliff edges look fractured, not geometric.
+    let edge_jitter = fbm3(world_pos.xz * 0.35) * 0.025;
+    let cliff_factor = smoothstep(
+        slope_cos + edge_jitter,
+        max(slope_cos - transition + edge_jitter, 0.0),
+        abs(world_n.y),
+    );
+    let rock_amount = clamp(max(cliff_factor, rock_weight), 0.0, 1.0);
 
-    let cliff_factor = smoothstep(slope_cos, max(slope_cos - transition, 0.0), abs(world_n.y));
-    blended_rgb = mix(blended_rgb, cliff_rgb, cliff_factor);
-    blended_roughness = mix(blended_roughness, cliff_rough, cliff_factor);
+    // Compute procedural relief height and 3D tangent-projected normal perturbation.
+    let h0 = surface_height_field(world_pos, tri_w, rock_amount, dirt_weight);
+    let eps = 0.085;
+    let hx = surface_height_field(world_pos + vec3<f32>(eps, 0.0, 0.0), tri_w, rock_amount, dirt_weight);
+    let hy = surface_height_field(world_pos + vec3<f32>(0.0, eps, 0.0), tri_w, rock_amount, dirt_weight);
+    let hz = surface_height_field(world_pos + vec3<f32>(0.0, 0.0, eps), tri_w, rock_amount, dirt_weight);
+    let grad = vec3<f32>(hx - h0, hy - h0, hz - h0) / eps;
+    let tangent_grad = grad - world_n * dot(grad, world_n);
+
+    // Stronger chiseled relief on rock cliffs, gentler organic relief on meadow/dirt.
+    let bump_strength = mix(mix(0.24, 0.34, clamp(dirt_weight, 0.0, 1.0)), 0.72, rock_amount);
+    let perturbed_n = normalize(world_n - tangent_grad * bump_strength);
+    pbr_input.N = perturbed_n;
+
+    // Weathered alpine granite coloring: brighter ridges/crests, darker fractured crevices,
+    // subtle high-elevation limestone lightening, and mossy ledges.
+    let ridge_highlight = smoothstep(0.35, 0.88, h0);
+    let crevice_mask = smoothstep(0.12, 0.62, h0);
+    let elev_alpine = smoothstep(6.0, 16.0, world_pos.y);
+    let weathered_stone = mix(
+        cliff_rgb * vec3<f32>(0.74, 0.76, 0.80),
+        cliff_rgb * vec3<f32>(1.24, 1.22, 1.16),
+        ridge_highlight,
+    );
+    let pale_peak_stone = mix(weathered_stone, weathered_stone * 1.16 + vec3<f32>(0.04), elev_alpine * 0.55);
+
+    // Subtle moss/lichen clinging to upward-facing rock ledges.
+    let ledge_moss = smoothstep(0.58, 0.82, perturbed_n.y) * smoothstep(0.2, 0.7, macro_a * 0.5 + 0.5) * 0.25;
+    let final_cliff_rgb = clamp(mix(pale_peak_stone, c0_varied * 0.85, ledge_moss), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    blended_rgb = mix(blended_rgb, final_cliff_rgb, cliff_factor);
+    blended_roughness = mix(
+        blended_roughness,
+        mix(cliff_rough, clamp(cliff_rough - 0.14, 0.35, 1.0), ridge_highlight),
+        cliff_factor,
+    );
+
+    // Crevice / cavity ambient occlusion deepens rock fissures and turf micro-hollows.
+    let cavity_ao = mix(mix(0.76, 1.0, crevice_mask), mix(0.40, 1.0, crevice_mask), rock_amount);
+    pbr_input.diffuse_occlusion *= vec3<f32>(cavity_ao);
+
+    // Slight direct crevice darkening in deep rock cracks so cliffs stay sharp in sunlight.
+    let crack_shade = mix(1.0, mix(0.68, 1.04, crevice_mask), rock_amount);
+    blended_rgb = clamp(blended_rgb * crack_shade, vec3<f32>(0.0), vec3<f32>(1.0));
 
     pbr_input.material.base_color = vec4<f32>(blended_rgb, 1.0);
     pbr_input.material.perceptual_roughness = clamp(blended_roughness, 0.04, 1.0);

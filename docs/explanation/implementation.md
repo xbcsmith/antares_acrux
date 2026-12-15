@@ -1451,15 +1451,25 @@ startup it shows New Game, Load, and Quit and New Game only closes the title.
   moisture cutoffs, cliff-layer slope preference (`rock`/`cliff`/`stone`), and
   squared contrast sharpening so flat meadow, dirt roads, shore sand, and steep
   rock separate cleanly instead of averaging into low-contrast beige.
-- **Linear PBR albedo and dynamic cliff rock (`terrain_material.rs`,
-  `terrain_splat.wgsl`)**: `TerrainSplatUniform::from_layers` converts authored
-  sRGB layer colors to linear space via `srgb_array_to_linear_vec4`, resolves
-  the cliff rock layer index dynamically via `select_cliff_layer_index` instead
-  of hardcoding layer 1, aligns the cliff slope transition (`36..42 deg`) with
-  `NavConfig::max_slope_deg`, and adds macro color variation and cliff strata
-  banding. `outdoor_meadow.ron` drops its duplicate `meadow_sun` directional
-  light (`SkyPlugin` already drives `SkySunLight`) and sharpens its biome layer
-  ranges and colors.
+- **Linear PBR albedo, procedural normal relief, and dynamic cliff rock
+  (`terrain_material.rs`, `terrain_splat.wgsl`)**:
+  `TerrainSplatUniform::from_layers` converts authored sRGB layer colors to
+  linear space via `srgb_array_to_linear_vec4`, resolves the cliff rock layer
+  index dynamically via `select_cliff_layer_index` instead of hardcoding layer
+  1, and aligns the cliff slope transition (`36..42 deg`) with
+  `NavConfig::max_slope_deg`. `terrain_splat.wgsl` perturbs `pbr_input.N` using
+  triplanar 3-octave FBM, ridged multifractal granite crags, downslope erosion
+  flutes, strata, and turf/gravel micro-relief, with crevice ambient occlusion
+  in `pbr_input.diffuse_occlusion`, alpine ridge lightening, and mossy ledges.
+  `outdoor_meadow.ron` drops its duplicate `meadow_sun` directional light
+  (`SkyPlugin` already drives `SkySunLight`) and uses physically balanced
+  weathered granite, meadow, and dirt albedos.
+- **Sky celestial shadow casters (`sky.rs`)**: `SkySunDisc`, `SkyStarField`,
+  and `SkyCloudLayer` now carry `NotShadowCaster` and `NotShadowReceiver` so
+  the opaque sun disc at `sun_dir * SUN_ORBIT_RADIUS` no longer casts a 17 m
+  circular shadow onto `(0, 0, 0)`. `sun_direction_for_time` also tilts the
+  solar arc (`z = 0.52`) for stronger terrain relief shading and cooler sky
+  ambient fill.
 - **Minimap steep-slope shading (`minimap_math.rs`, `minimap.rs`)**:
   `terrain_color_with_slope` shades slopes above `36..42 deg` as dark slate so
   impassable cliffs stand out on the outdoor minimap as well as in 3D.
