@@ -9,8 +9,8 @@ will result in rejected code.
 
 ## Rule 0: Use the Agent Harness Tools
 
-Use the tools provided by the agent harness. Do not write custom scripts for tasks that can be accomplished with the agent
-tools.
+Use the tools provided by the agent harness. Do not write custom scripts for
+tasks that can be accomplished with the agent tools.
 
 ### Rule 1: File Extensions
 
@@ -61,8 +61,8 @@ Stop immediately and fix if any command fails.
 
 ### Rule 5: No Backward Compatability
 
-NO BACKWARD COMPATABILITY unless specified by user.
-Project is under development with no user base.
+NO BACKWARD COMPATABILITY unless specified by user. Project is under development
+with no user base.
 
 ### Rule 6: Documentation is Mandatory
 
@@ -70,8 +70,6 @@ Project is under development with no user base.
 - Add `///` doc comments to every public function, struct, enum, and module
 - Include runnable examples in doc comments (they are compiled by `cargo test`)
 - Never skip documentation because "code is self-documenting"
-
-
 
 ---
 

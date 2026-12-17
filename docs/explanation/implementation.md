@@ -1464,9 +1464,9 @@ startup it shows New Game, Load, and Quit and New Game only closes the title.
   `outdoor_meadow.ron` drops its duplicate `meadow_sun` directional light
   (`SkyPlugin` already drives `SkySunLight`) and uses physically balanced
   weathered granite, meadow, and dirt albedos.
-- **Sky celestial shadow casters (`sky.rs`)**: `SkySunDisc`, `SkyStarField`,
-  and `SkyCloudLayer` now carry `NotShadowCaster` and `NotShadowReceiver` so
-  the opaque sun disc at `sun_dir * SUN_ORBIT_RADIUS` no longer casts a 17 m
+- **Sky celestial shadow casters (`sky.rs`)**: `SkySunDisc`, `SkyStarField`, and
+  `SkyCloudLayer` now carry `NotShadowCaster` and `NotShadowReceiver` so the
+  opaque sun disc at `sun_dir * SUN_ORBIT_RADIUS` no longer casts a 17 m
   circular shadow onto `(0, 0, 0)`. `sun_direction_for_time` also tilts the
   solar arc (`z = 0.52`) for stronger terrain relief shading and cooler sky
   ambient fill.
@@ -1494,9 +1494,9 @@ startup it shows New Game, Load, and Quit and New Game only closes the title.
   `Targeting::Spell` now records the spell's `SpellTarget` alongside `shape` and
   `range_m`, with `Targeting::targets_ally` and
   `Targeting::accepts_party_member` helpers. `spell_click_command` resolves
-  `SpellClick` (`Ally`, `Hostile`, `Ground`) against `SpellTarget` and AoE
-  flags so `SpellTarget::Ally` spells (such as `Heal Wounds` and `Cure Poison`)
-  accept only party members and ignore clicks on monsters or empty ground,
+  `SpellClick` (`Ally`, `Hostile`, `Ground`) against `SpellTarget` and AoE flags
+  so `SpellTarget::Ally` spells (such as `Heal Wounds` and `Cure Poison`) accept
+  only party members and ignore clicks on monsters or empty ground,
   `SpellTarget::Enemy` spells accept only monsters, `SpellTarget::Caster`
   accepts the caster, and `SpellTarget::Party` centers on the caster.
 - **3D party picking and hover visuals (`input/picking.rs`, `input/hover.rs`)**:
