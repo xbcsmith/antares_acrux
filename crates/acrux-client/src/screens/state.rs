@@ -487,6 +487,7 @@ impl ScreenState {
                 out.commands = self.open(Screen::Npc { npc_id, role });
             }
             ScreenAction::SelectSpell(spell_id) => {
+                self.stack.close(&Screen::SpellBook);
                 out.spell_selected = Some(SpellSelected {
                     caster: member,
                     spell_id,

@@ -70,17 +70,32 @@ fn interactable(app: &mut App, at: Vec3, half_extents: Vec3) -> (Entity, EntityU
     (entity, uid)
 }
 
-fn cast(app: &mut App, origin: Vec3, direction: Dir3) -> PointerTarget {
+fn cast_with_party(
+    app: &mut App,
+    origin: Vec3,
+    direction: Dir3,
+    include_party: bool,
+) -> PointerTarget {
     let ray = Ray3d::new(origin, direction);
     let result =
         app.world_mut()
             .run_system_once(move |mut ray_cast: MeshRayCast, scene: PickScene| {
-                cast_pointer(&mut ray_cast, &scene, ray, RayCastVisibility::Any)
+                cast_pointer(
+                    &mut ray_cast,
+                    &scene,
+                    ray,
+                    RayCastVisibility::Any,
+                    include_party,
+                )
             });
     let Ok(target) = result else {
         panic!("ray cast system failed to run");
     };
     target
+}
+
+fn cast(app: &mut App, origin: Vec3, direction: Dir3) -> PointerTarget {
+    cast_with_party(app, origin, direction, false)
 }
 
 fn down_at(app: &mut App, x: f32, z: f32) -> PointerTarget {
@@ -157,6 +172,46 @@ fn test_cast_pointer_passes_through_party_avatars_and_ignored_meshes() {
         down_at(&mut app, 0.0, 0.0),
         PointerTarget::Ground(_)
     ));
+}
+
+#[test]
+fn test_cast_pointer_with_include_party_picks_avatar_mesh_and_bounds() {
+    let mut app = app();
+    spawn_floor(&mut app);
+    let uid = EntityUid::new();
+    let transform = Transform::from_xyz(0.0, 0.0, 0.0);
+    let avatar = app
+        .world_mut()
+        .spawn((
+            PartyAvatar { uid, slot: 0 },
+            transform,
+            GlobalTransform::from(transform),
+        ))
+        .id();
+    // Normal mode passes through party avatar bounds to the floor.
+    assert!(matches!(
+        cast_with_party(&mut app, Vec3::new(0.0, 10.0, 0.0), Dir3::NEG_Y, false),
+        PointerTarget::Ground(_)
+    ));
+    // Ally-targeting mode hits the party avatar via bounds even without a mesh.
+    assert_eq!(
+        cast_with_party(&mut app, Vec3::new(0.0, 10.0, 0.0), Dir3::NEG_Y, true),
+        PointerTarget::PartyMember {
+            entity: avatar,
+            uid,
+        }
+    );
+    // A wall in front still occludes the party avatar.
+    spawn_mesh(
+        &mut app,
+        Cuboid::new(4.0, 4.0, 0.5),
+        Vec3::new(0.0, 0.0, 3.0),
+        chunk(),
+    );
+    assert_eq!(
+        cast_with_party(&mut app, Vec3::new(0.0, 0.5, 10.0), Dir3::NEG_Z, true),
+        PointerTarget::Obstacle
+    );
 }
 
 #[test]

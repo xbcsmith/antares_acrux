@@ -25,12 +25,14 @@ pub mod ribbon;
 pub mod spline;
 pub mod state;
 
-pub use input::{click_command, hotkey_command};
+pub use input::{SpellClick, click_command, hotkey_command, spell_click_command};
 pub use state::{CombatView, RibbonEntry, TurnBar};
 
+use crate::hud::portraits::PortraitPressed;
 use crate::screens::SpellSelected;
 use crate::session::{AcruxSet, GameSession};
 use acrux_domain::config::CameraMode;
+use acrux_domain::magic::SpellTarget;
 use acrux_domain::tactics::AoeShape;
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_sim::MovePreview;
@@ -47,11 +49,81 @@ pub enum Targeting {
     Spell {
         /// Spell being aimed.
         spell_id: ContentId,
+        /// What kind of target the spell accepts.
+        target: SpellTarget,
         /// Area template, if the spell has one.
         shape: Option<AoeShape>,
         /// Casting range in meters.
         range_m: f32,
     },
+}
+
+impl Targeting {
+    /// Whether the currently aimed spell can target a party member.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::combat::Targeting;
+    /// use acrux_domain::magic::SpellTarget;
+    /// use acrux_domain::types::ContentId;
+    ///
+    /// assert!(!Targeting::None.targets_ally());
+    /// let heal = Targeting::Spell {
+    ///     spell_id: ContentId::new("heal_wounds")?,
+    ///     target: SpellTarget::Ally,
+    ///     shape: None,
+    ///     range_m: 1.5,
+    /// };
+    /// assert!(heal.targets_ally());
+    /// # Ok::<(), acrux_domain::types::ContentIdError>(())
+    /// ```
+    #[must_use]
+    pub const fn targets_ally(&self) -> bool {
+        matches!(
+            self,
+            Self::Spell {
+                target: SpellTarget::Ally | SpellTarget::Caster | SpellTarget::Party,
+                ..
+            }
+        )
+    }
+
+    /// Whether the currently aimed spell accepts party member `uid` when cast
+    /// by `caster`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_client::combat::Targeting;
+    /// use acrux_domain::magic::SpellTarget;
+    /// use acrux_domain::types::{ContentId, EntityUid};
+    ///
+    /// let (caster, ally) = (EntityUid::new(), EntityUid::new());
+    /// let self_spell = Targeting::Spell {
+    ///     spell_id: ContentId::new("shield")?,
+    ///     target: SpellTarget::Caster,
+    ///     shape: None,
+    ///     range_m: 0.0,
+    /// };
+    /// assert!(self_spell.accepts_party_member(caster, caster));
+    /// assert!(!self_spell.accepts_party_member(caster, ally));
+    /// # Ok::<(), acrux_domain::types::ContentIdError>(())
+    /// ```
+    #[must_use]
+    pub fn accepts_party_member(&self, caster: EntityUid, uid: EntityUid) -> bool {
+        match self {
+            Self::Spell {
+                target: SpellTarget::Ally | SpellTarget::Party,
+                ..
+            } => true,
+            Self::Spell {
+                target: SpellTarget::Caster,
+                ..
+            } => uid == caster,
+            _ => false,
+        }
+    }
 }
 
 /// The most recent movement preview under the cursor.
@@ -113,6 +185,7 @@ impl Plugin for CombatPlugin {
             .init_resource::<Targeting>()
             .init_resource::<hotbar::HotbarState>()
             .add_message::<hotbar::HotbarPressed>()
+            .add_message::<hud::RibbonPressed>()
             .init_resource::<SavedCameraMode>()
             .add_systems(Startup, (hud::spawn_combat_hud, hotbar::spawn_hotbar))
             .add_systems(
@@ -128,6 +201,11 @@ impl Plugin for CombatPlugin {
                     input::combat_input
                         .run_if(resource_exists::<ButtonInput<KeyCode>>)
                         .run_if(resource_exists::<ButtonInput<MouseButton>>),
+                    input::combat_ui_target_clicks
+                        .run_if(resource_exists::<Messages<hud::RibbonPressed>>),
+                    input::combat_portrait_target_clicks
+                        .after(crate::hud::portraits::handle_portrait_presses)
+                        .run_if(resource_exists::<Messages<PortraitPressed>>),
                     hotbar::hotbar_clicks,
                     input::apply_spell_selection.run_if(resource_exists::<Messages<SpellSelected>>),
                 )

@@ -10,6 +10,8 @@ use super::{CombatPreview, CombatView, Targeting};
 use crate::input::{PointerProbe, PointerTarget};
 use crate::navigation::HostWorld;
 use crate::session::{ClientSettings, GameSession, MainCamera, UiPointerState};
+use acrux_domain::magic::SpellTarget;
+use acrux_domain::tactics::STANDARD_REACH_M;
 use acrux_domain::types::WorldPos;
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
@@ -21,6 +23,8 @@ const PREVIEW_MOVE_EPSILON_M: f32 = 0.25;
 const RING_SEGMENTS: usize = 40;
 const THREAT_COLOR: Color = Color::srgba(0.92, 0.25, 0.22, 0.85);
 const ALLY_RING_COLOR: Color = Color::srgba(0.35, 0.55, 0.95, 0.35);
+const ALLY_TARGET_RING_COLOR: Color = Color::srgba(0.30, 0.92, 0.45, 0.85);
+const ALLY_TARGET_RING_RADIUS_M: f32 = 0.65;
 const TEMPLATE_COLOR: Color = Color::srgb(1.0, 0.55, 0.15);
 const RANGE_COLOR: Color = Color::srgba(0.45, 0.85, 0.95, 0.6);
 const RING_WIDTH_M: f32 = 0.08;
@@ -291,15 +295,55 @@ pub(super) fn draw_overlays(
                 }
             }
         }
-        if let (Targeting::Spell { shape, range_m, .. }, Some(caster)) = (&*targeting, view.current)
-            && let Some(origin) = session.0.combatant_position(caster)
+        if let (
+            Targeting::Spell {
+                target,
+                shape,
+                range_m,
+                ..
+            },
+            Some(caster),
+        ) = (&*targeting, view.current)
+            && let Some(origin_pos) = session.0.combatant_position(caster)
         {
-            let origin = to_vec(origin);
-            bands.push(Band {
-                points: drape(&ring_points(origin, *range_m, RING_SEGMENTS * 2)),
-                color: RANGE_COLOR,
-                width_m: RING_WIDTH_M,
-            });
+            let origin = to_vec(origin_pos);
+            if *range_m > 0.0 {
+                bands.push(Band {
+                    points: drape(&ring_points(origin, *range_m, RING_SEGMENTS * 2)),
+                    color: RANGE_COLOR,
+                    width_m: RING_WIDTH_M,
+                });
+            }
+            if targeting.targets_ally() {
+                let reach = if *range_m > 0.0 {
+                    *range_m
+                } else {
+                    STANDARD_REACH_M
+                };
+                for entry in &view.order {
+                    if !entry.is_party
+                        || entry.out
+                        || !targeting.accepts_party_member(caster, entry.uid)
+                    {
+                        continue;
+                    }
+                    let Some(pos) = session.0.combatant_position(entry.uid) else {
+                        continue;
+                    };
+                    if *target == SpellTarget::Ally && origin_pos.distance(pos) > reach + 0.5 {
+                        continue;
+                    }
+                    bands.push(Band {
+                        points: drape(&ring_points(
+                            to_vec(pos),
+                            ALLY_TARGET_RING_RADIUS_M,
+                            RING_SEGMENTS,
+                        )),
+                        color: ALLY_TARGET_RING_COLOR,
+                        width_m: RING_WIDTH_M * 1.5,
+                    });
+                }
+            }
             let aim = match probe.0 {
                 PointerTarget::Ground(p) => Some(p),
                 _ => None,
