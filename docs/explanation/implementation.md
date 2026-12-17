@@ -1,0 +1,1523 @@
+# Acrux Implementation Log
+
+This document tracks implemented architecture, crates, data schemas, and
+verification results across the Acrux development phases.
+
+## Workspace Bootstrap (Minimal Phase 0 Prerequisites)
+
+To support Phase 1 without carrying over procedural-object or grid-coupled debt
+from Antares, the root Cargo workspace was initialized using Rust `2024`
+edition, resolver `3`, and workspace-wide lint gates denying `unsafe_code`,
+`clippy::unwrap_used`, `clippy::expect_used`, and
+`clippy::let_underscore_must_use`.
+
+- **`crates/acrux-domain`**: Engine-independent RPG and spatial value types with
+  zero Bevy dependencies:
+  - `types.rs`: Validated lowercase slug [`ContentId`], UUIDv7 [`EntityUid`],
+    meter-scale [`WorldPos`], [`DisplayUnit`] (`Meters` and `Feet` with
+    `1.5 m = 5 ft` tactical equivalence), [`GameTime`], [`TimeOfDay`], and
+    [`DiceRoll`].
+  - `path_security.rs`: Campaign-relative path traversal guards
+    (`validate_campaign_relative_path`, `validate_identifier`,
+    `validate_filename_component`) including canonical symlink escape checks.
+  - `campaign.rs`: [`CampaignMetadata`] (`campaign.ron`) and [`GameConfig`]
+    (`config.ron`).
+- **Workspace crate graph**: Created `acrux-domain`, `acrux-protocol`,
+  `acrux-script`, `acrux-sim`, `acrux-terrain`, `acrux-nav`, `acrux-sdk`,
+  `acrux-client`, and `acrux-cli`.
+- **Campaign editor location**: The planned `acrux-builder` crate was renamed
+  into `acrux-sdk`, which holds both the SDK library and the editor binary
+  (`make run-sdk`). The editor GUI is not yet implemented.
+
+---
+
+## Phase 1: Procedural Environments and GLTF 2.0 Asset Pipeline
+
+### 1. GLTF 2.0 Model Database and SDK Validator
+
+- **`crates/acrux-domain/src/models.rs`**: Implemented [`ModelDatabase`]
+  (`models.ron`) mapping [`ContentId`] slugs to [`ModelAssetDef`] records:
+  - Campaign-relative `.glb` path and `scene_index`.
+  - Uniform `scale`, per-axis `axis_scale`, vertical `y_offset`, and
+    `yaw_offset_deg` normalization.
+  - Physics [`ColliderSpec`] (`Capsule`, `Cuboid`, `Cylinder`, `Sphere`,
+    `Trimesh`, `None`).
+  - Skeleton bone [`ModelSockets`] (`hand_r`, `hand_l`, `head`, `back`, `chest`,
+    plus extensible custom sockets).
+  - Named [`AnimationClips`] covering all 10 gameplay [`AnimationAction`] states
+    (`idle`, `walk`, `run`, `interact`, `combat_idle`, `attack_melee`,
+    `attack_ranged`, `cast`, `hit`, `die`).
+- **`crates/acrux-domain/src/areas.rs`**: Implemented [`AreaDefinition`]
+  (`data/areas/*.ron`) supporting:
+  - `AreaGenerator::Outdoor` (`seed`, `chunk_size_m`, `vertex_resolution`,
+    `stream_radius_chunks`, multi-octave `TerrainNoiseConfig`,
+    `biome_splat_layers`, `scatter_tables`, `stamps`, `GrassConfig`,
+    `SkyConfig`).
+  - `AreaGenerator::DungeonWfc` (`seed`, `tile_size_m`, `level_height_m`,
+    `grid_bounds`, `kit_registry`, `socket_connections`, `pinned_rooms`).
+  - Shared area authoring entities: `placed_structures`, `lights`, `triggers`,
+    `waypoints`, and animated `.glb` `actors` with equipped socket items.
+- **`crates/acrux-sdk/src/`**:
+  - `database.rs`: [`ContentDatabase::load_campaign`] loading `campaign.ron`,
+    `config.ron`, `data/models.ron`, and sorted `data/areas/*.ron`.
+  - `validation.rs` and `validation_areas.rs`: [`Validator`] verifying safe
+    campaign-relative `.glb` paths, file existence, GLTF 2.0 binary parsing via
+    `gltf`, scene index bounds, declared socket bone node existence, declared
+    animation clip existence, area parameters, WFC pinned cell bounds, and all
+    cross-referenced `model_id`s.
+  - `glb_builder.rs` and `glb_bin.rs`: Pure-Rust GLTF 2.0 `.glb` binary writer
+    generating spec-compliant static PBR meshes and a rigged humanoid avatar
+    (`hero_knight.glb`) with a 7-bone skeleton (`root`, `hips`, `chest`, `head`,
+    `back`, `hand_r`, `hand_l`) and all 10 named animation tracks.
+- **`crates/acrux-cli/src/main.rs`**: Implemented `acrux-cli campaign validate`
+  and `acrux-cli campaign generate-test-glbs`.
+
+### 2. Procedural Terrain, Stamps, Scatter, and WFC Dungeons
+
+Implemented in **`crates/acrux-terrain/src/`**:
+
+- **`stamps.rs`**: Non-destructive authorial terrain modifiers (`FlattenCircle`,
+  yaw-rotated `FlattenRect`, Catmull-Rom `RoadSpline`, `WaterLevel`), road mask
+  evaluation, water elevation queries, and scatter exclusion masks.
+- **`heightmap.rs` and `chunk_mesh.rs`**: Deterministic [`TerrainSampler`]
+  combining `noiz` (`0.6`) multi-octave FBM + domain warp and `noise` (`0.9`)
+  micro-detail for elevation, moisture, and temperature fields over configurable
+  chunk grids (`chunk_size_m = 32.0`). Generates smooth finite-difference
+  normals, 4-channel biome splat weights, skirted `Lod0`/`Lod1`/`Lod2` chunk
+  meshes, skirt-free heightfield matrices, and [`ChunkCache`] eviction.
+- **`scatter.rs`**: Deterministic Bridson Poisson-disc biome scatterer seeded
+  from `(area_seed, chunk_coord, rule_salt, rule_index)` via `ChaCha8Rng`,
+  enforcing `min_spacing_m`, biome filters, and stamp exclusion zones.
+- **`wfc_dungeon.rs`**: `bevy_procedural_tilemaps` (`0.5.1`) 3D Wave Function
+  Collapse adapter supporting self-connected and explicit socket compatibility,
+  quarter-turn Y rotations, and `PinnedRoom` pre-constraints via
+  `with_initial_nodes`.
+
+### 3. Bevy 0.20.1 Client Rendering and GLTF Avatar Plugins
+
+Implemented in **`crates/acrux-client/`**:
+
+- **`terrain_material.rs` and `assets/shaders/terrain_splat.wgsl`**: Embedded
+  WESL triplanar PBR splatmap [`ExtendedMaterial`] blending 4 biome layers using
+  vertex RGBA splat weights, world-space triplanar micro-detail, steep cliff
+  blending, and forward/deferred prepass support.
+- **`grass.rs`, `grass/pipeline.rs`, and
+  `assets/shaders/grass_instanced.wgsl`**: GPU-instanced wind-swaying grass
+  pipeline (`GrassInstancedPipeline` wrapping `MeshPipeline` with 48-byte
+  `GrassInstanceGpu` per-instance vertex buffer at `@location(8..=12)` and
+  `@group(3)` wind uniform), gated on `RenderApp` availability for headless test
+  compatibility.
+- **`sky.rs` and `sky/meshes.rs`**: [`SkyPlugin`] driving day/night sky
+  `ClearColor` interpolation, `GlobalAmbientLight`, directional sunlight, and
+  procedural sun disc, star field, and drifting cloud meshes.
+- **`terrain_render.rs`**: [`TerrainRenderPlugin`] streaming active `3x3` or
+  `5x5` terrain chunks around [`TerrainFocus`], attaching `avian3d` trimesh
+  colliders (`RigidBody::Static`), splatmap materials, deterministic GPU grass
+  batches, and `.glb` biome scatter props.
+- **`gltf_avatar.rs` and `gltf_avatar/systems.rs`**: [`GltfAvatarPlugin`]
+  providing on-demand [`GlbHandleCache`] loading, [`GlbModelNode`] child
+  normalization transforms, `avian3d` collider construction, automatic Bevy
+  `0.20` `AnimationGraph` creation from `Gltf::named_animations`, smooth
+  `AnimationTransitions` playback, and skeleton bone-socket equipment parenting.
+- **`area_loader.rs` and `main.rs`**: [`AreaLoaderPlugin`] and `acrux-client`
+  executable loading both outdoor heightmap and WFC `.glb` dungeon areas from
+  `data/test_campaign` with a `--headless-verify` mode and 32 MiB `IoTaskPool`
+  stack initialization.
+
+### 4. Test Campaign Fixtures
+
+Created self-contained fixtures under **`data/test_campaign/`**:
+
+- `campaign.ron`, `config.ron`, and `data/models.ron` (13 validated `.glb`
+  models).
+- `data/areas/outdoor_meadow.ron`: Seeded outdoor heightmap area with 4 splat
+  layers, `FlattenCircle`, `FlattenRect`, `RoadSpline`, `WaterLevel`, 3 scatter
+  rules, GPU grass, sky, placed ruins, lights, triggers, waypoints, and rigged
+  `hero_knight` equipped with `iron_longsword`, `kite_shield`, and `steel_helm`.
+- `data/areas/dungeon_crypt.ron`: `5x1x5` WFC `.glb` crypt with 5 kit pieces,
+  pinned `entrance_foyer`, torch lights, trigger, waypoint, and equipped
+  `hero_knight`.
+- `assets/models/*.glb`: All 13 spec-compliant binary GLTF 2.0 files verified by
+  `gltf` and `acrux-cli campaign validate data/test_campaign`.
+
+Phase 2 extended these fixtures; see below.
+
+---
+
+## Phase 2: Dual Cameras and Party Avatars
+
+### 1. Foundations Pulled Forward From Phase 0
+
+Phase 2 needs a party and an authoritative simulation, which Phase 0 had not yet
+delivered. Only the parts Phase 2 depends on were built. Attributes, classes,
+inventory, items, magic, quests, dialogue, save/load, and `CampaignPackager`
+remain outstanding.
+
+- **`acrux-domain`**:
+  - `party.rs`: [`PartyDefinition`] (`data/party.ron`), [`Character`], and
+    [`Party`] (1 to 6 members with `lead_member_uid` and shared gold).
+  - `interaction.rs`: interactable kinds, [`InteractableDef`], and
+    `is_within_interaction_range` (horizontal radius with a 2.5 m height cap).
+  - `config.rs`: [`CameraConfig`], [`ControlsConfig`], and [`AudioConfig`] with
+    range validation, all optional in `config.ron`.
+  - `audio.rs`: logical-ID [`AudioManifest`] (`data/audio.ron`).
+  - `areas.rs`: actors gained `kind` (`Npc` or `Monster`); areas gained
+    `interactables`, `music`, and `ambience`.
+- **`acrux-protocol`**: split into `command.rs` and `event.rs`, adding lead
+  selection, `MovePartyTo`, `SteerLead`, `Interact`, `CancelOrders`, and
+  `Advance`.
+- **`acrux-sim`**: [`Simulation`] owns the party, interactables, and game clock.
+  It has no engine dependency; the host supplies a [`MovementWorld`] for ground
+  height and collision. Movement is direct ground-clamped steering with wall
+  sliding, a 2 s stuck timeout, and companions trailing the lead. Phase 3
+  replaces this with NavMesh paths and formations.
+
+### 2. Client Architecture
+
+Input and UI never mutate domain state. They write `SimCommand` messages,
+`PartyPlugin` applies them to the simulation, and the resulting `SimEvent`
+messages drive animation, the game log, and audio. `session.rs` holds this
+shared contract and orders `Update` as `Input`, `Simulate`, `Sync`, `Camera`,
+then `Present`. `AcruxPhase2Plugin` bundles the five plugins below.
+
+- **`party.rs` and `movement_world.rs`**: spawns the party at the `party_spawn`
+  waypoint, registers interactables, and syncs transforms and animations.
+  Outdoor ground comes from the terrain sampler; indoor ground comes from a ray
+  against floor colliders, and obstacles from a sphere cast.
+- **`camera/`** ([`DualCameraPlugin`]): Third-Person follow/orbit with an
+  `avian3d` spring-arm shapecast; Isometric Tactical pan, edge pan, zoom (6 to
+  35 m), orbit, and snap-to-lead; an interpolated reversible transition; and
+  occlusion cutaway that swaps in cached translucent material clones.
+- **`input/`** ([`GameInputPlugin`]): lead switching with double-tap snap,
+  camera-relative `WASD`, mesh ray-cast picking, hover outlines, cursor icons
+  and tooltips, click-to-move, and approach-then-interact.
+- **`hud/`** ([`HudPlugin`]): portrait strip with lead highlight and click
+  selection, gold and time bar, north-up (`-Z`) minimap, scrollable game log,
+  and UI pointer blocking. Built with native `bevy_ui`.
+- **`audio.rs`** ([`AudioPlugin`]): cross-faded area music and ambience, event
+  cues, footsteps, and per-bus volume mixing. The Bevy `wav` feature is enabled.
+
+### 3. Controls
+
+| Action                     | Default                    |
+| -------------------------- | -------------------------- |
+| Select party member        | `F1` to `F6`, portrait     |
+| Next party member          | `Tab`                      |
+| Toggle camera              | `V`                        |
+| Move (Third-Person)        | `WASD`, `Left Shift` walks |
+| Pan (Isometric)            | `WASD`, screen edges       |
+| Look (Third-Person)        | Hold right mouse button    |
+| Orbit and zoom (Isometric) | Middle drag, scroll wheel  |
+| Snap camera to lead        | `C`, or double-tap a slot  |
+| Move party (Isometric)     | Left click ground          |
+| Interact                   | Left click target          |
+| Cancel orders              | `Escape`                   |
+
+Bindings are configurable in the `controls` section of `config.ron`.
+
+### 4. Corrections to Phase 1 Behavior
+
+- Primitive colliders were centered on each model's origin although the meshes
+  rest on it, leaving half of every collider underground. `collider_from_spec`
+  now raises them to match.
+- The crypt torches (1,600 lumens or less) rendered almost black at the default
+  exposure and were raised.
+- Static structures, WFC pieces, scatter props, and doors now carry an
+  `Occluder` box for the cutaway.
+
+### 5. Test Campaign and Validation
+
+- `data/party.ron` (6 members), `data/audio.ron` (14 clips with generated `.wav`
+  files), 24 models, and a fully spelled-out `config.ron`.
+- Both areas have an NPC, a monster, a door, a chest, and a ground item. The old
+  static `hero_lead` actor was removed. The crypt gained a pinned floor room so
+  every object is reachable.
+- `acrux-sdk` validates configuration ranges, party and interactable model
+  references, and audio paths, buses, and volumes. `wav_builder.rs` and
+  `acrux-cli campaign generate-test-audio` regenerate the audio fixtures.
+
+### 6. Verification
+
+- Unit tests cover spring-arm clamping, transition interpolation,
+  camera-relative movement projection, lead switching, and interaction range.
+- `crates/acrux-client/tests/phase2_integration.rs` runs the full plugin stack
+  with real colliders over both areas: grounded spawning, reaching every
+  interactable, dungeon walls, camera toggling, and area switching.
+- A windowed run confirmed rendering, hover and click picking through a
+  simulated cursor, and the cutaway.
+- Not yet checked by a person: mouse drag look and orbit, scroll zoom, edge pan,
+  portrait clicks with a real mouse, and audible audio.
+
+### 7. Known Limitations
+
+- `crypt_wall` and `crypt_pillar` tiles have no floor slab, and `crypt_corner`
+  and `crypt_corridor` are solid blocks, so much of the generated dungeon cannot
+  be walked.
+- Companions stand between the Third-Person camera and the lead until Phase 3
+  formations arrive.
+- Walls are not collision-checked on the Isometric end of a camera transition.
+- Bevy's audio decoder panics on a corrupt audio file; validation checks the
+  path and extension, not the file contents.
+
+---
+
+## Phase 3: 3D NavMesh, Crowd Steering, Formations, and Wandering AI
+
+### 1. Navigation (`crates/acrux-nav`)
+
+- **Engine-independent core**: `bake.rs` and `mesh.rs` bake tiled Recast
+  navmeshes through `rerecast` from a [`NavGeometry`] (meshes, cuboids,
+  cylinders, heightfields), using the plan's agent parameters in `config.rs`
+  (`agent_radius = 0.4 m`, `agent_height = 1.8 m`, `max_slope_deg = 42.0`,
+  `walkable_climb = 0.45 m`). Neighboring tiles are stitched so seams share
+  identical vertices. [`NavWorld`] answers projection and path queries.
+  `locomotion.rs` turns speed into a walk/run animation blend.
+- **`navmesh.rs`** ([`NavMeshPlugin`]): with the `engine` feature, bakes tiles
+  from static `avian3d` colliders through `bevy_rerecast` and `avian_rerecast`.
+  Each frame it compares colliders with what was last baked and re-bakes only
+  the tiles a changed collider touches. Opening a door means inserting
+  [`ExcludeColliderFromNavmesh`] on its collider, which re-bakes one tile.
+- **`steering.rs`** ([`NavSteeringPlugin`]): drives `bevy_landmass`
+  `Archipelago3d` agents for collision-free desired velocities and local
+  avoidance, and exposes [`NavQueries`] (`project`, `find_path`) to the host.
+- **`formation.rs`**: `Column2x3`, `Wedge`, `Box`, and `Spread` slots relative
+  to the lead's position and velocity, projected onto the nearest walkable point
+  (a blocked slot collapses to the anchor). The enums `FormationKind` and
+  `PartyFollowMode` (`FollowAll`, `HoldSelected`, `SoloLeader`) live in
+  `acrux-domain::formation`.
+
+### 2. Simulation (`crates/acrux-sim`)
+
+- `ai/`: [`AiProfile`] (in `acrux-domain::ai`) with `Idle`, `Wander`, `Patrol`
+  (`Loop`, `PingPong`, `Once`), `Schedule` by `TimeOfDay`, and `Perception`.
+  Perception uses a sight cone, range, hearing, a line-of-sight check from the
+  host, and `SkillResolver::perception_beats_stealth` to move an actor through
+  `Unaware`, `Suspicious`, and `Hostile`. Wander points come from the seeded
+  `ChaCha8Rng`, so runs are deterministic.
+- `route.rs` and `orders.rs`: `MovePartyTo`, steering, and
+  approach-then-interact follow paths from the host's `MovementWorld::find_path`
+  (NavMesh-backed in the client). A route that makes no progress for `2.0 s` is
+  re-planned (at most twice). A follower stranded more than `25.0 m` from the
+  lead is moved to a safe slot near the lead, only when it is following and the
+  party is not in combat (`Simulation::in_combat()`).
+- `GameCommand::SetFormation`, `SetFollowMode`, and `SetMemberHold` implement
+  the group and ungroup toggles.
+
+### 3. Content and Validation
+
+- `areas.rs`: actors carry `ai_profile`, `waypoints`, and `triggers`; areas
+  carry `waypoints` and `triggers`.
+- `acrux-sdk`: `validation_ai.rs` checks AI data, and `validation_navmesh.rs`
+  and `validation_nav_geometry.rs` bake each area and warn when patrol
+  waypoints, party spawn, or quest markers sit off the NavMesh or cannot be
+  reached.
+
+### 4. Verification
+
+- `crates/acrux-nav/tests/pathing.rs`: paths over a ramp (slope limit), stairs
+  (step height), a doorway open versus closed, and across every tile seam on
+  hills. `tests/pipeline.rs`: opening a door re-bakes only its tile and changes
+  paths; two crowds walking head-on avoid each other.
+- Unit tests cover formation slots, `Wander` radius bounds, `Patrol` cursor
+  progression per route mode, schedule transitions across midnight, and the
+  sight cone, line of sight, and hearing.
+- `simulation_tests.rs`: movement, approach-then-interact, follow modes,
+  formation regrouping, and the stuck-companion table. The table has a row that
+  proves a stranded follower is not teleported while a hostile monster is aware
+  of the party.
+- `crates/acrux-client/tests/phase3_integration.rs`: ambient actors travel
+  without entering walls, companions follow the lead around an obstacle, and
+  doors gate navigation until opened.
+
+### 5. Known Limitations
+
+- Phase 3 was finished across two working sessions. The audit in the second
+  session found the code and tests above complete; the only change was adding
+  the in-combat row to the stuck-companion test.
+- Wall clipping and smooth companion following were checked by headless
+  integration tests only. They have not been watched in a windowed run.
+- `cargo clippy --all-targets --all-features -- -D warnings` was clean for
+  `acrux-nav`, `acrux-sim`, `acrux-domain`, and `acrux-sdk`. It reported three
+  errors in `acrux-client` (`headless.rs` and `hud/portraits.rs`) that came from
+  concurrent Phase 4 client work, not from Phase 3 code.
+
+---
+
+## Phase 0 Groundwork Completed Alongside Phase 4
+
+Phase 4 needs items, spells, monsters, conditions, inventory, merchants,
+leveling and save/load, which the Phase 2 notes listed as outstanding. They were
+ported from Antares as condensed, engine-independent modules in `acrux-domain`,
+each under about 700 lines and with no `bevy` dependency. All content is keyed
+by `ContentId`, and all runtime instances by `EntityUid`.
+
+### 1. Domain Modules (`crates/acrux-domain/src`)
+
+- **Foundation**: `stats.rs` (`AttributePair`, `AttributePair16`, `Stats`,
+  `Resistances`, `DamageType`), `inventory.rs` (64-slot `Inventory`, 7-slot
+  `Equipment`), and `tactics.rs` (`ActionCost`, `AoeShape`, reach and movement
+  constants).
+- **Characters**: `character.rs` (`CharacterSheet`), `roster.rs` (18 slots,
+  party, inn and map locations), `classes.rs`, `races.rs` (with per-race
+  `movement_m`), `proficiency.rs` (class and race union), `levels.rs`,
+  `progression.rs` (`Auto` and `NpcTrainer` leveling), `skills.rs`,
+  `skill_resolver.rs`, and `skill_checks.rs` (`PartySkillScope`).
+- **Items and economy**: `items/` (types, database, equipment validation,
+  consumables), `transactions.rs`, `npc.rs` (merchant, inn, temple and trainer
+  roles, stock templates, `MerchantState`), and `resources.rs` (rest, food,
+  light).
+- **Magic and combat rules**: `magic/`, `conditions.rs`, and `combat/` (see
+  Phase 4 below).
+- **Story**: `quest.rs` (3D `ReachLocation` objectives), `dialogue.rs`, and
+  `reputation.rs` (`ReputationStore`, `GlobalFlags`).
+- **Integration**: `rules.rs` (`RulesContent`, which loads every database that
+  is present in a campaign `data/` directory). `party::Character` now carries an
+  optional `CharacterSheet` and its `ActiveCondition`s, attached by
+  `Party::attach_sheets` when a member names a class and race in `party.ron`.
+
+### 2. Protocol, Simulation, and Save/Load
+
+- `GameCommand` and `GameEvent` gained `Combat`, `Economy`, and `Save` variants
+  backed by `acrux-protocol/src/{combat,economy,save,snapshot}.rs`.
+- `acrux-sim` holds `RulesContent` (`Simulation::set_rules`) and an economy
+  module: equip, use, drop, transfer, containers, merchants, services, training,
+  spell learning, resting, and out-of-combat casting.
+- `SaveGameManager` writes versioned RON snapshots (`GameSnapshot`) atomically,
+  validates slot names with the path-security guards, and restores the
+  `ChaCha8Rng` word position so the random stream continues unchanged after a
+  load.
+
+### 3. SDK and Tooling
+
+- `ContentDatabase::load_campaign` loads `RulesContent`. The `Validator` checks
+  cross-references among classes, races, items, spells, monsters, NPCs, quests,
+  dialogues, party members, and area actors, plus the Phase 4.3 tactical fields.
+- `CampaignPackager` (`.tar.gz` with a SHA-256 manifest and hardened install)
+  and the `acrux-cli campaign package` and `campaign install` commands.
+- `data/test_campaign/data/` now has all rules files, and the party members have
+  classes, races, and starting items.
+
+### 4. Not Ported or Simplified
+
+- Gems are not modelled, so spells with a `gem_cost` (for example `raise_dead`)
+  cannot be cast; the temple resurrection service covers it.
+- Characters have no alignment, so equip checks treat everyone as Neutral.
+- Skill training (`trainable_skill_ids`) is stored but has no screen or fee.
+- Antares exploration-only spell effects, spell learning from scrolls with class
+  gating, and monster spell selection AI were left out.
+- `GlobalFlags`, `QuestLog`, and `ReputationStore` have no commands of their
+  own. Scripts, dialogue, and quest progression drive them.
+- Faction ids and dialogue quest stage indices are not cross-checked.
+
+---
+
+## Phase 4: Gridless Turn-Based Tactical Combat
+
+### 1. Domain Rules (`crates/acrux-domain/src/combat`)
+
+- `turn.rs`: `TurnResources` with one Action, Bonus Action, and Reaction plus a
+  movement budget (`9.0 m` base, adjusted by race, `Speed`, and conditions), and
+  `Dash` and `Disengage`.
+- `movement.rs`: path cost along a 3D polyline with slope multipliers (steeper
+  than 20 degrees costs `x1.5`, steeper than 32 degrees costs `x2.0`) and
+  truncation at the budget.
+- `opportunity.rs`: Opportunity Attack detection where a mover leaves a
+  hostile's melee reach (`1.5 m`, `3.0 m` for reach weapons). It is skipped when
+  the mover has disengaged or the defender has no Reaction.
+- `cover.rs`: `HalfCover` (`+2`) and `ThreeQuartersCover` (`+5`) from visibility
+  samples, and the `+2` ranged bonus for a `2.5 m` elevation advantage.
+- `aoe.rs`: exact inclusion tests for `Sphere`, `Cone`, `Line`, and `Cylinder`
+  against a creature body.
+- `math.rs`, `dice.rs`, `monster.rs`, `loot.rs`: attack and damage math through
+  a caller-supplied `DiceRoller`, initiative, monster definitions, and loot
+  tables.
+- Weapons, spells, and monster attacks carry `reach_m`, `range_m`,
+  `action_cost`, and `aoe_shape`; the SDK validates them.
+
+### 2. Simulation (`crates/acrux-sim/src/combat`)
+
+- A `CombatEncounter` starts at participants' current positions when a bound
+  monster's alert turns Hostile during `Advance`, or on `CombatCommand::Start`.
+  Roaming monsters that enter perception range later roll initiative and join.
+- Party turns are driven by `CombatCommand` (`Move`, `Dash`, `Disengage`,
+  `Attack`, `CastSpell`, `UseItem`, `EndTurn`, `Flee`). Monster turns use a
+  deterministic AI. All dice come from the simulation's seeded RNG.
+- `MovementWorld::cover_level` has a default ray-based implementation, so
+  existing hosts keep working. `Simulation::preview_move` and `threat_rings`
+  serve the client.
+- Victory awards XP and loot and returns to exploration with HP, SP, inventory,
+  conditions, and positions preserved. Exploration orders are rejected during a
+  fight, and saving or loading is refused while one is active, because the
+  encounter is not part of a snapshot.
+- Monsters take part only when bound to a `monsters.ron` entry with
+  `Simulation::bind_monster`; the client does this from `definition_id`.
+
+### 3. Client (`crates/acrux-client`)
+
+- **`combat/`** (`CombatPlugin`, wrapped by `AcruxPhase4Plugin`): a Catmull-Rom
+  path ribbon coloured for normal move versus `Dash` with the distance in `m` or
+  `ft`, Opportunity Attack markers, threat rings, spell templates for all four
+  shapes, an initiative ribbon, the Action, Bonus, Reaction, and Movement bar,
+  overhead HP and condition plates, floating damage numbers, and a combat log.
+  Combat switches to the Isometric Tactical camera and restores the previous
+  mode afterwards. Controls: click to move or attack, `Z` Dash, `X` Disengage,
+  `Enter` End Turn, `B` Flee, `1` to `9` aim a spell, `Shift` plus a digit uses
+  an item, `Esc` or right click cancels aiming. A spell picked in the spellbook
+  also starts aiming.
+- **`screens/`** (`ScreensPlugin`, `bevy_egui 0.43.1`): Inventory with equipment
+  and character sheet, Merchant, Container, SpellBook, Inn, Temple, Training,
+  Rest, and the Pause, Save, and Load menu. Screens only emit
+  `GameCommand::Economy` and `Save` and refresh from events. `I`, `B`, and `R`
+  are configurable under `controls`. `Esc` closes the top screen, then cancels
+  orders, then opens the Pause menu.
+
+### 4. Verification
+
+- Domain tests cover movement deduction, slope multipliers, Opportunity Attacks
+  versus `Disengage`, cover and elevation, AoE inclusion, and the fixtures.
+- Simulation tests cover the same through a fake `MovementWorld`, a mid-combat
+  join, a hostile monster starting a fight during `Advance`, and the
+  Exploration, Combat, Exploration state-persistence test.
+- Client tests cover the view-models, routing, and headless integration for
+  combat (`phase4_integration.rs`) and the screens (`screens_integration.rs`).
+- The workspace passes `cargo fmt`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` including doctests.
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings, and both areas pass `--headless-verify`.
+- The Phase 3 navigation test now removes monster `definition_id`s, because the
+  crypt wight starts a fight with the party, which is correct behaviour but
+  unrelated to what that test checks.
+
+### 5. Known Limitations
+
+- **Nothing in the client was run in a window.** The ribbon, rings, templates,
+  plates, floating numbers, HUD bars, egui screens, and mouse and keyboard input
+  are covered only by headless tests.
+- Ground decals and the path ribbon are gizmo lines, not textured projected
+  decals.
+- Combat keys are fixed in code; only the screen keys are configurable.
+- A flee attempt is a single roll for the whole party, and spell targeting
+  cannot pick allies.
+- `phase4_integration.rs` flees and ends turns without asserting that the fight
+  ends, and the Phase 2 interactable test now accepts a combat start as reaching
+  a monster.
+- A full explore, fight, loot, level-up, shop, rest, save, and load session has
+  not been played end to end; the pieces are tested separately.
+
+---
+
+## Phase 5: Sandboxed Rhai Scripting Engine and NWN Event Hooks
+
+### 1. Domain schema (`crates/acrux-domain`)
+
+- `scripting.rs`: `ScriptHook` (the 14 Aurora-style hooks: `OnAreaEnter`,
+  `OnAreaExit`, `OnTriggerEnter`, `OnTriggerExit`, `OnHeartbeat`, `OnSpawn`,
+  `OnPerception`, `OnDialogueStart`, `OnUsed`, `OnLockTamper`, `OnDamaged`,
+  `OnDeath`, `OnCombatRoundEnd`, `OnRest`) and `ScriptBindings`, a map from hook
+  to script id. A binding `OnUsed: "pull_lever"` means
+  `<campaign>/scripts/pull_lever.rhai` must define `fn on_used(ctx, event)`.
+  Every hook entry point takes exactly two parameters.
+- An optional `scripts: ScriptBindings` field was added to `AreaDefinition`,
+  `AreaTriggerDef`, `NpcDefinition`, `MonsterDefinition`, `Item`, and
+  `InteractableDef`. It replaces the old `on_enter_script` placeholder on
+  triggers.
+- `DialogueCondition::Script` and `DialogueAction::Script` name a script and a
+  function that takes only `ctx`. `DialogueContext::script_condition` defaults
+  to `false`, so contexts without a script runtime fail closed.
+
+### 2. Script engine (`crates/acrux-script`)
+
+- `engine.rs`: `sandboxed_engine` builds a `rhai 1.27` engine from
+  `Engine::new_raw` plus the standard package only. There is no file, OS,
+  network, or module access, `eval` is disabled, and print and debug do nothing.
+  `SandboxLimits` defaults to `max_operations = 50_000`, `max_call_levels = 32`,
+  `max_expr_depths = (64, 32)`, `max_string_size = 16_384`,
+  `max_array_size = 1_024`, and a map cap of 1_024.
+- `library.rs`: `ScriptLibrary` compiles every `scripts/*.rhai` once into an
+  immutable cached `AST`. A script that fails to compile is recorded in
+  `failures()` and does not abort loading. It offers `call_hook`,
+  `call_condition`, `call_action`, `has_function`, and `functions`.
+- `context.rs`: the `ctx` object scripts receive. It never mutates game state:
+  it queues `ScriptCommand`s (capped at 256 per run) and reads through a
+  read-only `ScriptWorld` snapshot plus an overlay of its own queued writes, so
+  `set_flag` followed by `get_flag` agrees. API: `get_flag`, `set_flag`,
+  `quest_stage`, `start_quest`, `advance_quest`, `roll_skill_check`, `has_item`,
+  `give_item`, `take_item`, `give_gold`, `gold`, `spawn_actor`, `despawn_actor`,
+  `move_to_waypoint`, `bark`, `set_door_locked`, `apply_condition`,
+  `modify_companion_approval`, `start_combat`, `transition_area`.
+  `roll_skill_check` rolls `d20 + skill >= dc` from a `ChaCha8Rng` seeded by the
+  caller, so the same seed gives the same result.
+- `error.rs`: `ScriptError` (`Compile`, `UnknownScript`, `MissingFunction`,
+  `OperationLimit`, `LimitExceeded`, `Runtime`, `Io`). A runaway or misbehaving
+  script returns one of these and never panics.
+- World reads are answered by replay: a run that needs a value it has not yet
+  fetched aborts, the host supplies it, and the run restarts. Runs are
+  deterministic and only queue commands, so this is safe. Replays are capped at
+  1_024.
+
+### 3. Simulation dispatch (`crates/acrux-sim/src/scripting/`, `acrux-protocol`)
+
+- `GameEvent::Script(ScriptNotice)` reports `Bark`, `ActorSpawned`,
+  `ActorDespawned`, `AreaTransitionRequested`, `CompanionApprovalChanged`, and
+  `Failed`. Script errors surface as `Failed` and never stop the frame loop.
+- Public API on `Simulation`: `set_script_library`, `register_area_scripts`,
+  `bind_scripts` (with `ScriptSubject::{Area, Trigger, Entity}`), `set_tag`,
+  `uid_for_tag`, `bind_actor_definition`, `script_condition`,
+  `run_dialogue_script`, and `apply_dialogue_actions`. `SimDialogueContext`
+  implements `DialogueContext` over the simulation.
+- Hooks are derived by scanning each step's events once. Events produced by
+  scripts are scanned in the next layer, which is how chains happen. Chains stop
+  at `MAX_CHAIN_DEPTH = 8` or `MAX_HOOK_CALLS = 64` with a `Failed` notice. The
+  per-call seed is drawn from the simulation RNG only when a script runs.
+
+| Hook               | Fires from                                                       |
+| ------------------ | ---------------------------------------------------------------- |
+| `OnAreaExit`       | `LoadArea`, before the area changes                              |
+| `OnAreaEnter`      | `AreaLoaded`                                                     |
+| `OnTriggerEnter`   | `TriggerEntered`                                                 |
+| `OnTriggerExit`    | a party member leaving a trigger volume                          |
+| `OnHeartbeat`      | every `HEARTBEAT_SECS` (6 s) of exploration, for area + entities |
+| `OnSpawn`          | binding an entity, or a script `spawn_actor`                     |
+| `OnPerception`     | `AlertChanged` to Suspicious or Hostile                          |
+| `OnDialogueStart`  | `Interacted` with an NPC                                         |
+| `OnUsed`           | `Interacted` with a door, container, pickup; item use            |
+| `OnLockTamper`     | `DoorLocked`                                                     |
+| `OnDamaged`        | attack, spell, or over-time damage                               |
+| `OnDeath`          | `ActorDied`                                                      |
+| `OnCombatRoundEnd` | `RoundStarted` (previous round) and `Ended` (final round)        |
+| `OnRest`           | `EconomyEvent::Rested`                                           |
+
+Entity references in scripts are an authored tag (the area id of an actor or
+interactable), a party member id, or a runtime uid. Runtime bindings are not
+saved; flags and quests that scripts set persist through the economy state.
+
+### 4. SDK, client, and sample content
+
+- `ContentDatabase.scripts` loads `<campaign>/scripts/`.
+  `Validator:: validate_scripts` (part of `validate_without_navmesh`) reports
+  compile failures, unknown script references, missing or wrong-arity hook
+  functions, unknown dialogue scripts, missing dialogue functions (arity 1), and
+  a warning for scripts nothing references.
+- The client registers the library, area, trigger, and entity bindings when an
+  area loads (windowed and headless), logs barks and failures, handles
+  `AreaTransitionRequested` through the existing area reload path, and spawns or
+  removes script-spawned actor visuals.
+- `data/test_campaign/scripts/`: `crypt_trap` (a one-shot dart trap with a
+  perception check and a poison condition), `crypt_lever` (unlocks the sealed
+  door), `crypt_ambush` (spawns a goblin and starts combat), `crypt_welcome` and
+  `meadow_welcome` (area enter), `enter_dungeon_crypt` and `return_to_meadow`
+  (area transitions that replace the old placeholders), and `elder_checks`
+  (dialogue condition and action).
+
+### 5. Verification
+
+- Script crate tests cover infinite-loop termination, size caps, the absence of
+  `eval` and file access, deterministic `roll_skill_check`, all 14 hooks, a
+  missing hook function, syntax errors landing in `failures()`, and every
+  command variant.
+- Simulation tests cover every hook through its real dispatch point, runaway and
+  failing scripts, command effects, determinism, the chain caps, and dialogue
+  integration.
+- SDK tests cover malformed `.rhai`, missing hook functions, wrong arity, and
+  unknown script references. A client integration test uses the lever and the
+  trap plate in the crypt.
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` pass, and
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings. `cargo audit --deny warnings` fails on 15 warnings (yanked and
+  unmaintained crates such as `serde`, `chrono`, `bincode`, `heapless`, and
+  `ttf-parser`); none involve `rhai` or the crates it added.
+
+### 6. Known Limitations
+
+- Nothing was run in a window. Headless verification ran on `outdoor_meadow`
+  only. A headless walk of the ambush and of the meadow and crypt transitions
+  was not run, and the dialogue script condition and action are checked
+  statically, not exercised in a conversation.
+- `OnAreaEnter` fires when `GameCommand::LoadArea` is sent, which the windowed
+  client does and the headless app does not.
+- `move_to_waypoint` teleports rather than routing. Spawned actors use a default
+  AI profile. `modify_companion_approval` only emits a notice because there is
+  no approval system yet.
+- The lever is a Container interaction, because `PropKind` has no lever kind.
+- Dialogue actions `Recruit*` and the `Open*` screens are left to the host UI.
+- `OnPerception` fires for Suspicious and Hostile; the codebase has no "Alerted"
+  state. `OnCombatRoundEnd` misses a combatant already removed from the fight.
+- The sim combat hook test reads `data/test_campaign/data`, so changing the
+  goblin or party there can break it.
+
+---
+
+## Phase 6: Classic CRPG Depth (Character Builds, Skill-Check Dialogues, and Companion Arcs)
+
+### 1. Character builds (`crates/acrux-domain`, `acrux-sim`, `acrux-protocol`)
+
+- `feats.rs`: `FeatDatabase` (`feats.ron`). A feat has prerequisites (minimum
+  attribute, character level, class held, minimum skill, prior feat, race),
+  passive modifiers (attack, armor class, damage, initiative, movement in
+  meters, skill bonus, max hit points per level, spell points), an optional
+  `ManeuverKind` (`PowerAttack`, `Knockdown`, `Cleave`, `SneakAttack`,
+  `DefensiveStance`), and an optional `Metamagic` (`Extend`, `Empower`, `Widen`,
+  `Quicken`). Loading rejects duplicate ids, unknown or self prior-feat
+  references, and cycles in the prerequisite graph. A character has
+  `1 + level / 3` feat slots.
+- `multiclass.rs`: up to three classes per character (`CharacterSheet`
+  `extra_classes`, the primary class holds the remaining levels).
+  `level_up_in_class` rolls the advanced class's hit die, recomputes spell
+  points by summing every caster class at its own level, and uses the primary
+  class's experience curve for character level. Classes can carry a
+  `multiclass_requirement`.
+- `point_buy.rs`: `PointBuyRules` (budget 27, scores 8 to 15, cost table
+  `0,1,2,3,4,5,7,9`) and `create_character`, which applies racial modifiers
+  after the allocation.
+- `CharacterSheet` gained `alignment`, `feats`, and `extra_classes`.
+  `skill_resolver::effective_skill_multi` evaluates class grants per class.
+- Sim (`builds.rs`): `GameCommand::Build` with `CreateCharacter`, `TakeFeat`,
+  and `LevelUpInClass`, all refused during combat. Rolls come from the
+  simulation RNG.
+- Combat (`combat/maneuvers.rs`): `CombatCommand::UseManeuver` and
+  `ToggleStance`. PowerAttack gives -2 attack and +4 damage; Knockdown gives -2
+  attack and applies the feat's condition on a hit (3 round cooldown); Cleave
+  also strikes a second adjacent enemy (2 round cooldown); SneakAttack adds 2d6
+  only when the target is flanked or has a condition; DefensiveStance is a
+  toggle worth +4 armor class and -4 attack. Metamagic is passed on `CastSpell`,
+  charges extra spell points, scales effect, duration, and area, and `Quicken`
+  makes the cast a Bonus Action. Passive feat bonuses apply to attack, damage,
+  armor class, movement, and initiative.
+
+### 2. Skill-check dialogue (`acrux-domain/src/dialogue.rs`, `acrux-sim/src/dialogue/`)
+
+- New conditions `Class`, `Race`, `Alignment`, `StatAtLeast`, and
+  `CompanionApproval`, a `ModifyApproval` action, and an optional `check` on a
+  choice (`ChoiceCheck`: skill or stat, DC, scope, success and failure nodes and
+  actions). `ChoiceTag::label()` renders tags such as `[Persuasion DC 14]` and
+  `[Class: Knight]`.
+- `DialogueCommand` (`Begin`, `Choose`, `SwitchSpeaker`, `End`) and
+  `DialogueEvent` (`Started`, `NodeShown` with per-choice tags and a DC preview,
+  `CheckRolled` with the d20 and bonus breakdown, `SpeakerChanged`, `Ended`).
+- Speaker switching lets a living party member within `SPEAKER_SWITCH_RANGE_M`
+  (8 m) take over; class, race, alignment, stat, and lead-scoped skill
+  conditions then read that member's sheet. Checks roll from the simulation RNG.
+  While a conversation is active the sim rejects movement, interaction, and
+  combat commands, freezes the clock, and refuses save and load. Interacting
+  with an NPC whose definition has a `dialogue_id` starts a session.
+
+### 3. Companion arcs (`companion.rs`, `banter.rs`, `acrux-sim/src/companions/`)
+
+- `CompanionDefinition` (`companions.ron`) with starting approval, optional tier
+  thresholds, an ordered personal quest chain with minimum tiers, and camp
+  scenes. `ApprovalTier` is `Hostile` (-100 to -61), `Cold` (-60 to -21),
+  `Neutral` (-20 to 20), `Warm` (21 to 60), `Devoted` (61 to 100); approval
+  clamps to -100..=100.
+- `BanterDefinition` (`banter.ron`) triggers by area, time of day, party
+  composition, companion tier, and flag, with a cooldown, a once flag, and a
+  priority. Selection is deterministic.
+- Sim: `modify_companion_approval` emits `ApprovalChanged` and `TierChanged` and
+  starts the next quest in a chain when its tier and predecessor allow. Banter
+  is checked every 30 s of exploration time (not in combat or dialogue). A field
+  rest can play one eligible camp scene. Approvals, banter cooldowns, and seen
+  scenes are saved in the snapshot. The Phase 5 script call
+  `modify_companion_approval` and the dialogue `ModifyApproval` action both
+  reach the real approval state.
+
+### 4. Client (`crates/acrux-client`)
+
+- `screens/creation.rs`, `levelup.rs`, `draw_build.rs`: a character creation
+  wizard (name, race, class, alignment, point-buy, feat, confirm) and a
+  multiclass level-up wizard with HP and spell point previews and requirement
+  text. Keys `N` and `U` (configurable) and Pause menu buttons.
+- `combat/hotbar.rs`: an ability hotbar of known maneuvers with cooldowns,
+  stance highlight, and metamagic toggles. Keys `F1` to `F5` (configurable),
+  taking priority over member selection during a party turn.
+- `dialogue/`: the conversation panel with tags, DC previews, and a speaker
+  strip; the d20 roll overlay (2.5 s); and a Third-Person shot and reverse-shot
+  camera that restores the previous mode afterwards.
+- `banter/`: overhead speech bubbles, queued one at a time and held during a
+  dialogue. Dialogue rolls and camp scenes also go to the game log.
+
+### 5. SDK and sample content
+
+- `Validator` checks feats (prerequisite class, race, skill, prior feat, passive
+  skills, maneuver condition, value ranges), companions (character, quests, camp
+  scene dialogues and speakers, duplicate characters), banter (areas, members,
+  tier companions, speakers), and the new dialogue conditions, actions, and
+  checks.
+- `data/test_campaign`: 7 feats, 2 companions with quest chains, 3 banter
+  entries, 2 new quests, and the dialogues `wayfarer_challenge` (persuasion and
+  perception checks, class and race tags) and `seraphine_confession`. The
+  existing `elder_greeting` tree is unchanged.
+
+### 6. Verification
+
+- Domain tests cover feat prerequisite graphs and slots, multiclass hit point
+  and spell point aggregation, the class cap, point-buy budget boundaries,
+  approval clamping and tier transitions, and banter cooldowns. Sim tests cover
+  speaker-switched checks, determinism, the maneuvers, metamagic, quest-chain
+  unlocking, and save round-trips. SDK tests cover each new validation finding.
+  Client tests cover the view models, the overlay, camera shots, the banter
+  queue, and headless integration for the wizards, the hotbar, and dialogue.
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, and
+  `cargo test --workspace --all-features` pass, and
+  `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings.
+
+### 7. Known Limitations
+
+- **Nothing in the client was run in a window.** The wizards, hotbar, dialogue
+  panel, roll overlay, dialogue camera, and speech bubbles are covered only by
+  headless tests. Whether the hotbar blocks world clicks is unconfirmed.
+- A plain `Attack` never gets sneak damage; only `UseManeuver` does. Monsters do
+  not use maneuvers.
+- Levels in a second class need an explicit `LevelUpInClass`; automatic leveling
+  advances only the primary class. `join_party: false` is rejected because the
+  sim has no reserve roster.
+- The dialogue camera does not avoid terrain or walls. A dialogue the NPC cannot
+  reach by interaction (the two sample trees) is reachable only through
+  `DialogueCommand::Begin` or a camp scene.
+- Companion quest completion is noticed on the next 30 s check, rest, or
+  approval change. Camp scenes need the companion in the active party.
+- The level-up screen is opened by `U` or the Pause menu; nothing prompts when a
+  character becomes eligible.
+
+---
+
+## Phase 7: Stronghold and Keep Management
+
+A campaign may define one stronghold in `data/stronghold.ron`: a keep,
+guildhall, or bastion tied to a hub area. The simulation owns its state, game
+time drives it, and the client mirrors it.
+
+### 1. Domain (`crates/acrux-domain/src/stronghold.rs`, `stronghold/state.rs`)
+
+- `StrongholdDefinition` holds the hub area, founding treasury and resources,
+  base statistics, income and upkeep rules, building slots, specialists,
+  missions, research recipes, and sieges. Loading rejects duplicate ids, empty
+  tier lists, zero durations, and sieges without attackers.
+- Each `BuildingSlot` has a ruined model and ordered tiers with a model, gold
+  and resource costs, build days, prerequisites (completed quest, flag, or
+  another building tier), bonuses, and upkeep. A higher tier replaces the lower
+  tier's bonuses.
+- `StrongholdState` is the saved part, with the pure rules: statistics, daily
+  income and upkeep, upgrade checks, and ratings.
+- Statistics are Security, Prestige, Economy, and Research. The six posts raise
+  them: Marshal and Spymaster raise Security, Steward and Merchant raise
+  Economy, Arcanist raises Research, and Chaplain raises Prestige. A companion's
+  rating is `1 + level / 2` plus the modifier of the post's attribute, at
+  least 1. A specialist outside their own post counts for half.
+- `Party::remove_member` was added for benching.
+
+### 2. Simulation (`crates/acrux-sim/src/stronghold.rs`, `stronghold/`)
+
+- `GameCommand::Stronghold` covers deposits and withdrawals, upgrades, hiring
+  and dismissal, posts, benching and recall, missions, research, stash
+  collection, and triggering a siege. All are refused during combat or dialogue.
+  A refused command changes nothing.
+- After every command the stronghold catches up with `GameTime`, so walking,
+  resting, inns, and combat all count. Each new day pays income (stipend,
+  economy points, building income, and a rent every seventh day) and charges
+  upkeep. If the treasury cannot pay, hired specialists add nothing until a day
+  is paid in full.
+- Construction and missions finish after their configured days, to the minute.
+  Research is a first-in, first-out queue whose goods go to a stash that the
+  party collects. A mission succeeds when `d20 + rating` reaches its difficulty.
+- Benched companions are kept in the stronghold state, and `spawn_party` leaves
+  them there when an area change rebuilds the party. Benching and recall require
+  the party to be in the hub area. A benched companion or hired specialist can
+  hold one post and can be sent on missions.
+- A siege is announced by schedule, by a command, or by a script. If the party
+  is in the hub area, the attackers appear on the next `Advance` and are fought
+  with Phase 4 tactical combat. Victory repels the siege; defeat or flight sacks
+  the keep, which costs gold and lowers the highest building by one tier. A
+  siege nobody attends is settled on its deadline day by `d20 + Security`
+  against its strength.
+- Standing buildings can add party attack and armor class bonuses in combat.
+- The stronghold state is part of `GameSnapshot`. The field has a default, so
+  older saves still load.
+
+### 3. Scripting
+
+- `ctx.stronghold_tier()` returns the highest tier of any building, and
+  `ctx.stronghold_tier("slot")` returns one building's tier. Both return 0 when
+  there is nothing to report.
+- `ctx.trigger_siege()` announces the first siege defined, and
+  `ctx.trigger_siege("id")` a named one. It does not check the siege's
+  scheduling prerequisites. A refusal is reported as `ScriptNotice::Failed`.
+
+### 4. Client (`crates/acrux-client`)
+
+- `stronghold.rs` keeps one `.glb` model per slot in the hub area at the
+  simulation's tier, with collider and occluder, so construction, siege damage,
+  and loaded games need no special handling. Replacing a collider rebakes the
+  NavMesh. It also adds siege attacker visuals and keeps party avatars matched
+  to the party.
+- The Stronghold screen has Overview, Construction and Upgrades, Advisors and
+  Roster, Missions and Events, and Treasury Log tabs. It opens with `K`
+  (`controls.stronghold`) or from the Pause menu, is closed during combat, and
+  is hidden when the campaign has no stronghold. Every command except the siege
+  trigger has a control.
+- `GameCommand::LoadArea` is now sent whenever an area is set up. Before, only
+  the screens plugin sent it, so headless runs never recorded the current area.
+- A load into a different area now applies after the area is synchronized, so it
+  can no longer spawn a fresh party over the loaded one.
+
+### 5. SDK and sample content
+
+- `CampaignMetadata.stronghold` in `campaign.ron` optionally replaces the
+  default `data/stronghold.ron`. It must be a safe campaign-relative path to an
+  existing file.
+- `ContentDatabase` appends a flattened terrain pad for each building slot to an
+  outdoor hub area on load, so client, NavMesh bake, and validator see the same
+  ground. A dungeon hub gets no pads and a validator warning.
+- `Validator::validate_stronghold` checks the hub area, stage models, recipe and
+  reward items, siege monsters, prerequisites (including tiers that can never be
+  built), resources with no source, and overlapping pads.
+- `data/test_campaign` has Ravenwatch Keep in `outdoor_meadow`: three buildings
+  with two tiers each, two specialists, two missions, a potion recipe, a scroll
+  research order, and a goblin raid from day 10. Nine building models were
+  added.
+
+### 6. Verification
+
+- `cargo fmt --all`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -- -D warnings`,
+  `cargo nextest run --all-features` (438 tests), and
+  `cargo test --workspace --doc` pass.
+- `acrux-cli campaign validate data/test_campaign` reports 0 errors and 0
+  warnings, and both areas pass `--headless-verify`.
+- A client integration test covers the success criterion: an upgrade deducts
+  resources, completes after its game days, swaps the model, rebakes the
+  NavMesh, and survives save and load.
+
+### 7. Known Limitations
+
+- **Nothing in the client was run in a window.** The screen layout, building and
+  attacker rendering, animations, and health plates are covered only by headless
+  tests.
+- Siege combat is tested to its outcome in the simulation on flat ground. The
+  client test checks that attackers appear, and removes them with an injected
+  result. The validator's NavMesh bake does not include building colliders.
+
+---
+
+## Defect Fixes After Phase 7
+
+- **Area changes keep the party.** `Simulation::spawn_party` builds the party
+  from `party.ron` once. Later calls only move it, so sheets, experience,
+  inventory, conditions, and created or recruited companions survive travel.
+- **Area containers remember their contents.** The client registers them with
+  `register_area_container` under `<area>/<interactable id>`. Changed contents
+  are saved in `GameSnapshot::stored_containers`, so looting survives both
+  leaving the area and loading a save. Container and NPC screens also open again
+  after a save is loaded in the area it was made in.
+- **`LoadArea` ends a conversation** and emits `DialogueEvent::Ended`.
+- **Lasting feat bonuses apply.** Taking a feat with `MaxHpPerLevel`,
+  `SpellPoints`, or `Skill` records it in `CharacterSheet::feat_bonuses`, which
+  level-ups and skill checks read. Feats taken in an older save grant nothing
+  retroactively.
+- **Skill checks count every class.** Dialogue and script checks used only the
+  primary class's skill grants.
+- **New buildings do not trap anyone.** When construction finishes while the
+  party is in the hub, party members and actors on the pad are set down just
+  outside it.
+- **Defeated monsters are removed from view** as well as from the simulation.
+
+- **Defeated monsters stay defeated and doors stay as left.** The client names
+  actors and doors `<area>/<authored id>`; the simulation remembers them across
+  area changes and saves them in `GameSnapshot::defeated` and
+  `GameSnapshot::doors`. A monster killed in a siege or spawned by a script has
+  no authored id and is not recorded.
+- **Loading always reloads the area**, even the one already loaded, so monsters
+  killed or doors moved since the save are put back.
+
+Actors removed by `despawn` in a script still reappear when the area is loaded
+again, and saves from before this change record no defeats or doors. None of
+these fixes has been watched in a windowed run.
+
+## Phase 8: SDK v2 and Visual Campaign Builder
+
+`acrux-sdk` is now both the headless content library and a desktop Campaign
+Builder.
+
+```bash
+make run-sdk
+cargo run -p acrux-sdk --features gui -- --campaign path/to/campaign
+```
+
+### 1. Layout
+
+- `crates/acrux-sdk/src/editor/` is the editor model. It has no GUI dependency
+  and is where the behavior is tested.
+- `crates/acrux-sdk/src/gui/` draws that model with `eframe`/`egui` 0.38. It and
+  its dependencies (`clap`, `dirs`, `eframe`, `egui`, `rfd`, `rodio`) exist only
+  with the `gui` feature, which the `acrux-sdk` binary requires.
+- `crates/acrux-sdk/src/scaffold.rs` and `templates/` create new campaigns for
+  both the builder and `acrux-cli campaign init`.
+
+Deviation from the plan: `acrux-terrain` is not behind the `gui` feature. The
+library validator needs it for NavMesh and WFC checks, so headless validation
+and the client depend on it.
+
+### 2. Editor model
+
+- Each campaign file is a document held as `serde_json::Value` and written back
+  through its typed domain struct, so a save can never write content the game
+  cannot read. An invalid document blocks the whole save and is named.
+- `editor/schema/` describes every type declaratively. One form engine draws all
+  database tabs from it, with enum drop-downs and cross-reference pickers.
+- Undo and redo keep before and after snapshots; consecutive edits from one
+  widget collapse into one step.
+- Only modified files are rewritten, atomically. The leading comment block of a
+  RON file is preserved; comments further down a **modified** file are lost.
+- Validation runs the real loader and `Validator` over a scratch copy, so it
+  checks unsaved work.
+
+### 3. Builder tabs
+
+- Database tabs: Metadata, Config, Audio (with playback), Models, Party, Items,
+  Spells, Conditions, Monsters, Classes, Levels, Races, Proficiencies, Skills,
+  Quests, Dialogues, NPCs, Stock Templates, Feats, Companions, Banter, and
+  Stronghold. These are generated from the schema rather than ported line by
+  line from the Antares editor.
+- Areas: a software-rendered 3D preview of terrain or WFC layout; noise and
+  biome sliders; flatten, road, pin, place, waypoint, patrol, and trigger tools;
+  drag and drop from the `.glb` asset list; and a NavMesh walkability overlay.
+- Models: the GLTF inspector lists bones and clips, maps sockets and animations
+  automatically or by drop-down, and previews scale and yaw against a 1.8 m
+  reference.
+- Scripts: highlighted editor, line gutter, live compile errors from
+  `acrux_script::check_syntax`, and the Template Script Wizard (locked door,
+  skill-check trap, ambush, merchant greeting, quest trigger). The wizard writes
+  the script and binds it in one undo step.
+- Validation: findings list, save and package to `.tar.gz`, and install.
+
+### 4. Playtest and command line
+
+"Playtest From Cursor" saves, then starts `acrux-client` with `--campaign`,
+`--area`, `--stream-radius=1`, and `--spawn=x,y,z`. The client gained `--spawn`.
+`acrux-cli` gained `campaign init` and `campaign validate --deny-warnings`.
+
+### 5. Workspace configuration
+
+Settings come from `sdk_config.yaml`, then `ACRUX_SDK_*` environment variables,
+then command line flags. The file is `--config`, else `ACRUX_SDK_CONFIG`, else
+`./sdk_config.yaml`, else `acrux/sdk_config.yaml` in the user configuration
+directory. The repository root has a commented example.
+
+### 6. Verification
+
+- `cargo fmt`, `check`, `clippy -D warnings`, 465 tests under `nextest`, and all
+  doc tests pass; `data/test_campaign` validates with no findings and both areas
+  pass headless verification.
+- Tests cover every schema variant of every document, fixture round trips,
+  undo/redo/save, area tools, execution of every wizard template, `.glb`
+  extraction, settings precedence, a new campaign edited, packaged, installed,
+  and played headlessly, and egui frames that draw every tab, click the
+  viewport, and drop an asset.
+- The Areas, Scripts, Models, Dialogues, Stronghold, and Validation tabs were
+  checked in a real window from screenshots. A fresh campaign also ran in a
+  windowed client with the playtest arguments.
+
+### 7. Known limitations
+
+- `cargo audit --deny warnings` passes only because `.cargo/audit.toml` ignores
+  14 notices by id, each with its reason: `heapless` (unsound, fixed upstream in
+  a release `rstar` cannot use yet), and unmaintained `bincode`, `ttf-parser`,
+  `zvariant`, `zvariant_derive`, and `zbus_names`. None is a reported
+  vulnerability. The `heapless` entries are memory-safety bugs that remain in
+  the build until `rstar` upgrades. `chrono` was replaced with `time`.
+- Not exercised by hand with a mouse: camera orbit and pan, drag to move, the
+  brush tools in the window, native file dialogs, audio playback, and the
+  Playtest button itself.
+- The 3D preview draws painter's-algorithm flat shading without textures or
+  animation, so intersecting geometry can sort wrongly.
+- The preview shows at most 5x5 chunks around a chosen center.
+
+---
+
+## Quest Progression and Player-Initiated Combat
+
+Two gaps against the plan: quest objectives were never recorded, and the party
+could not start a fight.
+
+### Quest progression (`acrux-sim/src/quests.rs`)
+
+`QuestEngine::record` was only ever called by its own tests, so a stage advanced
+only when a script or dialogue forced it. The simulation now feeds it after
+every command:
+
+| Objective       | Source                                                |
+| --------------- | ----------------------------------------------------- |
+| `KillMonsters`  | Queued when a fight ends, whatever its outcome        |
+| `TalkToNpc`     | Interacting with an NPC bound to a definition         |
+| `DeliverItem`   | The same interaction takes carried, unequipped copies |
+| `CollectItems`  | Copies the party carries or wears                     |
+| `CustomFlag`    | The current story flag                                |
+| `ReachLocation` | Living party members while time advances              |
+| `EscortNpc`     | The NPC's position while time advances                |
+
+`GameEvent::Quest` reports `Progressed`, `Advanced`, and `Completed`, and the
+game log shows each one. Stages forced by scripts and dialogue report the same
+events and grant rewards through the same code.
+
+### Attacking a monster (`acrux-sim`)
+
+Interacting with a living monster now starts a `CombatEncounter` at current
+positions. A distant target is approached first, so a click cannot pull a fight
+from across the area. Others join through the usual reinforcement rule. The
+hover tooltip and log say `Attack` instead of `Confront`.
+
+### Verification
+
+- `quests_tests.rs` completes a quest through each non-kill objective, then
+  covers attacking in reach, attacking from a distance, talking to an NPC
+  without starting a fight, and counting the kill.
+- `cargo fmt`, `check`, `clippy -D warnings`, and `cargo test --workspace` pass,
+  the test campaign validates, and both areas pass headless verification.
+- Not checked in a windowed run.
+
+---
+
+## Party Buffs and Progression Rewards
+
+### Buff spells
+
+`ActiveSpells` was filled and counted down but never read, and casting a buff in
+combat did not record it at all. Combat casts now record buffs for party
+members, and the combat view reads them:
+
+| Buff         | Effect                                               |
+| ------------ | ---------------------------------------------------- |
+| `Shield`     | Adds its magnitude to party armor class              |
+| `Blessing`   | Adds its magnitude to party attack rolls             |
+| `Protection` | Adds its magnitude as resistance percentage          |
+| `Light`      | The client carries a lamp on the lead (`light_buff`) |
+
+Buff durations are in game minutes, and the clock does not run during a fight,
+so a buff cannot expire in the middle of one.
+
+### Rewards and dialogue actions
+
+| Reward or action                | Behavior                                    |
+| ------------------------------- | ------------------------------------------- |
+| `Experience`, `GrantExperience` | Split between living members, who level up  |
+| Quest `LearnSpell`              | The lead, else the first member who can     |
+| Dialogue `LearnSpell`           | The lead only, as the schema documents      |
+| `UnlockQuest`                   | Starts the quest, as companion unlocks do   |
+| `TriggerEvent("name")`          | Runs `on_event(ctx)` in `scripts/name.rhai` |
+
+Learning a spell needs a class of the same school. Casting still enforces the
+level. `UnlockQuest` leaves a quest already started or completed alone, and
+reports a rejection if the quest cannot start yet. The validator now flags a
+`TriggerEvent` whose script has no `on_event`.
+
+### Verification
+
+- Tests cover each buff's effect on combat numbers, each reward kind, the
+  dialogue actions, and the new validator finding.
+- `cargo fmt`, `check`, `clippy -D warnings`, and `cargo test --workspace` pass,
+  the test campaign validates, and both areas pass headless verification.
+- The `Light` lamp has no automated test and has not been seen in a window. The
+  test campaign has no `Light` spell.
+
+## Remaining Plan Gaps
+
+A second audit pass against the implementation plan closed the following gaps.
+
+### Equipment and animation
+
+- Authored `equipment` models are now worn items. `Party::attach_sheets` equips
+  the matching item, so starting swords, shields, and helms affect combat
+  numbers, and avatars show whatever a member currently wears.
+- Combat events play one-shot attack, ranged attack, cast, hit, and die clips.
+  `combat_anim.rs` holds the pose so walk and idle syncing cannot overwrite it.
+  A slain monster stays until its death clip ends, and a downed party member
+  stays down until healed. `AttackResolved` gained a `ranged` flag.
+
+### World and roster
+
+- Ground items can be picked up, all or nothing, from their `contents`. A taken
+  item stays gone across area changes and saves.
+- `party.ron` may list `recruits`. `RecruitToParty` and `RecruitToInn` work, inn
+  screens offer "Join" and "Leave here", and lodgers are saved. The roster is
+  capped at 18. The test campaign adds Dagna, sent to Mara's inn from Elder
+  Maren's donation reply.
+- The `OpenInn`, `OpenMerchant`, `OpenTemple`, and `OpenTraining` dialogue
+  actions open their screens.
+
+### Rules, visuals, and housekeeping
+
+- Gem costs are charged. The party carries gems from `starting_gems` and combat
+  loot, in and out of combat.
+- Threat rings, spell templates, and the path preview are flat bands on the
+  ground instead of one-pixel lines.
+- The validator rejects a `TriggerEvent` name that cannot name a script file.
+- Oversized files were split to stay under the 800-line ceiling, the Phase 3
+  plan boxes were ticked, and the README no longer describes grid exploration.
+
+### Not done
+
+- `move_to_waypoint` still moves instantly.
+- `OpenSkillTraining` does nothing because there is no skill training screen.
+- Distance units can only be changed in `config.ron`.
+- `acrux-terrain` is not behind a `gui` feature, because the validator uses it.
+- `cargo audit` passes only with the ignored upstream notices in
+  `.cargo/audit.toml`.
+
+### Verification
+
+- `cargo fmt`, `check`, `clippy -D warnings`, `cargo test --workspace` (925
+  tests), and `cargo audit` pass, the test campaign validates, and both areas
+  pass headless verification.
+- A scripted run in a window covered pickup, dialogue, inn leave and join, a
+  fight, and save and reload. Attack, ranged, hit, and die clips started.
+- The run found the combat turn bar, hotbar, and initiative ribbon hidden behind
+  the portrait strip and status bar. They now sit clear of both.
+- Not seen: the cast clip, spell templates, the path ribbon, mouse input, the
+  stronghold, and the dungeon area.
+
+## Companions Left Behind on Hills
+
+Outdoor steps were checked only against obstacles, so keyboard movement could
+take the lead onto slopes the NavMesh excludes (over 42 degrees). Companions
+path on the mesh and reported "cannot get there".
+`ClientMovementWorld::resolve_step` now refuses a step that lands more than 0.3
+m off the mesh, unless the walker is already off it.
+
+A headless run steering the party in 12 directions had companions left 12 to 17
+m behind in three, and an endless loop in the `landmass` path query in one.
+After the change all 12 keep the party together and none hangs. The loop is in
+the dependency and is only avoided here, not fixed.
+
+## Slain Monsters Standing Up
+
+A monster killed while others still fought played its death clip, then returned
+to its idle stance and looked alive, though it could not be attacked. Only
+downed party members held the death pose, and the monster stays in the
+simulation until the encounter ends. `Simulation::is_down` now covers both, so
+the body stays on the ground until the fight ends and it is removed.
+
+Bodies and looting are described in "Bodies and Searchable Loot" below.
+
+## Pause Menu: Exit, Audio, and Display
+
+The Esc menu now has an Exit game button that asks "Quit without saving?" before
+closing the game, with Yes and No. Quitting is allowed during combat.
+
+It also has Audio and Display sections. Audio has sliders for master, music,
+ambient, effects, and interface volume. Display has fullscreen, window size from
+a short list, and interface scale (0.75 to 2.0, applied to both the egui screens
+and the Bevy HUD).
+
+The choices are player preferences, not campaign data. They are saved to
+`<data>/acrux/preferences.ron` in the per-user data directory (beside the save
+folders) and apply to every campaign. They are read before the window opens, so
+the window starts at the chosen size. A missing or damaged file gives the
+defaults, and values out of range are clamped. Volumes stay at the campaign's
+values until the player moves a slider.
+
+The Controls screen is described below.
+
+## Camera Rotation, Key Maps, and the Controls Screen
+
+Q and E now rotate the camera left and right in both camera modes, at
+`camera.key_rotate_deg_per_sec` (default 90) from `config.ron`. The mouse drag
+still works.
+
+All bindable keys are now one `KeyMap` in `acrux-domain`. It adds the two
+rotation keys and the four combat keys (dash, disengage, end turn, flee), which
+were fixed in code, and `Enter` joins the bindable keys. The campaign's key map
+is the `key_map` section of `campaign.ron`. The `controls` section of
+`config.ron` keeps only the tuning (speeds, interaction radius, double-tap
+time); key entries left in an old `config.ron` are ignored. The campaign
+builder's schema follows: keys are on the campaign metadata form, not the config
+form. Combat hotkeys are looked up through the key map by `hotkey_command`.
+
+The pause menu has a Controls button that opens a list of actions grouped as
+Movement, Camera, Party, Screens, and Combat. Click an action, press a key, and
+it is bound; Esc cancels. A key another action already uses swaps with it. "Use
+campaign keys" drops the player's changes. Esc, the maneuver hotbar, and the
+party slot keys are fixed and listed as such.
+
+The player's keys are the `key_map` field of the save game (absent or empty
+means the campaign's keys), so loading a save restores the keys it was saved
+with and a new game starts from the campaign's. Old saves still load. Nothing
+the player does changes the campaign on disk.
+
+## Bodies and Searchable Loot
+
+A monster killed in a fight now stays where it fell. The simulation keeps its
+interactable but changes it to the new `Body` kind, named "Body of Goblin", with
+the verb "Search". The client updates the visual to match, and the death pose is
+held for good (`Simulation::is_down` is true for a body), so the last frame of
+the death clip stays on screen. A body can no longer be attacked.
+
+The campaign chooses what happens to loot with `search_bodies` in `config.ron`.
+When it is `false` (the default), coin, gems, and items go to the party when the
+fight is won, as before. When it is `true`, experience still comes at once, but
+each monster's items wait in its body's container and its coin and gems are
+handed over the first time the body is searched. Searching opens the same
+container screen as a chest, so the party takes items one at a time. The test
+campaign sets it to `true`.
+
+Bodies are remembered. A body of an authored area monster is kept in the area
+memory by the monster's key, with its name, position, remaining coin and gems,
+and remaining items, and it is part of the save game (`bodies`, absent in older
+saves). When the area is set up again, whether after a visit elsewhere or a
+load, the monster is not placed; its body is, where it fell, with the loot not
+yet taken. The client lays it down at once by playing the death clip at high
+speed, then holds the last frame. Monsters that were not placed by an area have
+no key, so their bodies last only until the area is left.
+
+## Characters File
+
+`data/party.ron` is now `data/characters.ron`. It has one `characters` list
+instead of `members` and `recruits`, and each character has `in_party`. Those
+marked in party, in file order, are the starting party and the first is the Lead
+Character; the others are recruitable. `starting_gold` and `starting_gems` stay
+in the file. The file type is `CharactersFile`; the game still works with the
+split `PartyDefinition` it converts to, so nothing outside loading changed.
+
+Old campaigns are converted. Loading a campaign that has only `party.ron` reads
+it in the old form (`PartyDefinition::from_ron` accepts both). Opening such a
+campaign in the campaign builder writes `characters.ron` and renames the old
+file to `party.ron.old`, so nothing is deleted. A campaign with both files uses
+`characters.ron`. The campaign builder's tab is still called Party; renaming it
+to Characters is part of the SDK navigation work.
+
+## SDK Navigation: Characters and Stronghold Tabs
+
+The Party tab is now the Characters tab, and it and the Stronghold tab use the
+same two-column layout as the other list tabs.
+
+- Both files are single structs that hold record lists, so they keep their
+  layout. `Table::settings()` names the shape of the fields that are not lists
+  (`PARTY_SETTINGS`, `STRONGHOLD_SETTINGS` in `editor/schema/world.rs`), and
+  that is what marks a tab as split.
+- `gui/records.rs::split` draws the left column from the file's own shape: a
+  Settings entry, then each list field (characters; or building slots,
+  specialists, missions, recipes, sieges) with Add and Delete and its items. The
+  right column edits the selected item or the settings.
+- Characters are listed with "(in party)" when `in_party` is set; the flag is an
+  ordinary check box in the character form.
+- New items get an id no other item in that list uses.
+- Other tabs are unchanged.
+
+## Stat and Level Rules
+
+Stat limits, the stat modifier formula, and leveling are campaign settings in
+the `rules` section of `campaign.ron`
+(`acrux_domain::system_rules::SystemRules`, a field of `CampaignMetadata`).
+Every default is the old hardcoded behavior, so a campaign without a `rules`
+section plays as before. The stat names are still the Might and Magic ones.
+
+- **`StatRules`**: `min` (0), `max` (255), and `default` (10). Racial modifiers
+  and starting stats are clamped to the range when a character is created, and
+  potions or spells that boost an attribute are clamped after they are used. A
+  character with no authored `stats` starts with every attribute at `default`.
+- **`ModifierRule`**: the bonus is `floor((value - base) / divisor)`, with base
+  10 and divisor 2 by default. A divisor of 0 gives no bonus. Combat (attack,
+  damage, armor class), spell damage, skill checks in dialogue, hit points, and
+  the level-up screen use it through `SystemRules::bonus`.
+- **`LevelRules`**: `starting_level`, `max_level`, `mode` (automatic or NPC
+  trainer), `trainer_base_cost` (replaces each NPC's fee when set), `base_xp`
+  and `xp_multiplier` for the fallback curve
+  `base_xp * (level - 1) ^ xp_multiplier`, `hp_gain` (`Roll`, `Average`, or
+  `Max`), and `hp_uses_modifier`. A class's table in `levels.ron` still wins
+  over the fallback curve.
+- **Where it lives at runtime**: `LevelDatabase` holds a `system: SystemRules`,
+  set by `ContentDatabase::load_campaign` from the metadata. Because the
+  database is already passed to `level_up`, `award_experience`, and
+  `level_up_in_class`, their signatures did not change; the level cap and hit
+  points come from it. `CharacterSheet::create_with` and `create_character` take
+  the database and apply the starting level (levels above 1 add the average hit
+  die, so a new character is the same every time) and the experience for it.
+  `CharacterSheet::create` keeps the default rules for convenience.
+- **Validator**: `SystemRules::problems` reports an inverted range, a default
+  outside it, a negative divisor, a starting level above the cap, and a
+  non-positive curve exponent. Authored character stats outside the range are
+  reported against the character. The feat level check uses the campaign's cap.
+- **Builder**: the Metadata tab has a `rules` form.
+
+The stronghold follows the same modifier rule: `companion_rating`,
+`StrongholdState::rating`, `stats`, and `daily_income` take the campaign's
+`ModifierRule`, so a companion's rating at a post (and with it the keep's stats
+and income) uses the campaign's formula. `MAX_LEVEL` and `formula_xp` remain as
+the default values.
+
+## Title Screen, Autosave, and Quick Save
+
+- **Title screen**: `Screen::Title` is drawn over the whole window by
+  `draw_title` with New Game, Load, and Quit. Load shows the saved games, and
+  loading one closes the title. New Game closes it, because the campaign's
+  starting state is already in place. Quit exits without asking. The binary
+  inserts the `ShowTitle` marker resource, and `open_title` opens the screen at
+  startup; tests and the headless verifier do not insert it, so they start in
+  the world. While the title is open nothing opens over it, Escape and the
+  hotkeys are ignored, and `run_simulation` does not advance game time, so the
+  world waits behind it.
+- **Autosave**: when the party enters an area (`AreaLoaded`),
+  `ScreenState::autosave_pending` is set, and the `autosave` system saves to the
+  `autosave` slot once the party stands in that area. Entering an area behind
+  the title screen, and areas entered during combat or a conversation (which
+  cannot be saved), do not autosave. The slot appears in the saved games lists
+  like any other.
+- **Quick save and load**: the key map has `quick_save` (F7) and `quick_load`
+  (F8), which write and read the `quicksave` slot. F5 and F6 were not free
+  because the combat hotbar and party slots use them. Both keys are rebindable
+  on the controls screen, are in the campaign's `key_map`, and appear in the
+  builder's key map form. A campaign without them gets the defaults.
+
+## Pause Stops Time, Main Menu, and the Time System
+
+- **Pause**: `ScreenState::time_frozen` is true while the pause menu or the
+  title screen is anywhere in the screen stack (so Controls opened from Pause
+  stays frozen). `run_simulation` sends no `Advance` command then, which stops
+  the clock, combat, movement, and the sky together. Inventory, spellbook, and
+  the other panels still let time run, as before.
+- **Main menu**: the pause menu has a Main menu button
+  (`ScreenAction::MainMenu`) that clears the stack and opens the title. The
+  first title button reads Resume instead of New Game while a game is in
+  progress. Starting a different game still means loading a save; New Game does
+  not reset the world.
+- **Calendar**: `GameTime::day` is still the count of adventure days, so
+  stronghold timers, shop restocks, and saves are unchanged. `Calendar`
+  (`days_per_month`, `months_per_year`, `start_year`; default 30, 12, 1) decides
+  how that count is shown: `GameTime::date` returns year, month, and day of
+  month, and the HUD clock reads `Y1 M2 D3 07:05`. `GameTime` also gained
+  `advance_hours`, `advance_days`, and `is_night`.
+- **Time rules**: `rules.time` in `campaign.ron` holds `minutes_per_second`
+  (game minutes per real second; `0.0` makes time move only when the party rests
+  or trains) and the `calendar`. The simulation reads the rate each frame,
+  `SystemRules::problems` rejects a negative rate or an empty calendar, and the
+  builder's Campaign tab edits both.
+
+## Clock Seconds, Month Names, Combat and Travel Time
+
+- **Seconds**: `GameTime` has `second` (serde default 0, so old saves load) and
+  `advance_seconds`, which returns the whole minutes crossed. The simulation
+  clock now counts game seconds (`minutes_per_second * 60` per real second) and
+  `Simulation::pass_seconds` hands the crossed minutes to `minutes_passed`, so
+  conditions and spell durations still tick on whole minutes. The HUD still
+  shows minutes only.
+- **Month names**: `Calendar.month_names` is empty (months show as `M2`) or has
+  one name per month (`Y1 Frostmoot D3 07:05`). `SystemRules::problems` rejects
+  any other length. `Calendar`, `TimeRules`, and `SystemRules` are no longer
+  `Copy`.
+- **Combat rounds**: each `RoundStarted` advances the clock by
+  `time.combat_seconds_per_round` (default 6; 0 is free). Only the clock moves,
+  because combat conditions already count in rounds.
+- **Travel**: `LoadArea` spends `time.travel_minutes` (default 10; 0 is free)
+  when the party is already in an area, through `pass_seconds`. The first area
+  of a game and loading a save are free. Walking inside an area already costs
+  time through the real-time rate.
+- The builder edits the two settings and the month names on the Metadata tab,
+  and the test campaign names its twelve months.
+
+## New Game Starts Over
+
+`capture_new_game` keeps a `GameSnapshot` (the `NewGameSnapshot` resource) when
+the party first arrives in the first area; the world waits behind the title
+screen, so nothing has happened yet. `ScreenAction::NewGame` sets
+`ScreenState::new_game_requested`, and `apply_new_game` restores that snapshot
+into the simulation and asks for the area to be rebuilt the same way a load
+does. It is refused during combat, which a restore would leave running. When the
+title was reached from play it shows Resume, New Game, Load, and Quit; at
+startup it shows New Game, Load, and Quit and New Game only closes the title.
+
+## Advancing Past a Fallen Combatant Mid-Turn
+
+- **Simulation turn handoff**: `Simulation::cmd_turn` now checks after every
+  turn command whether the encounter is still active and the current party
+  member has fallen (`hp == 0`) or become incapacitated (for example, from a
+  provoked Opportunity Attack during `walk_to` or catching themselves in an area
+  spell). When so, it ends that turn immediately via `end_turn`, advancing to
+  the next living, capable combatant instead of leaving the turn stuck on a
+  fallen character.
+- **Opportunity attacks and monster turns**: `walk_to` stops movement when an
+  opportunity attack incapacitates the mover as well as when it downs them, and
+  `monster_turn` stops its action loop if the monster falls or is incapacitated
+  mid-turn.
+- **Client combat view**: `CombatView::apply` clears `RibbonEntry::out` when a
+  combatant previously at 0 HP receives a `HealthChanged` event with `hp > 0`
+  (resurrection), so `is_party_turn` does not block input on their next turn.
+
+## Outdoor Terrain Contrast, Passability Readability, and Dense Native Grass
+
+- **Splat-weight contrast (`acrux-terrain/src/chunk_mesh.rs`)**:
+  `score_splat_layer` now uses exponential elevation falloff, sharp slope and
+  moisture cutoffs, cliff-layer slope preference (`rock`/`cliff`/`stone`), and
+  squared contrast sharpening so flat meadow, dirt roads, shore sand, and steep
+  rock separate cleanly instead of averaging into low-contrast beige.
+- **Linear PBR albedo, procedural normal relief, and dynamic cliff rock
+  (`terrain_material.rs`, `terrain_splat.wgsl`)**:
+  `TerrainSplatUniform::from_layers` converts authored sRGB layer colors to
+  linear space via `srgb_array_to_linear_vec4`, resolves the cliff rock layer
+  index dynamically via `select_cliff_layer_index` instead of hardcoding layer
+  1, and aligns the cliff slope transition (`36..42 deg`) with
+  `NavConfig::max_slope_deg`. `terrain_splat.wgsl` perturbs `pbr_input.N` using
+  triplanar 3-octave FBM, ridged multifractal granite crags, downslope erosion
+  flutes, strata, and turf/gravel micro-relief, with crevice ambient occlusion
+  in `pbr_input.diffuse_occlusion`, alpine ridge lightening, and mossy ledges.
+  `outdoor_meadow.ron` drops its duplicate `meadow_sun` directional light
+  (`SkyPlugin` already drives `SkySunLight`) and uses physically balanced
+  weathered granite, meadow, and dirt albedos.
+- **Sky celestial shadow casters (`sky.rs`)**: `SkySunDisc`, `SkyStarField`, and
+  `SkyCloudLayer` now carry `NotShadowCaster` and `NotShadowReceiver` so the
+  opaque sun disc at `sun_dir * SUN_ORBIT_RADIUS` no longer casts a 17 m
+  circular shadow onto `(0, 0, 0)`. `sun_direction_for_time` also tilts the
+  solar arc (`z = 0.52`) for stronger terrain relief shading and cooler sky
+  ambient fill.
+- **Minimap steep-slope shading (`minimap_math.rs`, `minimap.rs`)**:
+  `terrain_color_with_slope` shades slopes above `36..42 deg` as dark slate so
+  impassable cliffs stand out on the outdoor minimap as well as in 3D.
+- **Dense native WESL grass (`grass.rs`, `grass/pipeline.rs`,
+  `grass_instanced.wgsl`, `terrain_render.rs`)**:
+  - `build_grass_patch_mesh` packs 15 curved 3-segment blades into each
+    instanced patch with golden-angle spacing, varied lean/height/yaw, and deep
+    root-to-tip ambient occlusion.
+  - `GrassInstanceBatch` is backed by `Arc<Vec<GrassInstanceGpu>>` and
+    `prepare_grass_instance_buffers` tracks `source_ptr`, eliminating per-frame
+    CPU cloning and GPU vertex buffer re-uploads.
+  - `build_chunk_grass_batch` uses a jittered stratified grid scaled by chunk
+    `LodLevel` (`100%` / `45%` / `15%`), excluding roads (`road_mask > 0.15`),
+    flattened pads, water, and slopes above `max_slope_deg`.
+  - `grass_instanced.wgsl` and `GrassWindUniform` (144 bytes) add linear tint
+    conversion, camera distance fade, rolling two-octave wind gusts, world-space
+    hue variation, and live party trampling via `sync_grass_interactors`.
+
+## Combat Ally Spell Targeting (Heal, Cure, Buffs)
+
+- **Target-aware spell aiming (`combat.rs`, `combat/input.rs`)**:
+  `Targeting::Spell` now records the spell's `SpellTarget` alongside `shape` and
+  `range_m`, with `Targeting::targets_ally` and
+  `Targeting::accepts_party_member` helpers. `spell_click_command` resolves
+  `SpellClick` (`Ally`, `Hostile`, `Ground`) against `SpellTarget` and AoE flags
+  so `SpellTarget::Ally` spells (such as `Heal Wounds` and `Cure Poison`) accept
+  only party members and ignore clicks on monsters or empty ground,
+  `SpellTarget::Enemy` spells accept only monsters, `SpellTarget::Caster`
+  accepts the caster, and `SpellTarget::Party` centers on the caster.
+- **3D party picking and hover visuals (`input/picking.rs`, `input/hover.rs`)**:
+  `PointerTarget::PartyMember` is returned when `probe_pointer` runs while
+  `Targeting::targets_ally()` is true, testing both `PartyAvatar` meshes and
+  humanoid bounds (`PARTY_AVATAR_HALF_EXTENTS`) while preserving normal
+  click-through during exploration and hostile targeting. Hovering a party
+  member displays the spell name, target name, distance (and out-of-range
+  status), a pointer cursor, and a green outline; red monster attack highlights
+  are suppressed while aiming ally spells.
+- **Portrait strip, initiative ribbon, overlays, and spellbook
+  (`hud/portraits.rs`, `combat/hud.rs`, `combat/overlay.rs`,
+  `screens/state.rs`)**:
+  - Clicking a party portrait on the bottom strip casts the aimed ally, caster,
+    or party spell on that member (`combat_portrait_target_clicks` ordered after
+    `handle_portrait_presses`, which yields instead of switching lead). Valid
+    in-range portraits show a green border.
+  - Initiative ribbon cards carry `RibbonCard` and emit `RibbonPressed`, letting
+    players click party or enemy cards to target spells and highlighting valid
+    cards.
+  - `draw_overlays` rings living in-range party targets in green while aiming
+    ally/caster/party spells; `update_hint` shows the spell's display name and
+    target-specific instructions; `ScreenAction::SelectSpell` closes the
+    spellbook so the battlefield is immediately visible.

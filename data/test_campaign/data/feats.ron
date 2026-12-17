@@ -1,0 +1,51 @@
+// Feats: a small prerequisite graph rooted at power_attack.
+[
+    (
+        id: "power_attack",
+        name: "Power Attack",
+        description: "Trade accuracy for damage.",
+        prerequisites: [MinAttribute(attribute: Might, value: 13)],
+        maneuver: Some(PowerAttack),
+    ),
+    (
+        id: "cleave",
+        name: "Cleave",
+        description: "Strike a second adjacent foe.",
+        prerequisites: [Feat("power_attack"), MinLevel(3)],
+        maneuver: Some(Cleave),
+    ),
+    (
+        id: "knockdown",
+        name: "Knockdown",
+        description: "Slow a foe with a crushing blow.",
+        prerequisites: [Feat("power_attack")],
+        maneuver: Some(Knockdown),
+        maneuver_condition: Some("slowed"),
+    ),
+    (
+        id: "sneak_attack",
+        name: "Sneak Attack",
+        description: "Strike unaware foes for extra damage.",
+        prerequisites: [Class("rogue")],
+        maneuver: Some(SneakAttack),
+    ),
+    (
+        id: "defensive_stance",
+        name: "Defensive Stance",
+        description: "Raise armor at the cost of accuracy.",
+        maneuver: Some(DefensiveStance),
+    ),
+    (
+        id: "toughness",
+        name: "Toughness",
+        description: "Gain extra hit points every level.",
+        passive: [MaxHpPerLevel(2)],
+    ),
+    (
+        id: "empower_spell",
+        name: "Empower Spell",
+        description: "Spend extra spell points for stronger spells.",
+        prerequisites: [MinLevel(3)],
+        metamagic: Some(Empower),
+    ),
+]

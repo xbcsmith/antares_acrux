@@ -1,0 +1,19 @@
+[
+    (
+        id: "smith_stock",
+        entries: [
+            (item_id: "iron_longsword", quantity: 3),
+            (item_id: "kite_shield", quantity: 2),
+            (item_id: "steel_helm", quantity: 2),
+            (item_id: "halberd", quantity: 1),
+            (item_id: "short_bow", quantity: 2),
+            (item_id: "arrows", quantity: 10),
+            (item_id: "healing_potion", quantity: 5),
+            (item_id: "mana_potion", quantity: 5),
+            (item_id: "ration", quantity: 30),
+        ],
+        magic_item_pool: ["greatsword", "cursed_blade", "revival_scroll"],
+        magic_slot_count: 1,
+        magic_refresh_days: 7,
+    ),
+]

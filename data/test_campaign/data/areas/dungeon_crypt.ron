@@ -1,0 +1,317 @@
+(
+    id: "dungeon_crypt",
+    name: "Sunken Crypt",
+    is_outdoor: false,
+    ambient_light_lux: 85.0,
+    generator: DungeonWfc((
+        seed: 9001,
+        tile_size_m: 4.0,
+        level_height_m: 4.0,
+        grid_bounds: (5, 1, 5),
+        max_retries: 64,
+        kit_registry: [
+            (
+                id: "crypt_floor",
+                model_id: "crypt_floor",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "open",
+                    z_neg: "open",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 3.0,
+                allow_rotations: false,
+            ),
+            (
+                id: "crypt_wall",
+                model_id: "crypt_wall",
+                sockets: (
+                    x_pos: "wall_edge",
+                    x_neg: "wall_edge",
+                    z_pos: "open",
+                    z_neg: "solid",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 2.0,
+                allow_rotations: true,
+            ),
+            (
+                id: "crypt_corner",
+                model_id: "crypt_corner",
+                sockets: (
+                    x_pos: "wall_edge",
+                    x_neg: "solid",
+                    z_pos: "wall_edge",
+                    z_neg: "solid",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 1.0,
+                allow_rotations: true,
+            ),
+            (
+                id: "crypt_pillar",
+                model_id: "crypt_pillar",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "open",
+                    z_neg: "open",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 1.5,
+                allow_rotations: false,
+            ),
+            (
+                id: "crypt_corridor",
+                model_id: "crypt_corridor",
+                sockets: (
+                    x_pos: "open",
+                    x_neg: "open",
+                    z_pos: "wall_edge",
+                    z_neg: "wall_edge",
+                    y_pos: "ceil",
+                    y_neg: "floor",
+                ),
+                weight: 2.0,
+                allow_rotations: true,
+            ),
+        ],
+        socket_connections: [],
+        // A 3x4 walkable foyer (x: 2..14 m, z: -2..14 m). Only `crypt_floor`
+        // tiles have a floor collider, so every spawn point and object must
+        // stand inside this room.
+        pinned_rooms: [
+            (
+                name: "entrance_foyer",
+                cells: [
+                    (grid_pos: (1, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 0), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 1), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 2), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (1, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (2, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
+                    (grid_pos: (3, 0, 3), piece_id: "crypt_floor", rotation_steps: 0),
+                ],
+            ),
+        ],
+    )),
+    // A walled reliquary in the southwest corner (x: 2..6 m, z: 11..18 m).
+    // Solid blocks close the west side and unfloored cells the southeast, so
+    // `chamber_door` in the 2 m gap of the north wall is the only way in.
+    placed_structures: [
+        (
+            id: "chamber_wall_northwest",
+            model_id: "crypt_wall",
+            position: ((2.5, 0.3, 11.0)),
+            scale: (0.25, 1.0, 1.0),
+        ),
+        (
+            id: "chamber_wall_northeast",
+            model_id: "crypt_wall",
+            position: ((5.65, 0.3, 11.0)),
+            scale: (0.325, 1.0, 1.0),
+        ),
+        (
+            id: "chamber_wall_east",
+            model_id: "crypt_wall",
+            position: ((6.0, 0.3, 12.65)),
+            yaw_deg: 90.0,
+            scale: (0.825, 1.0, 1.0),
+        ),
+    ],
+    lights: [
+        (
+            id: "foyer_torch_east",
+            position: ((9.5, 2.4, 8.0)),
+            color: (1.0, 0.58, 0.22),
+            kind: Point(
+                intensity: 250000.0,
+                range: 12.0,
+            ),
+            shadows_enabled: true,
+        ),
+        (
+            id: "foyer_torch_west",
+            position: ((6.5, 2.4, 8.0)),
+            color: (1.0, 0.58, 0.22),
+            kind: Point(
+                intensity: 250000.0,
+                range: 12.0,
+            ),
+            shadows_enabled: false,
+        ),
+        (
+            id: "north_wall_torch",
+            position: ((8.0, 2.4, 0.0)),
+            color: (0.55, 0.70, 1.0),
+            kind: Point(
+                intensity: 180000.0,
+                range: 12.0,
+            ),
+            shadows_enabled: false,
+        ),
+    ],
+    triggers: [
+        (
+            id: "crypt_exit_trigger",
+            position: ((13.0, 0.3, 13.0)),
+            shape: Box(half_extents: (0.8, 1.5, 0.8)),
+            scripts: { OnTriggerEnter: "return_to_meadow" },
+        ),
+        (
+            id: "crypt_north_alarm",
+            position: ((8.0, 0.3, -0.4)),
+            shape: Sphere(radius: 1.5),
+        ),
+        // Scripted trap beside the lost blade; poisons whoever misses it.
+        (
+            id: "dart_trap_plate",
+            position: ((5.0, 0.3, 9.5)),
+            shape: Sphere(radius: 1.0),
+            scripts: { OnTriggerEnter: "crypt_trap" },
+        ),
+        // Scripted ambush in the southeast corner of the foyer.
+        (
+            id: "ambush_alcove",
+            position: ((11.5, 0.3, 11.5)),
+            shape: Sphere(radius: 1.2),
+            scripts: { OnTriggerEnter: "crypt_ambush" },
+        ),
+    ],
+    waypoints: [
+        (
+            id: "crypt_entrance",
+            position: ((8.0, 0.3, 8.0)),
+            yaw_deg: 180.0,
+            tags: ["party_spawn", "entrance_foyer"],
+        ),
+        (
+            id: "keeper_lectern",
+            position: ((4.5, 0.3, 4.0)),
+            yaw_deg: 40.0,
+        ),
+        (
+            id: "keeper_candles",
+            position: ((5.0, 0.3, 1.0)),
+            yaw_deg: 180.0,
+        ),
+        (
+            id: "keeper_basin",
+            position: ((11.0, 0.3, 4.5)),
+            yaw_deg: 90.0,
+        ),
+        (
+            id: "ambush_point",
+            position: ((12.5, 0.3, 12.5)),
+            yaw_deg: 225.0,
+        ),
+        (
+            id: "reliquary",
+            position: ((4.0, 0.3, 13.0)),
+            yaw_deg: 180.0,
+            tags: ["quest_objective"],
+        ),
+    ],
+    // The party spawns on the foyer tile facing north (-Z). All objects stand on
+    // the pinned floor room, reachable in a straight line from the spawn point.
+    actors: [
+        (
+            id: "crypt_keeper",
+            definition_id: Some("crypt_keeper"),
+            name: "Brother Aldous",
+            kind: Npc,
+            model_id: "npc_crypt_keeper",
+            position: ((4.5, 0.3, 4.0)),
+            yaw_deg: 40.0,
+            snap_to_terrain: false,
+            initial_animation: Idle,
+            ai_profile: (
+                behavior: Patrol(route_mode: PingPong, pause_seconds: 2.0),
+            ),
+            waypoints: ["keeper_lectern", "keeper_candles", "keeper_basin"],
+        ),
+        (
+            id: "crypt_wight",
+            definition_id: Some("wight"),
+            name: "Crypt Wight",
+            kind: Monster,
+            model_id: "monster_wight",
+            position: ((11.0, 0.3, 1.0)),
+            yaw_deg: -23.0,
+            snap_to_terrain: false,
+            initial_animation: CombatIdle,
+            equipment: {
+                "hand_r": "iron_longsword",
+            },
+            // Senses are short so nothing notices the party at its spawn.
+            ai_profile: (
+                behavior: Wander(radius_m: 1.5, pause_seconds: 2.5),
+                perception: Some((
+                    sight_range_m: 4.5,
+                    sight_fov_deg: 110.0,
+                    hearing_range_m: 2.5,
+                    perception_modifier: 1,
+                )),
+            ),
+            triggers: ["crypt_north_alarm"],
+        ),
+    ],
+    interactables: [
+        // Lever puzzle: using it unlocks `sealed_door`.
+        (
+            id: "foyer_lever",
+            name: "Rusted Lever",
+            kind: Container,
+            model_id: "iron_chest",
+            position: ((11.5, 0.3, 9.0)),
+            yaw_deg: 180.0,
+            scripts: { OnUsed: "crypt_lever" },
+        ),
+        (
+            id: "sealed_door",
+            name: "Sealed Crypt Door",
+            kind: Door,
+            model_id: "oak_door",
+            position: ((8.0, 0.3, -1.6)),
+            yaw_deg: 0.0,
+            locked: true,
+        ),
+        (
+            id: "chamber_door",
+            name: "Reliquary Door",
+            kind: Door,
+            model_id: "oak_door",
+            position: ((4.0, 0.3, 11.0)),
+            yaw_deg: 0.0,
+        ),
+        (
+            id: "offering_chest",
+            name: "Offering Chest",
+            kind: Container,
+            model_id: "iron_chest",
+            position: ((12.8, 0.3, 6.0)),
+            yaw_deg: -90.0,
+        ),
+        (
+            id: "lost_blade",
+            name: "Lost Longsword",
+            kind: GroundItem,
+            model_id: "iron_longsword",
+            position: ((4.0, 0.3, 9.0)),
+            yaw_deg: 0.0,
+        ),
+    ],
+    scripts: { OnAreaEnter: "crypt_welcome" },
+    music: Some("crypt_theme"),
+    ambience: Some("crypt_drips"),
+)

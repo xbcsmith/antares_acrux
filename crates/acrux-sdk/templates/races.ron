@@ -1,0 +1,4 @@
+// Character races.
+[
+    (id: "human", name: "Human"),
+]

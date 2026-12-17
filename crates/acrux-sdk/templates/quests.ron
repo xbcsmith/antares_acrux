@@ -1,0 +1,8 @@
+// Quests.
+[
+    (
+        id: "first_steps",
+        name: "First Steps",
+        stages: [(name: "Meet", objectives: [CustomFlag(flag: "met_villager", value: true)])],
+    ),
+]
