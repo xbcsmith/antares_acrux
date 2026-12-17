@@ -8,8 +8,11 @@ use super::numbers::FloatingNumber;
 use super::{CombatView, Targeting, known_spells};
 use crate::hud::HudPanel;
 use crate::session::{ClientSettings, GameSession, MainCamera};
+use acrux_domain::magic::SpellTarget;
 use acrux_domain::types::EntityUid;
 use bevy::picking::Pickable;
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 
@@ -17,6 +20,8 @@ const PANEL_BACKGROUND: Color = Color::srgba(0.07, 0.07, 0.09, 0.86);
 const TEXT_COLOR: Color = Color::srgb(0.92, 0.90, 0.84);
 const MUTED_TEXT_COLOR: Color = Color::srgb(0.66, 0.64, 0.58);
 const ACCENT_COLOR: Color = Color::srgb(0.98, 0.80, 0.28);
+const ALLY_TARGET_BORDER: Color = Color::srgb(0.30, 0.90, 0.42);
+const FOE_TARGET_BORDER: Color = Color::srgb(0.95, 0.35, 0.25);
 const PARTY_CARD: Color = Color::srgb(0.16, 0.24, 0.38);
 const FOE_CARD: Color = Color::srgb(0.38, 0.16, 0.16);
 const OUT_CARD: Color = Color::srgb(0.18, 0.18, 0.18);
@@ -30,6 +35,20 @@ const FLOAT_RISE_MPS: f32 = 0.9;
 /// Root of the initiative ribbon.
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct RibbonRoot;
+
+/// Clickable combatant card on the initiative ribbon.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct RibbonCard {
+    uid: EntityUid,
+    is_party: bool,
+}
+
+/// An initiative ribbon card was pressed with the primary mouse button.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RibbonPressed {
+    pub uid: EntityUid,
+    pub is_party: bool,
+}
 
 /// Root of the turn resource bar.
 #[derive(Component, Debug, Clone, Copy)]
@@ -188,12 +207,30 @@ pub(super) fn spawn_combat_hud(mut commands: Commands) {
         });
 }
 
+fn on_ribbon_press(
+    mut press: On<PointerPress>,
+    cards: Query<&RibbonCard>,
+    mut pressed: MessageWriter<RibbonPressed>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    if let Ok(card) = cards.get(press.entity) {
+        pressed.write(RibbonPressed {
+            uid: card.uid,
+            is_party: card.is_party,
+        });
+        press.propagate(false);
+    }
+}
+
 pub(super) fn update_ribbon(
     mut commands: Commands,
     view: Res<CombatView>,
+    targeting: Res<Targeting>,
     mut roots: Query<(Entity, &mut Node), With<RibbonRoot>>,
 ) {
-    if !view.is_changed() {
+    if !view.is_changed() && !targeting.is_changed() {
         return;
     }
     for (root, mut node) in &mut roots {
@@ -206,9 +243,10 @@ pub(super) fn update_ribbon(
         if !view.active {
             continue;
         }
+        let caster = view.current;
         commands.entity(root).with_children(|ribbon| {
             for entry in &view.order {
-                let current = view.current == Some(entry.uid);
+                let current = caster == Some(entry.uid);
                 let background = if entry.out {
                     OUT_CARD
                 } else if entry.is_party {
@@ -216,27 +254,58 @@ pub(super) fn update_ribbon(
                 } else {
                     FOE_CARD
                 };
+                let target_border = if !entry.out && view.is_party_turn() {
+                    match (&*targeting, caster) {
+                        (Targeting::Spell { .. }, Some(caster_uid))
+                            if entry.is_party
+                                && targeting.accepts_party_member(caster_uid, entry.uid) =>
+                        {
+                            Some(ALLY_TARGET_BORDER)
+                        }
+                        (
+                            Targeting::Spell {
+                                target: SpellTarget::Enemy,
+                                ..
+                            },
+                            _,
+                        ) if !entry.is_party => Some(FOE_TARGET_BORDER),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let border_color = target_border.unwrap_or(if current {
+                    ACCENT_COLOR
+                } else {
+                    MUTED_TEXT_COLOR
+                });
+                let border_px = if current || target_border.is_some() {
+                    3.0
+                } else {
+                    1.0
+                };
                 let name: String = entry.name.chars().take(10).collect();
                 ribbon
                     .spawn((
                         HudPanel,
+                        RibbonCard {
+                            uid: entry.uid,
+                            is_party: entry.is_party,
+                        },
                         Node {
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
                             width: Val::Px(84.0),
                             margin: UiRect::horizontal(Val::Px(2.0)),
                             padding: UiRect::all(Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(if current { 3.0 } else { 1.0 })),
+                            border: UiRect::all(Val::Px(border_px)),
                             border_radius: BorderRadius::all(Val::Px(6.0)),
                             ..default()
                         },
                         BackgroundColor(background),
-                        BorderColor::all(if current {
-                            ACCENT_COLOR
-                        } else {
-                            MUTED_TEXT_COLOR
-                        }),
+                        BorderColor::all(border_color),
                     ))
+                    .observe(on_ribbon_press)
                     .with_children(|card| {
                         card.spawn(label(name, 13.0, TEXT_COLOR));
                         card.spawn(label(
@@ -308,8 +377,24 @@ pub(super) fn update_hint(
     let Some(uid) = view.current else {
         return;
     };
-    let line = if let Targeting::Spell { spell_id, .. } = &*targeting {
-        format!("Aim {spell_id}: click a target, Esc or right click to cancel")
+    let line = if let Targeting::Spell {
+        spell_id, target, ..
+    } = &*targeting
+    {
+        let name = session
+            .0
+            .rules()
+            .spells
+            .get(spell_id)
+            .map_or_else(|| spell_id.to_string(), |s| s.name.clone());
+        let prompt = match target {
+            SpellTarget::Ally => "click an ally or portrait",
+            SpellTarget::Caster => "click caster or portrait",
+            SpellTarget::Party => "click an ally, portrait, or ground",
+            SpellTarget::Enemy => "click an enemy",
+            SpellTarget::Point => "click a target point",
+        };
+        format!("Aim {name}: {prompt}, Esc or right click to cancel")
     } else if view.is_party_turn() {
         let spells: Vec<String> = known_spells(&session, uid)
             .iter()

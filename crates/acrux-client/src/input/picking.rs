@@ -5,6 +5,7 @@
 
 use crate::area_loader::{AreaStructureEntity, WfcPieceEntity};
 use crate::camera::cutaway::CutawayOriginal;
+use crate::combat::Targeting;
 use crate::session::{InteractableEntity, MainCamera, PartyAvatar, UiPointerState};
 use crate::sky::{SkyCloudLayer, SkyStarField, SkySunDisc};
 use crate::terrain_render::{TerrainChunkEntity, TerrainGrassEntity, TerrainScatterProp};
@@ -19,6 +20,9 @@ use bevy::window::PrimaryWindow;
 /// (a slope of about 50 degrees).
 pub const MIN_GROUND_NORMAL_Y: f32 = 0.64;
 
+/// Fallback bounding box half-extents for picking a [`PartyAvatar`] in 3D.
+pub(super) const PARTY_AVATAR_HALF_EXTENTS: Vec3 = Vec3::new(0.45, 0.95, 0.45);
+
 /// What lies under the cursor.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum PointerTarget {
@@ -28,6 +32,13 @@ pub enum PointerTarget {
     /// Something that can be interacted with.
     Interactable {
         /// Root entity carrying [`InteractableEntity`].
+        entity: Entity,
+        /// Simulation identifier.
+        uid: EntityUid,
+    },
+    /// A party member's avatar, picked while aiming an ally-targeted spell.
+    PartyMember {
+        /// Root entity carrying [`PartyAvatar`].
         entity: Entity,
         /// Simulation identifier.
         uid: EntityUid,
@@ -94,7 +105,16 @@ type GroundRoots = Or<(
 #[derive(SystemParam)]
 pub(super) struct PickScene<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
-    avatars: Query<'w, 's, (), With<PartyAvatar>>,
+    avatars: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static PartyAvatar,
+            Option<&'static GlobalTransform>,
+            Option<&'static InheritedVisibility>,
+        ),
+    >,
     interactables: Query<'w, 's, &'static InteractableEntity>,
     bounds: Query<
         'w,
@@ -118,14 +138,26 @@ impl PickScene<'_, '_> {
     }
 
     /// Whether the ray passes straight through this mesh.
-    fn is_see_through(&self, entity: Entity) -> bool {
+    fn is_see_through(&self, entity: Entity, include_party: bool) -> bool {
         self.pickables.get(entity).is_ok_and(|p| !p.is_hoverable)
-            || self.lineage(entity).any(|e| self.avatars.contains(e))
+            || (!include_party && self.lineage(entity).any(|e| self.avatars.contains(e)))
     }
 
     /// Interprets a mesh hit by the nearest meaningful ancestor.
-    fn classify(&self, entity: Entity, point: Vec3, normal: Vec3) -> PointerTarget {
+    fn classify(
+        &self,
+        entity: Entity,
+        point: Vec3,
+        normal: Vec3,
+        include_party: bool,
+    ) -> PointerTarget {
         for candidate in self.lineage(entity) {
+            if include_party && let Ok((_, avatar, ..)) = self.avatars.get(candidate) {
+                return PointerTarget::PartyMember {
+                    entity: candidate,
+                    uid: avatar.uid,
+                };
+            }
             if let Ok(interactable) = self.interactables.get(candidate) {
                 return PointerTarget::Interactable {
                     entity: candidate,
@@ -141,6 +173,20 @@ impl PickScene<'_, '_> {
             }
         }
         PointerTarget::Obstacle
+    }
+
+    /// Nearest party avatar whose bounds the ray enters before `limit`.
+    fn party_bounds_hit(&self, ray: Ray3d, limit: f32) -> Option<PointerTarget> {
+        self.avatars
+            .iter()
+            .filter(|(.., visibility)| visibility.is_none_or(|v| v.get()))
+            .filter_map(|(entity, avatar, transform, _)| {
+                let transform = transform?;
+                let distance = ray_box_distance(ray, transform, PARTY_AVATAR_HALF_EXTENTS)?;
+                (distance < limit).then_some((distance, entity, avatar.uid))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, entity, uid)| PointerTarget::PartyMember { entity, uid })
     }
 
     /// Nearest interactable whose bounds the ray enters before `limit`.
@@ -167,9 +213,11 @@ fn mesh_hit(
     ray: Ray3d,
     visibility: RayCastVisibility,
     through_cutaway: bool,
+    include_party: bool,
 ) -> Option<(PointerTarget, f32)> {
     let filter = |entity| {
-        !(scene.is_see_through(entity) || through_cutaway && scene.cut_away.contains(entity))
+        !(scene.is_see_through(entity, include_party)
+            || through_cutaway && scene.cut_away.contains(entity))
     };
     let settings = MeshRayCastSettings::default()
         .with_filter(&filter)
@@ -177,7 +225,12 @@ fn mesh_hit(
     ray_cast
         .cast_ray(ray, &settings)
         .first()
-        .map(|(entity, hit)| (scene.classify(*entity, hit.point, hit.normal), hit.distance))
+        .map(|(entity, hit)| {
+            (
+                scene.classify(*entity, hit.point, hit.normal, include_party),
+                hit.distance,
+            )
+        })
 }
 
 /// Casts `ray` and returns what the player would be pointing at.
@@ -186,12 +239,19 @@ fn cast_pointer(
     scene: &PickScene,
     ray: Ray3d,
     visibility: RayCastVisibility,
+    include_party: bool,
 ) -> PointerTarget {
     // Faded roofs and walls are click-through, but a faded piece that also holds
     // the floor must stay clickable when there is nothing behind it.
-    let (target, distance) = mesh_hit(ray_cast, scene, ray, visibility, true)
-        .or_else(|| mesh_hit(ray_cast, scene, ray, visibility, false))
+    let (target, distance) = mesh_hit(ray_cast, scene, ray, visibility, true, include_party)
+        .or_else(|| mesh_hit(ray_cast, scene, ray, visibility, false, include_party))
         .unwrap_or((PointerTarget::Nothing, f32::INFINITY));
+    if matches!(target, PointerTarget::PartyMember { .. }) {
+        return target;
+    }
+    if include_party && let Some(member) = scene.party_bounds_hit(ray, distance) {
+        return member;
+    }
     if matches!(target, PointerTarget::Interactable { .. }) {
         return target;
     }
@@ -203,10 +263,12 @@ pub(super) fn probe_pointer(
     mut ray_cast: MeshRayCast,
     scene: PickScene,
     ui: Res<UiPointerState>,
+    targeting: Option<Res<Targeting>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     mut probe: ResMut<PointerProbe>,
 ) {
+    let include_party = targeting.as_deref().is_some_and(Targeting::targets_ally);
     let ray = (!ui.over_ui)
         .then(|| {
             let cursor = windows.single().ok()?.cursor_position()?;
@@ -215,7 +277,13 @@ pub(super) fn probe_pointer(
         })
         .flatten();
     probe.0 = ray.map_or(PointerTarget::Nothing, |ray| {
-        cast_pointer(&mut ray_cast, &scene, ray, RayCastVisibility::VisibleInView)
+        cast_pointer(
+            &mut ray_cast,
+            &scene,
+            ray,
+            RayCastVisibility::VisibleInView,
+            include_party,
+        )
     });
 }
 

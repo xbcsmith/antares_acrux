@@ -187,19 +187,69 @@ Bevy 0.20 WESL terrain and grass pipelines:
 
 ## Trees
 
+We will use **Pattern A**: a shared, genre-agnostic, pure-Rust procedural
+object codebase where the engine defines generalized object categories
+(`Tree`, `Shrub`, `Boulder`, `Building`, `Grass`) and each campaign configures
+their traits directly in `models.ron` and `areas/*.ron` (no extra catalog file,
+with optional `.glb` overrides per model entry, zero new rendering
+dependencies, and `data/test_campaign` remaining the single example campaign so
+repo size stays small and we avoid duplicate campaign maintenance):
+
+- **Generalized procedural specs + `.glb` overrides.** Extend `ModelAssetDef`
+  in `models.ron` with `procedural: Option<ProceduralModelSpec>` using
+  setting-neutral geometric traits (so campaigns can author Tolkien fantasy,
+  Herbert/Dune, Sci-Fi, Wild West, or Modern Earth without hardcoded genre
+  enums), while non-empty `glb_path` always overrides `procedural`. Replace
+  `StrongholdKind` with a campaign-authored `ContentId` (deferring stronghold
+  `StaffRole` customization as a follow-up). Build a shared Bevy-free
+  procedural mesh builder (multi-material geometry, UVs, normals, vertex AO,
+  and cached seed-variant pools + LODs) that `acrux-client` renders natively
+  while `headless_app` keeps identical deterministic `ColliderSpec` and
+  `Occluder` components.
+- **Weighted scatter variants.** Replace `ScatterRule::model_id` in
+  `acrux-domain` and `acrux-terrain` with required `variants`
+  (`Vec<ScatterVariant>`) plus deterministic per-instance variant indices,
+  enabling mixed trees, shrubs, and boulders (procedural or `.glb`) per biome
+  rule.
+- **High-craft procedural trees, flora, and grass.** Avoid Antares's primitive
+  cone/sphere silhouettes by generating organic tapered spline trunks with root
+  flare, multi-level branching (fork radius conservation), gnarled bare
+  skeletal dead trees, dense clustered leaf cards with radial normal smoothing
+  and interior crown ambient occlusion, procedural bark/leaf shading, and a
+  native Bevy 0.20 WESL foliage wind shader driven by dedicated required
+  `WindConfig`, `GrassConfig` (with selectable `GroundcoverShape` traits), and
+  `TreeConfig` sections sharing `wind_common.wesl` (used by grass, trees, and
+  future flags/cloaks). Convert `test_campaign`'s outdoor meadow scatter props
+  to procedural oak, pine, birch, dead tree, shrub, and boulder models (keeping
+  only minimal `.glb` test fixtures).
+
+## Buildings
+
+Outdoor buildings will share the same **Pattern A** genre-agnostic procedural
+object codebase and `ModelAssetDef` pipeline as trees, with optional `.glb`
+overrides whenever custom architectural models are preferred:
+
+- **Generalized building traits and `BuildingConfig`.** Add required
+  `BuildingConfig` on `OutdoorGeneratorConfig` (mirroring `GrassConfig` and
+  `TreeConfig`) plus `ProceduralModelSpec::Building` in `models.ron` built from
+  setting-neutral architectural traits (`massing`, `roof_style`, `wall_trim`,
+  surface palettes, roughness/metallic, window emissive) using the same
+  multi-material mesh builder, deterministic `ColliderSpec`/`Occluder`
+  derivation, and `acrux-sdk` authoring/validation as trees.
+- **Seamless campaign overrides.** Placed structures and stronghold tiers
+  continue referencing `model_id` in `models.ron`, so any outdoor building can
+  start procedural to keep campaigns compact and be swapped for a custom `.glb`
+  without changing area layouts.
+- **Stronghold staff follow-up (deferred).** Keep the Stronghold concept and
+  allow minimal setting customization (`kind: ContentId` now; customizable
+  `StaffRole` labels/titles deferred to a follow-up task).
 
 ## Bugs
 
-arning: unused field `authors` in `workspace.package`
-  --> Cargo.toml:19:1
-   |
-19 | authors = ["Brett Smith <xbcsmith@gmail.com>"]
-   | ^^^^^^^
-   |
-   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
-help: consider removing the field `workspace.package.authors`
-warning: unused field `repository` in `workspace.package`
-  --> Cargo.toml:20:1
-   |
-20 | repository = "https://github.com/xbcsmith/acrux"
-   | ^^^^^^^^^^
+- **Unused `workspace.package` fields (`authors`, `repository`) in `Cargo.toml`
+  (done).** Inherited `authors.workspace = true` and `repository.workspace = true`
+  across all workspace member crates so
+  `cargo::unused_workspace_package_fields` is resolved without dropping package
+  metadata.
+
+- (done) Heal spell does not let you select a character in combat and only lets you select a monster. A player should be able to cast heal in combat and select someone in the party to heal.

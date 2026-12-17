@@ -3,9 +3,14 @@
 
 //! Hover tooltip text, cursor icon, and 3D outline.
 
-use super::picking::{PointerProbe, PointerTarget};
-use crate::session::{ClientSettings, GameSession, HoverState, InteractableEntity, UiPointerState};
+use super::picking::{PARTY_AVATAR_HALF_EXTENTS, PointerProbe, PointerTarget};
+use crate::combat::{CombatView, Targeting};
+use crate::session::{
+    ClientSettings, GameSession, HoverState, InteractableEntity, PartyAvatar, UiPointerState,
+};
 use acrux_domain::interaction::InteractableKind;
+use acrux_domain::magic::SpellTarget;
+use acrux_domain::tactics::STANDARD_REACH_M;
 use acrux_domain::types::{DisplayUnit, WorldPos};
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
@@ -13,6 +18,7 @@ use std::f32::consts::FRAC_PI_2;
 
 const OUTLINE_PADDING: f32 = 1.05;
 const RING_LIFT_M: f32 = 0.05;
+const PARTY_OUTLINE_COLOR: Color = Color::srgb(0.3, 1.0, 0.45);
 
 /// Builds the tooltip for a hovered object.
 ///
@@ -75,36 +81,98 @@ const fn outline_color(kind: InteractableKind) -> Color {
 }
 
 /// Publishes [`HoverState`] for the object under the cursor.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_hover(
     probe: Res<PointerProbe>,
     ui: Res<UiPointerState>,
     settings: Res<ClientSettings>,
     session: Res<GameSession>,
+    targeting: Option<Res<Targeting>>,
+    combat: Option<Res<CombatView>>,
     targets: Query<(&InteractableEntity, &GlobalTransform)>,
+    avatars: Query<(&PartyAvatar, &GlobalTransform)>,
     mut hover: ResMut<HoverState>,
 ) {
-    let hovered = match probe.0 {
-        PointerTarget::Interactable { entity, .. } if !ui.over_ui => {
-            targets.get(entity).ok().map(|target| (entity, target))
+    let aiming_ally = targeting.as_deref().is_some_and(Targeting::targets_ally);
+    let (entity, label) = match probe.0 {
+        PointerTarget::PartyMember { entity, uid } if !ui.over_ui => {
+            if let Some(member) = session.0.party().and_then(|p| p.member(uid))
+                && let Ok((_, transform)) = avatars.get(entity)
+            {
+                let at = transform.translation();
+                let target_pos = WorldPos::from_xyz(at.x, at.y, at.z);
+                let origin = combat
+                    .as_deref()
+                    .and_then(|c| c.current)
+                    .and_then(|id| session.0.combatant_position(id))
+                    .or_else(|| session.0.party().map(|p| p.lead().position));
+                let distance = origin.map(|from| from.distance(target_pos));
+                let unit = settings.0.display_unit;
+                let text = match targeting.as_deref() {
+                    Some(Targeting::Spell {
+                        spell_id,
+                        target,
+                        range_m,
+                        ..
+                    }) => {
+                        let spell_name = session
+                            .0
+                            .rules()
+                            .spells
+                            .get(spell_id)
+                            .map_or_else(|| spell_id.to_string(), |s| s.name.clone());
+                        let reach = if *range_m > 0.0 {
+                            *range_m
+                        } else {
+                            STANDARD_REACH_M
+                        };
+                        let out_of_range = *target == SpellTarget::Ally
+                            && distance.is_some_and(|d| d > reach + 0.5);
+                        match (distance, out_of_range) {
+                            (Some(d), true) => format!(
+                                "{spell_name}: {} ({}, out of range)",
+                                member.name,
+                                unit.format_distance(d)
+                            ),
+                            (Some(d), false) => format!(
+                                "{spell_name}: {} ({})",
+                                member.name,
+                                unit.format_distance(d)
+                            ),
+                            (None, _) => format!("{spell_name}: {}", member.name),
+                        }
+                    }
+                    _ => member.name.clone(),
+                };
+                (Some(entity), Some(text))
+            } else {
+                (None, None)
+            }
         }
-        _ => None,
+        PointerTarget::Interactable { entity, .. } if !ui.over_ui => {
+            let hovered = targets.get(entity).ok().filter(|(interactable, _)| {
+                !(aiming_ally && interactable.kind == InteractableKind::Monster)
+            });
+            let entity = hovered.map(|_| entity);
+            let label = hovered.map(|(interactable, transform)| {
+                let at = transform.translation();
+                let distance = session.0.party().map(|party| {
+                    party
+                        .lead()
+                        .position
+                        .distance_xz(WorldPos::from_xyz(at.x, at.y, at.z))
+                });
+                hover_label(
+                    interactable.kind,
+                    &interactable.name,
+                    distance,
+                    settings.0.display_unit,
+                )
+            });
+            (entity, label)
+        }
+        _ => (None, None),
     };
-    let entity = hovered.map(|(entity, _)| entity);
-    let label = hovered.map(|(_, (interactable, transform))| {
-        let at = transform.translation();
-        let distance = session.0.party().map(|party| {
-            party
-                .lead()
-                .position
-                .distance_xz(WorldPos::from_xyz(at.x, at.y, at.z))
-        });
-        hover_label(
-            interactable.kind,
-            &interactable.name,
-            distance,
-            settings.0.display_unit,
-        )
-    });
     if hover.entity != entity || hover.label != label {
         hover.entity = entity;
         hover.label = label;
@@ -116,16 +184,22 @@ pub(super) fn update_cursor_icon(
     mut commands: Commands,
     hover: Res<HoverState>,
     targets: Query<&InteractableEntity>,
+    avatars: Query<(), With<PartyAvatar>>,
     windows: Query<Entity, With<PrimaryWindow>>,
     mut applied: Local<Option<SystemCursorIcon>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let desired = hover
-        .entity
-        .and_then(|entity| targets.get(entity).ok())
-        .map(|target| cursor_for(target.kind));
+    let desired = hover.entity.and_then(|entity| {
+        if let Ok(target) = targets.get(entity) {
+            Some(cursor_for(target.kind))
+        } else if avatars.contains(entity) {
+            Some(SystemCursorIcon::Pointer)
+        } else {
+            None
+        }
+    });
     // Only touch the cursor on changes so the interface can set its own.
     if desired != *applied {
         *applied = desired;
@@ -139,13 +213,19 @@ pub(super) fn update_cursor_icon(
 pub(super) fn draw_hover_outline(
     hover: Res<HoverState>,
     targets: Query<(&InteractableEntity, &GlobalTransform)>,
+    avatars: Query<&GlobalTransform, With<PartyAvatar>>,
     mut gizmos: Gizmos,
 ) {
-    let Some((target, transform)) = hover.entity.and_then(|entity| targets.get(entity).ok()) else {
+    let Some(entity) = hover.entity else {
         return;
     };
-    let half = target.half_extents;
-    let color = outline_color(target.kind);
+    let (half, transform, color) = if let Ok((target, transform)) = targets.get(entity) {
+        (target.half_extents, transform, outline_color(target.kind))
+    } else if let Ok(transform) = avatars.get(entity) {
+        (PARTY_AVATAR_HALF_EXTENTS, transform, PARTY_OUTLINE_COLOR)
+    } else {
+        return;
+    };
     gizmos.cube(
         transform.mul_transform(
             Transform::from_xyz(0.0, half.y, 0.0).with_scale(half * 2.0 * OUTLINE_PADDING),

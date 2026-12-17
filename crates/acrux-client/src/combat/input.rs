@@ -18,7 +18,9 @@
 //! `Z`, `X`, `Enter`, and `B` are the default keys; the key map sets them.
 
 use super::hotbar::{HotbarState, with_metamagic};
+use super::hud::RibbonPressed;
 use super::{CombatView, Targeting, known_spells};
+use crate::hud::portraits::PortraitPressed;
 use crate::input::{DRAG_THRESHOLD_PX, PointerProbe, PointerTarget};
 use crate::screens::SpellSelected;
 use crate::session::{
@@ -26,7 +28,8 @@ use crate::session::{
 };
 use acrux_domain::config::KeyMap;
 use acrux_domain::interaction::InteractableKind;
-use acrux_domain::types::WorldPos;
+use acrux_domain::magic::SpellTarget;
+use acrux_domain::types::{ContentId, EntityUid, WorldPos};
 use acrux_protocol::GameCommand;
 use acrux_protocol::combat::{CombatCommand, SpellAim};
 use bevy::prelude::*;
@@ -121,6 +124,116 @@ pub fn click_command(
     }
 }
 
+/// What the player clicked while aiming a spell, in the 3D world or HUD.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpellClick {
+    /// A hostile monster.
+    Hostile(EntityUid),
+    /// A party member (3D avatar, portrait strip, or initiative ribbon).
+    Ally(EntityUid),
+    /// A point on walkable ground.
+    Ground(Vec3),
+}
+
+/// Resolves a click while aiming a spell into [`CombatCommand::CastSpell`], or
+/// `None` when the clicked target does not match the spell's [`SpellTarget`].
+///
+/// Area-of-effect spells (`has_aoe == true`) accept either a creature or a
+/// ground point. Single-target ally spells accept only party members, enemy
+/// spells accept only hostiles, caster spells accept the caster, and party
+/// spells cast centered on the caster.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::combat::{SpellClick, spell_click_command};
+/// use acrux_domain::magic::SpellTarget;
+/// use acrux_domain::types::{ContentId, EntityUid};
+/// use acrux_protocol::combat::{CombatCommand, SpellAim};
+///
+/// let heal = ContentId::new("heal_wounds")?;
+/// let (caster, ally, foe) = (EntityUid::new(), EntityUid::new(), EntityUid::new());
+/// assert_eq!(
+///     spell_click_command(&heal, SpellTarget::Ally, false, caster, SpellClick::Ally(ally)),
+///     Some(CombatCommand::CastSpell {
+///         spell_id: heal.clone(),
+///         aim: SpellAim::Entity(ally),
+///         metamagic: Vec::new(),
+///     })
+/// );
+/// assert_eq!(
+///     spell_click_command(&heal, SpellTarget::Ally, false, caster, SpellClick::Hostile(foe)),
+///     None
+/// );
+/// # Ok::<(), acrux_domain::types::ContentIdError>(())
+/// ```
+#[must_use]
+pub fn spell_click_command(
+    spell_id: &ContentId,
+    target: SpellTarget,
+    has_aoe: bool,
+    caster: EntityUid,
+    click: SpellClick,
+) -> Option<CombatCommand> {
+    let aim = if has_aoe {
+        match click {
+            SpellClick::Hostile(uid) | SpellClick::Ally(uid) => SpellAim::Entity(uid),
+            SpellClick::Ground(point) => {
+                SpellAim::Point(WorldPos::from_xyz(point.x, point.y, point.z))
+            }
+        }
+    } else {
+        match (target, click) {
+            (SpellTarget::Ally, SpellClick::Ally(uid)) => SpellAim::Entity(uid),
+            (SpellTarget::Enemy, SpellClick::Hostile(uid)) => SpellAim::Entity(uid),
+            (SpellTarget::Caster, SpellClick::Ally(uid)) if uid == caster => {
+                SpellAim::Entity(caster)
+            }
+            (SpellTarget::Party, SpellClick::Ally(_) | SpellClick::Ground(_)) => {
+                SpellAim::Entity(caster)
+            }
+            (SpellTarget::Point, SpellClick::Ground(point)) => {
+                SpellAim::Point(WorldPos::from_xyz(point.x, point.y, point.z))
+            }
+            _ => return None,
+        }
+    };
+    Some(CombatCommand::CastSpell {
+        spell_id: spell_id.clone(),
+        aim,
+        metamagic: Vec::new(),
+    })
+}
+
+fn dispatch_spell_click(
+    click: SpellClick,
+    caster: EntityUid,
+    targeting: &mut Targeting,
+    hotbar: &mut HotbarState,
+    out: &mut MessageWriter<SimCommand>,
+) -> bool {
+    let Targeting::Spell {
+        spell_id,
+        target,
+        shape,
+        ..
+    } = targeting
+    else {
+        return false;
+    };
+    let Some(command) = spell_click_command(spell_id, *target, shape.is_some(), caster, click)
+    else {
+        return false;
+    };
+    *targeting = Targeting::None;
+    out.write(SimCommand(GameCommand::Combat(with_metamagic(
+        command,
+        &hotbar.metamagic,
+    ))));
+    hotbar.metamagic.clear();
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn combat_input(
     keys: Res<ButtonInput<KeyCode>>,
@@ -176,6 +289,7 @@ pub(super) fn combat_input(
         {
             *targeting = Targeting::Spell {
                 spell_id: spell_id.clone(),
+                target: spell.target,
                 shape: spell.aoe_shape,
                 range_m: spell.range_m,
             };
@@ -198,6 +312,24 @@ pub(super) fn combat_input(
     if over_ui || ui.over_ui || cursor.is_none_or(|now| start.distance(now) > DRAG_THRESHOLD_PX) {
         return;
     }
+    if matches!(&*targeting, Targeting::Spell { .. }) {
+        let click = match probe.0 {
+            PointerTarget::PartyMember { uid: ally, .. } => Some(SpellClick::Ally(ally)),
+            PointerTarget::Interactable { entity, uid: foe }
+                if entities
+                    .get(entity)
+                    .is_ok_and(|e| e.kind == InteractableKind::Monster) =>
+            {
+                Some(SpellClick::Hostile(foe))
+            }
+            PointerTarget::Ground(point) => Some(SpellClick::Ground(point)),
+            _ => None,
+        };
+        if let Some(click) = click {
+            dispatch_spell_click(click, uid, &mut targeting, &mut hotbar, &mut out);
+        }
+        return;
+    }
     let (hostile, ground) = match probe.0 {
         PointerTarget::Interactable { entity, uid }
             if entities
@@ -209,10 +341,6 @@ pub(super) fn combat_input(
         PointerTarget::Ground(point) => (None, Some(point)),
         _ => (None, None),
     };
-    let spell = match &*targeting {
-        Targeting::Spell { spell_id, .. } => Some(spell_id.clone()),
-        Targeting::None => None,
-    };
     if let (Some(maneuver), Some(target)) = (hotbar.aiming, hostile) {
         // A hotbar maneuver is waiting for its target.
         hotbar.aiming = None;
@@ -220,14 +348,61 @@ pub(super) fn combat_input(
             maneuver,
             target_uid: Some(target),
         });
-    } else if let Some(command) = click_command(hostile, ground, spell.as_ref()) {
-        *targeting = Targeting::None;
-        let is_cast = matches!(command, CombatCommand::CastSpell { .. });
-        // Metamagic switched on at the hotbar applies to this cast only.
-        send(with_metamagic(command, &hotbar.metamagic));
-        if is_cast {
-            hotbar.metamagic.clear();
-        }
+    } else if let Some(command) = click_command(hostile, ground, None) {
+        send(command);
+    }
+}
+
+/// Casts an aimed spell when a combatant card on the initiative ribbon is clicked.
+pub(super) fn combat_ui_target_clicks(
+    mut ribbon: MessageReader<RibbonPressed>,
+    view: Res<CombatView>,
+    mut targeting: ResMut<Targeting>,
+    mut hotbar: ResMut<HotbarState>,
+    mut out: MessageWriter<SimCommand>,
+) {
+    if !view.is_party_turn() {
+        ribbon.clear();
+        return;
+    }
+    let Some(caster) = view.current else {
+        ribbon.clear();
+        return;
+    };
+    for &RibbonPressed { uid, is_party } in ribbon.read() {
+        let click = if is_party {
+            SpellClick::Ally(uid)
+        } else {
+            SpellClick::Hostile(uid)
+        };
+        dispatch_spell_click(click, caster, &mut targeting, &mut hotbar, &mut out);
+    }
+}
+
+/// Casts an aimed ally, caster, or party spell when a party portrait is clicked.
+pub(super) fn combat_portrait_target_clicks(
+    mut portraits: MessageReader<PortraitPressed>,
+    view: Res<CombatView>,
+    mut targeting: ResMut<Targeting>,
+    mut hotbar: ResMut<HotbarState>,
+    mut out: MessageWriter<SimCommand>,
+) {
+    if !view.is_party_turn() {
+        portraits.clear();
+        return;
+    }
+    let Some(caster) = view.current else {
+        portraits.clear();
+        return;
+    };
+    for &PortraitPressed(uid) in portraits.read() {
+        dispatch_spell_click(
+            SpellClick::Ally(uid),
+            caster,
+            &mut targeting,
+            &mut hotbar,
+            &mut out,
+        );
     }
 }
 
@@ -256,6 +431,7 @@ pub(super) fn apply_spell_selection(
         if let Some(spell) = session.0.rules().spells.get(&pick.spell_id) {
             *targeting = Targeting::Spell {
                 spell_id: pick.spell_id.clone(),
+                target: spell.target,
                 shape: spell.aoe_shape,
                 range_m: spell.range_m,
             };
@@ -331,5 +507,167 @@ mod tests {
         for (command, expected) in cases {
             assert_eq!(kind(command), expected);
         }
+    }
+
+    #[test]
+    fn test_spell_click_command_filters_targets_by_spell_target_and_aoe() {
+        let (caster, ally, foe) = (EntityUid::new(), EntityUid::new(), EntityUid::new());
+        let ground = Vec3::new(2.0, 0.0, 3.0);
+        let Ok(spell) = ContentId::new("heal_wounds") else {
+            panic!("valid id");
+        };
+        let cases = [
+            // Ally spell accepts allies (including self), rejects monsters and ground.
+            (
+                SpellTarget::Ally,
+                false,
+                SpellClick::Ally(ally),
+                Some(SpellAim::Entity(ally)),
+            ),
+            (
+                SpellTarget::Ally,
+                false,
+                SpellClick::Ally(caster),
+                Some(SpellAim::Entity(caster)),
+            ),
+            (SpellTarget::Ally, false, SpellClick::Hostile(foe), None),
+            (SpellTarget::Ally, false, SpellClick::Ground(ground), None),
+            // Enemy spell accepts monsters, rejects allies and ground.
+            (
+                SpellTarget::Enemy,
+                false,
+                SpellClick::Hostile(foe),
+                Some(SpellAim::Entity(foe)),
+            ),
+            (SpellTarget::Enemy, false, SpellClick::Ally(ally), None),
+            (SpellTarget::Enemy, false, SpellClick::Ground(ground), None),
+            // Caster spell accepts only the caster.
+            (
+                SpellTarget::Caster,
+                false,
+                SpellClick::Ally(caster),
+                Some(SpellAim::Entity(caster)),
+            ),
+            (SpellTarget::Caster, false, SpellClick::Ally(ally), None),
+            // Party spell centers on the caster when clicking any ally or ground.
+            (
+                SpellTarget::Party,
+                false,
+                SpellClick::Ally(ally),
+                Some(SpellAim::Entity(caster)),
+            ),
+            (
+                SpellTarget::Party,
+                false,
+                SpellClick::Ground(ground),
+                Some(SpellAim::Entity(caster)),
+            ),
+            (SpellTarget::Party, false, SpellClick::Hostile(foe), None),
+            // Non-AoE point spell (e.g. leap) accepts only ground.
+            (
+                SpellTarget::Point,
+                false,
+                SpellClick::Ground(ground),
+                Some(SpellAim::Point(WorldPos::from_xyz(2.0, 0.0, 3.0))),
+            ),
+            (SpellTarget::Point, false, SpellClick::Hostile(foe), None),
+            // AoE spell accepts ground, hostile, or ally.
+            (
+                SpellTarget::Point,
+                true,
+                SpellClick::Hostile(foe),
+                Some(SpellAim::Entity(foe)),
+            ),
+            (
+                SpellTarget::Point,
+                true,
+                SpellClick::Ally(ally),
+                Some(SpellAim::Entity(ally)),
+            ),
+            (
+                SpellTarget::Point,
+                true,
+                SpellClick::Ground(ground),
+                Some(SpellAim::Point(WorldPos::from_xyz(2.0, 0.0, 3.0))),
+            ),
+        ];
+        for (target, has_aoe, click, expected_aim) in cases {
+            let actual = spell_click_command(&spell, target, has_aoe, caster, click).map(|c| {
+                let CombatCommand::CastSpell { aim, .. } = c else {
+                    panic!("expected CastSpell");
+                };
+                aim
+            });
+            assert_eq!(actual, expected_aim, "{target:?} aoe={has_aoe} {click:?}");
+        }
+    }
+
+    #[test]
+    fn test_portrait_press_while_aiming_heal_casts_on_ally_instead_of_switching_lead() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        crate::session::ensure_session(&mut app);
+        app.init_resource::<CombatView>()
+            .init_resource::<Targeting>()
+            .init_resource::<HotbarState>()
+            .add_message::<PortraitPressed>()
+            .add_systems(
+                Update,
+                (
+                    crate::hud::portraits::handle_portrait_presses,
+                    combat_portrait_target_clicks
+                        .after(crate::hud::portraits::handle_portrait_presses),
+                ),
+            );
+
+        let (caster, ally) = (EntityUid::new(), EntityUid::new());
+        let Ok(heal) = ContentId::new("heal_wounds") else {
+            panic!("valid id");
+        };
+        {
+            let mut view = app.world_mut().resource_mut::<CombatView>();
+            view.active = true;
+            view.current = Some(caster);
+            view.order = vec![
+                super::super::RibbonEntry {
+                    uid: caster,
+                    name: "Cleric".into(),
+                    initiative: 12,
+                    is_party: true,
+                    out: false,
+                },
+                super::super::RibbonEntry {
+                    uid: ally,
+                    name: "Knight".into(),
+                    initiative: 10,
+                    is_party: true,
+                    out: false,
+                },
+            ];
+        }
+        *app.world_mut().resource_mut::<Targeting>() = Targeting::Spell {
+            spell_id: heal.clone(),
+            target: SpellTarget::Ally,
+            shape: None,
+            range_m: 1.5,
+        };
+        app.world_mut().write_message(PortraitPressed(ally));
+        app.update();
+
+        assert_eq!(*app.world().resource::<Targeting>(), Targeting::None);
+        let sent: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<SimCommand>>()
+            .drain()
+            .map(|m| m.0)
+            .collect();
+        assert_eq!(
+            sent,
+            vec![GameCommand::Combat(CombatCommand::CastSpell {
+                spell_id: heal,
+                aim: SpellAim::Entity(ally),
+                metamagic: Vec::new(),
+            })]
+        );
     }
 }

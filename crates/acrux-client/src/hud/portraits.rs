@@ -7,9 +7,12 @@ use super::{
     ACCENT_COLOR, MUTED_TEXT_COLOR, PANEL_BORDER, SCREEN_MARGIN_PX, TEXT_COLOR, label, panel,
     set_text,
 };
+use crate::combat::{CombatView, Targeting};
 use crate::input::formation::toggle_member_hold;
 use crate::session::{ClientSettings, GameSession, SimCommand, SnapCameraToLead};
 use acrux_domain::formation::PartyFollowMode;
+use acrux_domain::magic::SpellTarget;
+use acrux_domain::tactics::STANDARD_REACH_M;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameCommand;
 use bevy::picking::events::PointerPress;
@@ -23,6 +26,7 @@ const ENTRY_BACKGROUND: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.30, 0.72, 0.34);
 const HP_LOW_COLOR: Color = Color::srgb(0.82, 0.26, 0.20);
 const HELD_BORDER: Color = Color::srgb(0.35, 0.62, 0.95);
+const TARGET_ALLY_BORDER: Color = Color::srgb(0.30, 0.90, 0.42);
 
 /// A portrait was pressed with the primary pointer button.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,10 +131,15 @@ fn on_portrait_press(
 
 /// Turns portrait presses into lead selection and, on double click, a camera
 /// snap. With Shift held, the press toggles that member's hold instead.
+///
+/// While aiming an ally, caster, or party spell on a party turn, portrait
+/// presses are left to combat spell targeting instead of switching the lead.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn handle_portrait_presses(
+pub(crate) fn handle_portrait_presses(
     mut pressed: MessageReader<PortraitPressed>,
     session: Res<GameSession>,
+    combat: Option<Res<CombatView>>,
+    targeting: Option<Res<Targeting>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     settings: Res<ClientSettings>,
     time: Res<Time<Real>>,
@@ -138,6 +147,12 @@ pub(super) fn handle_portrait_presses(
     mut commands: MessageWriter<SimCommand>,
     mut snaps: MessageWriter<SnapCameraToLead>,
 ) {
+    let aiming_ally = combat.as_deref().is_some_and(CombatView::is_party_turn)
+        && targeting.as_deref().is_some_and(Targeting::targets_ally);
+    if aiming_ally {
+        pressed.clear();
+        return;
+    }
     let shift = keys.is_some_and(|k| k.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
     for &PortraitPressed(uid) in pressed.read() {
         if shift {
@@ -247,9 +262,12 @@ pub(super) fn rebuild_portraits(
     }
 }
 
-/// Keeps the lead highlight, hold marks, and hit points current.
+/// Keeps the lead highlight, hold marks, spell target highlights, and hit
+/// points current.
 pub(super) fn update_portraits(
     session: Res<GameSession>,
+    combat: Option<Res<CombatView>>,
+    targeting: Option<Res<Targeting>>,
     mut entries: Query<(&PortraitEntry, &mut BackgroundColor, &mut BorderColor), Without<HpFill>>,
     mut fills: Query<(&HpFill, &mut Node, &mut BackgroundColor)>,
     mut texts: Query<(&HpText, &mut Text)>,
@@ -262,8 +280,52 @@ pub(super) fn update_portraits(
             && uid != party.lead_member_uid()
             && session.0.is_held(uid)
     };
+    let spell_target_in_range = |uid: EntityUid| -> bool {
+        let Some(view) = combat.as_deref().filter(|v| v.is_party_turn()) else {
+            return false;
+        };
+        let Some(caster) = view.current else {
+            return false;
+        };
+        let Some(aim) = targeting.as_deref() else {
+            return false;
+        };
+        if !aim.accepts_party_member(caster, uid) {
+            return false;
+        }
+        let Targeting::Spell {
+            target, range_m, ..
+        } = aim
+        else {
+            return false;
+        };
+        if *target != SpellTarget::Ally {
+            return true;
+        }
+        let reach = if *range_m > 0.0 {
+            *range_m
+        } else {
+            STANDARD_REACH_M
+        };
+        match (
+            session.0.combatant_position(caster),
+            session.0.combatant_position(uid),
+        ) {
+            (Some(from), Some(to)) => from.distance(to) <= reach + 0.5,
+            _ => true,
+        }
+    };
     for (entry, mut background, mut border) in &mut entries {
-        let (fill, edge) = if entry.uid == party.lead_member_uid() {
+        let (fill, edge) = if spell_target_in_range(entry.uid) {
+            (
+                if entry.uid == party.lead_member_uid() {
+                    LEAD_BACKGROUND
+                } else {
+                    ENTRY_BACKGROUND
+                },
+                TARGET_ALLY_BORDER,
+            )
+        } else if entry.uid == party.lead_member_uid() {
             (LEAD_BACKGROUND, ACCENT_COLOR)
         } else if held(entry.uid) {
             (ENTRY_BACKGROUND, HELD_BORDER)
