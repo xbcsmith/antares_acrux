@@ -9,7 +9,8 @@ will result in rejected code.
 
 ## Rule 0: Use the Agent Harness Tools
 
-Use the tools provided by the agent harness
+Use the tools provided by the agent harness. Do not write custom scripts for tasks that can be accomplished with the agent
+tools.
 
 ### Rule 1: File Extensions
 
@@ -58,17 +59,19 @@ prettier --write --parser markdown --prose-wrap always "${FILE}"
 
 Stop immediately and fix if any command fails.
 
-### Rule 5: Documentation is Mandatory
+### Rule 5: No Backward Compatability
+
+NO BACKWARD COMPATABILITY unless specified by user.
+Project is under development with no user base.
+
+### Rule 6: Documentation is Mandatory
 
 - Update `docs/explanation/implementation.md` for every feature or task
 - Add `///` doc comments to every public function, struct, enum, and module
 - Include runnable examples in doc comments (they are compiled by `cargo test`)
 - Never skip documentation because "code is self-documenting"
 
-### Rule 6: Use the Agent Harness Tools
 
-Do not write custom scripts for tasks that can be accomplished with the agent
-tools.
 
 ---
 

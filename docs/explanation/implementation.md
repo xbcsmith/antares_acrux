@@ -1487,3 +1487,37 @@ startup it shows New Game, Load, and Quit and New Game only closes the title.
   - `grass_instanced.wgsl` and `GrassWindUniform` (144 bytes) add linear tint
     conversion, camera distance fade, rolling two-octave wind gusts, world-space
     hue variation, and live party trampling via `sync_grass_interactors`.
+
+## Combat Ally Spell Targeting (Heal, Cure, Buffs)
+
+- **Target-aware spell aiming (`combat.rs`, `combat/input.rs`)**:
+  `Targeting::Spell` now records the spell's `SpellTarget` alongside `shape` and
+  `range_m`, with `Targeting::targets_ally` and
+  `Targeting::accepts_party_member` helpers. `spell_click_command` resolves
+  `SpellClick` (`Ally`, `Hostile`, `Ground`) against `SpellTarget` and AoE
+  flags so `SpellTarget::Ally` spells (such as `Heal Wounds` and `Cure Poison`)
+  accept only party members and ignore clicks on monsters or empty ground,
+  `SpellTarget::Enemy` spells accept only monsters, `SpellTarget::Caster`
+  accepts the caster, and `SpellTarget::Party` centers on the caster.
+- **3D party picking and hover visuals (`input/picking.rs`, `input/hover.rs`)**:
+  `PointerTarget::PartyMember` is returned when `probe_pointer` runs while
+  `Targeting::targets_ally()` is true, testing both `PartyAvatar` meshes and
+  humanoid bounds (`PARTY_AVATAR_HALF_EXTENTS`) while preserving normal
+  click-through during exploration and hostile targeting. Hovering a party
+  member displays the spell name, target name, distance (and out-of-range
+  status), a pointer cursor, and a green outline; red monster attack highlights
+  are suppressed while aiming ally spells.
+- **Portrait strip, initiative ribbon, overlays, and spellbook
+  (`hud/portraits.rs`, `combat/hud.rs`, `combat/overlay.rs`,
+  `screens/state.rs`)**:
+  - Clicking a party portrait on the bottom strip casts the aimed ally, caster,
+    or party spell on that member (`combat_portrait_target_clicks` ordered after
+    `handle_portrait_presses`, which yields instead of switching lead). Valid
+    in-range portraits show a green border.
+  - Initiative ribbon cards carry `RibbonCard` and emit `RibbonPressed`, letting
+    players click party or enemy cards to target spells and highlighting valid
+    cards.
+  - `draw_overlays` rings living in-range party targets in green while aiming
+    ally/caster/party spells; `update_hint` shows the spell's display name and
+    target-specific instructions; `ScreenAction::SelectSpell` closes the
+    spellbook so the battlefield is immediately visible.
