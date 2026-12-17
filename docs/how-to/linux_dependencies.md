@@ -48,19 +48,19 @@ sudo apt-get install -y \
 
 ## Package to crate mapping
 
-| System package       | Crate        | Purpose                        |
-| -------------------- | ------------ | ------------------------------ |
-| `alsa-lib-devel`     | `alsa-sys`   | ALSA audio backend for `rodio` |
-| `libudev-devel`      | `libudev-sys` | Input device enumeration (Bevy) |
-| `vulkan-loader-devel` | `ash`       | Vulkan rendering backend (Bevy) |
-| `libxkbcommon-devel` | `xkbcommon`  | Keyboard layout (Wayland/X11)  |
-| `wayland-devel`      | `wayland-sys` | Wayland windowing              |
-| `libX11-devel`       | `x11`        | X11 windowing                  |
-| `libXcursor-devel`   | `x11-dl`     | X11 cursor support             |
-| `libXrandr-devel`    | `x11-dl`     | X11 display configuration      |
-| `libXi-devel`        | `x11-dl`     | X11 input extension            |
-| `fontconfig-devel`   | `fontconfig` | System font discovery          |
-| `dbus-devel`         | `dbus`       | D-Bus portals for `rfd` dialogs |
+| System package        | Crate         | Purpose                         |
+| --------------------- | ------------- | ------------------------------- |
+| `alsa-lib-devel`      | `alsa-sys`    | ALSA audio backend for `rodio`  |
+| `libudev-devel`       | `libudev-sys` | Input device enumeration (Bevy) |
+| `vulkan-loader-devel` | `ash`         | Vulkan rendering backend (Bevy) |
+| `libxkbcommon-devel`  | `xkbcommon`   | Keyboard layout (Wayland/X11)   |
+| `wayland-devel`       | `wayland-sys` | Wayland windowing               |
+| `libX11-devel`        | `x11`         | X11 windowing                   |
+| `libXcursor-devel`    | `x11-dl`      | X11 cursor support              |
+| `libXrandr-devel`     | `x11-dl`      | X11 display configuration       |
+| `libXi-devel`         | `x11-dl`      | X11 input extension             |
+| `fontconfig-devel`    | `fontconfig`  | System font discovery           |
+| `dbus-devel`          | `dbus`        | D-Bus portals for `rfd` dialogs |
 
 ## Verification
 

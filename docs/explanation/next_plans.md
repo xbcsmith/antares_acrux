@@ -159,14 +159,16 @@ not renamed to the Dungeons and Dragons names.
 
 ## Combat
 
-- **Advance after Character 0 HP (done)** During combat a character during its turn was reduced to 0 hit points, fell, and now I cannot move to the next character to continue the battle
+- **Advance after Character 0 HP (done)** During combat a character during its
+  turn was reduced to 0 hit points, fell, and now I cannot move to the next
+  character to continue the battle
 
 ## Grass
 
 The outdoor meadow in the test campaign currently reads like a washed-out desert
 with stray blades of grass, making passable ground and steep cliffs hard to tell
-apart. We will keep zero new rendering dependencies and upgrade the native
-Bevy 0.20 WESL terrain and grass pipelines:
+apart. We will keep zero new rendering dependencies and upgrade the native Bevy
+0.20 WESL terrain and grass pipelines:
 
 - **Terrain contrast and passability readability (done).** Sharpen biome splat
   scoring so flat meadow, dirt roads, shore sand, and granite cliffs separate
@@ -187,25 +189,25 @@ Bevy 0.20 WESL terrain and grass pipelines:
 
 ## Trees
 
-We will use **Pattern A**: a shared, genre-agnostic, pure-Rust procedural
-object codebase where the engine defines generalized object categories
-(`Tree`, `Shrub`, `Boulder`, `Building`, `Grass`) and each campaign configures
-their traits directly in `models.ron` and `areas/*.ron` (no extra catalog file,
-with optional `.glb` overrides per model entry, zero new rendering
-dependencies, and `data/test_campaign` remaining the single example campaign so
-repo size stays small and we avoid duplicate campaign maintenance):
+We will use **Pattern A**: a shared, genre-agnostic, pure-Rust procedural object
+codebase where the engine defines generalized object categories (`Tree`,
+`Shrub`, `Boulder`, `Building`, `Grass`) and each campaign configures their
+traits directly in `models.ron` and `areas/*.ron` (no extra catalog file, with
+optional `.glb` overrides per model entry, zero new rendering dependencies, and
+`data/test_campaign` remaining the single example campaign so repo size stays
+small and we avoid duplicate campaign maintenance):
 
-- **Generalized procedural specs + `.glb` overrides.** Extend `ModelAssetDef`
-  in `models.ron` with `procedural: Option<ProceduralModelSpec>` using
+- **Generalized procedural specs + `.glb` overrides.** Extend `ModelAssetDef` in
+  `models.ron` with `procedural: Option<ProceduralModelSpec>` using
   setting-neutral geometric traits (so campaigns can author Tolkien fantasy,
   Herbert/Dune, Sci-Fi, Wild West, or Modern Earth without hardcoded genre
   enums), while non-empty `glb_path` always overrides `procedural`. Replace
   `StrongholdKind` with a campaign-authored `ContentId` (deferring stronghold
-  `StaffRole` customization as a follow-up). Build a shared Bevy-free
-  procedural mesh builder (multi-material geometry, UVs, normals, vertex AO,
-  and cached seed-variant pools + LODs) that `acrux-client` renders natively
-  while `headless_app` keeps identical deterministic `ColliderSpec` and
-  `Occluder` components.
+  `StaffRole` customization as a follow-up). Build a shared Bevy-free procedural
+  mesh builder (multi-material geometry, UVs, normals, vertex AO, and cached
+  seed-variant pools + LODs) that `acrux-client` renders natively while
+  `headless_app` keeps identical deterministic `ColliderSpec` and `Occluder`
+  components.
 - **Weighted scatter variants.** Replace `ScatterRule::model_id` in
   `acrux-domain` and `acrux-terrain` with required `variants`
   (`Vec<ScatterVariant>`) plus deterministic per-instance variant indices,
@@ -213,14 +215,14 @@ repo size stays small and we avoid duplicate campaign maintenance):
   rule.
 - **High-craft procedural trees, flora, and grass.** Avoid Antares's primitive
   cone/sphere silhouettes by generating organic tapered spline trunks with root
-  flare, multi-level branching (fork radius conservation), gnarled bare
-  skeletal dead trees, dense clustered leaf cards with radial normal smoothing
-  and interior crown ambient occlusion, procedural bark/leaf shading, and a
-  native Bevy 0.20 WESL foliage wind shader driven by dedicated required
-  `WindConfig`, `GrassConfig` (with selectable `GroundcoverShape` traits), and
-  `TreeConfig` sections sharing `wind_common.wesl` (used by grass, trees, and
-  future flags/cloaks). Convert `test_campaign`'s outdoor meadow scatter props
-  to procedural oak, pine, birch, dead tree, shrub, and boulder models (keeping
+  flare, multi-level branching (fork radius conservation), gnarled bare skeletal
+  dead trees, dense clustered leaf cards with radial normal smoothing and
+  interior crown ambient occlusion, procedural bark/leaf shading, and a native
+  Bevy 0.20 WESL foliage wind shader driven by dedicated required `WindConfig`,
+  `GrassConfig` (with selectable `GroundcoverShape` traits), and `TreeConfig`
+  sections sharing `wind_common.wesl` (used by grass, trees, and future
+  flags/cloaks). Convert `test_campaign`'s outdoor meadow scatter props to
+  procedural oak, pine, birch, dead tree, shrub, and boulder models (keeping
   only minimal `.glb` test fixtures).
 
 ## Buildings
@@ -247,9 +249,11 @@ overrides whenever custom architectural models are preferred:
 ## Bugs
 
 - **Unused `workspace.package` fields (`authors`, `repository`) in `Cargo.toml`
-  (done).** Inherited `authors.workspace = true` and `repository.workspace = true`
-  across all workspace member crates so
+  (done).** Inherited `authors.workspace = true` and
+  `repository.workspace = true` across all workspace member crates so
   `cargo::unused_workspace_package_fields` is resolved without dropping package
   metadata.
 
-- (done) Heal spell does not let you select a character in combat and only lets you select a monster. A player should be able to cast heal in combat and select someone in the party to heal.
+- (done) Heal spell does not let you select a character in combat and only lets
+  you select a monster. A player should be able to cast heal in combat and
+  select someone in the party to heal.
