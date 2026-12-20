@@ -7,6 +7,7 @@ use super::{
     GRASS_INSTANCE_ATTR_OFFSET, GRASS_INSTANCE_STRIDE, GRASS_INSTANCED_SHADER_HANDLE,
     GrassInstanceBatch, GrassWindSettings, GrassWindUniform,
 };
+use crate::wind::WindSettings;
 use bevy::core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey};
 use bevy::ecs::query::ROQueryItem;
 use bevy::ecs::system::SystemParamItem;
@@ -121,6 +122,11 @@ impl SpecializedMeshPipeline for GrassInstancedPipeline {
                     format: VertexFormat::Float32,
                     offset: 32,
                     shader_location: GRASS_INSTANCE_ATTR_OFFSET + 4,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Float32x3,
+                    offset: 36,
+                    shader_location: GRASS_INSTANCE_ATTR_OFFSET + 5,
                 },
             ],
         });
@@ -272,22 +278,26 @@ pub fn prepare_grass_instance_buffers(
     }
 }
 
-/// Updates [`GrassWindBindGroupResource`] from the extracted [`GrassWindSettings`].
+/// Updates [`GrassWindBindGroupResource`] from the extracted [`GrassWindSettings`]
+/// and shared [`WindSettings`].
 pub fn prepare_grass_wind_bind_group(
     mut wind_bg: ResMut<GrassWindBindGroupResource>,
     pipeline: Option<Res<GrassInstancedPipeline>>,
     pipeline_cache: Res<PipelineCache>,
-    wind_settings: Option<Res<GrassWindSettings>>,
+    grass_wind_settings: Option<Res<GrassWindSettings>>,
+    wind_settings: Option<Res<WindSettings>>,
     render_device: Res<RenderDevice>,
 ) {
     let Some(pipeline) = pipeline else {
         return;
     };
 
-    let uniform = wind_settings
+    let default_wind = WindSettings::default();
+    let wind = wind_settings.as_deref().unwrap_or(&default_wind);
+    let uniform = grass_wind_settings
         .as_deref()
-        .map(GrassWindSettings::to_uniform)
-        .unwrap_or_default();
+        .map(|g| g.to_uniform(wind))
+        .unwrap_or_else(|| GrassWindSettings::default().to_uniform(wind));
 
     let wind_buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("acrux_grass_wind_uniform_buffer"),

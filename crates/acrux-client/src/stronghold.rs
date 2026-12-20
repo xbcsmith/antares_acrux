@@ -10,10 +10,9 @@
 
 use crate::actors::AuthoredIdle;
 use crate::area_loader::{ActiveCampaign, AreaEntity, spawn_area_actor};
-use crate::gltf_avatar::{
-    GlbHandleCache, ModelDatabaseResource, attach_glb_model, collider_from_spec, spec_half_extents,
-};
+use crate::gltf_avatar::{ModelDatabaseResource, collider_from_spec, spec_half_extents};
 use crate::party::{PartySpawnState, spawn_avatar};
+use crate::procedural_models::{ModelVisualParams, attach_model_visual, stable_variant_seed};
 use crate::session::{
     AcruxSet, GameSession, InteractableEntity, Occluder, PartyAvatar, SimEvent, ensure_session,
 };
@@ -25,6 +24,7 @@ use acrux_domain::stronghold::BuildingSlot;
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
 use acrux_protocol::stronghold::{SiegeSpawn, StrongholdEvent};
+use acrux_terrain::ProcLod;
 use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,8 +50,7 @@ fn spawn_building(
     slot: &BuildingSlot,
     tier: u32,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) {
     let model_id = slot.model_at(tier).clone();
     let model = model_db.0.get(&model_id);
@@ -82,10 +81,8 @@ fn spawn_building(
         building.insert(Occluder { half_extents });
     }
     let root = building.id();
-    if let Some(server) = asset_server {
-        let scene = glb_cache.load_scene(server, &model.glb_path, model.scene_index);
-        attach_glb_model(commands, root, model, scene);
-    }
+    let variant_seed = stable_variant_seed(slot.id.as_str(), u64::from(tier));
+    attach_model_visual(commands, root, model, variant_seed, ProcLod::Lod0, visuals);
 }
 
 /// Keeps one building per slot in the hub area at the simulation's tier.
@@ -95,8 +92,7 @@ fn sync_buildings(
     campaign: Option<Res<ActiveCampaign>>,
     session: Res<GameSession>,
     model_db: Res<ModelDatabaseResource>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut visuals: ModelVisualParams,
     standing: Query<(Entity, &StrongholdBuilding)>,
 ) {
     let Some(campaign) = campaign else {
@@ -123,8 +119,7 @@ fn sync_buildings(
             slot,
             tier,
             &model_db,
-            asset_server.as_deref(),
-            &mut glb_cache,
+            &mut visuals,
         );
     }
 }
@@ -138,8 +133,7 @@ fn sync_siege_visuals(
     campaign: Option<Res<ActiveCampaign>>,
     terrain: Res<ActiveTerrainState>,
     model_db: Res<ModelDatabaseResource>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut visuals: ModelVisualParams,
     attackers: Query<Entity, With<SiegeAttackerVisual>>,
 ) {
     let mut arriving: Vec<SiegeSpawn> = Vec::new();
@@ -196,8 +190,7 @@ fn sync_siege_visuals(
             &actor,
             &terrain,
             &model_db,
-            asset_server.as_deref(),
-            &mut glb_cache,
+            &mut visuals,
         );
         let half_extents = model_db
             .0
@@ -226,8 +219,7 @@ fn sync_roster(
     spawned: Res<PartySpawnState>,
     session: Res<GameSession>,
     model_db: Res<ModelDatabaseResource>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut visuals: ModelVisualParams,
     mut avatars: Query<(Entity, &mut PartyAvatar)>,
 ) {
     let (Some(campaign), Some(party)) = (campaign, session.0.party()) else {
@@ -260,8 +252,7 @@ fn sync_roster(
                 slot,
                 member,
                 &model_db,
-                asset_server.as_deref(),
-                &mut glb_cache,
+                &mut visuals,
             );
         }
     }

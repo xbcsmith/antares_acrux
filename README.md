@@ -15,11 +15,14 @@ scripting, and a visual Campaign Builder SDK.
   budgets (`1.5 m = 5 ft`), Action / Bonus Action / Reaction economy,
   Opportunity Attacks, 3D Line-of-Sight raycasts, feats, maneuvers, metamagic,
   ally/hostile/AoE spell targeting, and searchable defeated bodies.
-- **Procedural outdoor terrain and WFC dungeons**: Deterministic chunked
-  heightmap terrain with triplanar PBR WESL splatmaps, GPU-instanced
-  wind-swaying grass with party trampling, day/night sky cycles, authorial
-  terrain stamps (flattened pads, roads, water), and 3D Wave Function Collapse
-  (WFC) `.glb` dungeons.
+- **Procedural worlds, objects, and WFC dungeons**: Deterministic chunked
+  heightmap terrain with triplanar PBR WESL splatmaps, multi-layer GPU-instanced
+  wind-swaying grass with party trampling, genre-agnostic procedural trees,
+  shrubs, boulders, buildings, and articulated characters/monsters (`Biped`,
+  `MultiLegged`, `Serpentine`, `Amorphous`) sharing `wind_common.wesl` with
+  per-model `.glb` overrides, day/night sky cycles, authorial terrain stamps
+  (flattened pads, roads, water), and 3D Wave Function Collapse (WFC) `.glb`
+  dungeons.
 - **3D NavMesh pathfinding and ambient AI**: Tiled Recast NavMesh baking from
   Avian3D colliders, `landmass` crowd steering, companion formation following,
   and wandering/patrolling NPCs and monsters with sight and hearing perception.

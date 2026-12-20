@@ -89,7 +89,7 @@ fn test_build_rigged_avatar_glb_has_skeleton_sockets_and_all_animations() {
 }
 
 #[test]
-fn test_write_test_campaign_glbs_writes_33_valid_files() {
+fn test_write_test_campaign_glbs_writes_11_valid_files() {
     let Ok(tmp) = TempDir::new() else {
         panic!("failed to create temp dir");
     };
@@ -97,12 +97,12 @@ fn test_write_test_campaign_glbs_writes_33_valid_files() {
     let Ok(paths) = write_test_campaign_glbs(tmp.path()) else {
         panic!("write_test_campaign_glbs failed");
     };
-    assert_eq!(paths.len(), 33);
+    assert_eq!(paths.len(), 11);
     let rigged = paths
         .iter()
         .filter(|path| gltf::Gltf::open(path).is_ok_and(|doc| doc.skins().count() == 1))
         .count();
-    assert_eq!(rigged, 10, "6 party, 2 NPC, and 2 monster rigs");
+    assert_eq!(rigged, 1, "only hero_knight retains a rigged .glb override");
 
     for path in paths {
         assert!(path.is_file(), "expected file at {}", path.display());

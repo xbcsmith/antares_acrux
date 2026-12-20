@@ -7,6 +7,7 @@
 use crate::ai::AiProfile;
 use crate::interaction::{ActorKind, InteractableDef};
 use crate::models::AnimationAction;
+use crate::procedural::GroundcoverShape;
 use crate::types::{ContentId, WorldPos};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -81,6 +82,10 @@ pub struct TerrainNoiseConfig {
     /// Domain warp strength in meters (`0.0` disables warping).
     #[serde(default)]
     pub domain_warp_strength: f32,
+    /// Smooth-stepped terrace quantization count (`0.0` disables terracing; `0.0..=24.0`).
+    pub terrace_steps: f32,
+    /// Slope angle in degrees where cliff/rock splat transition begins (`10.0..=85.0`).
+    pub cliff_slope_deg: f32,
 }
 
 impl Default for TerrainNoiseConfig {
@@ -95,6 +100,8 @@ impl Default for TerrainNoiseConfig {
             moisture_frequency: 0.008,
             temperature_frequency: 0.006,
             domain_warp_strength: 4.0,
+            terrace_steps: 0.0,
+            cliff_slope_deg: 36.0,
         }
     }
 }
@@ -180,13 +187,22 @@ pub enum TerrainStamp {
     },
 }
 
-/// Deterministic Poisson-disc biome scatter rule emitting `.glb` prop placements.
+/// Weighted model candidate within a [`ScatterRule`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScatterVariant {
+    /// Model identifier in `models.ron` to spawn.
+    pub model_id: ContentId,
+    /// Relative positive selection weight among variants in the same rule.
+    pub weight: f32,
+}
+
+/// Deterministic Poisson-disc biome scatter rule emitting prop placements.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScatterRule {
     /// Unique rule identifier within the area.
     pub id: ContentId,
-    /// Model identifier in `models.ron` to spawn.
-    pub model_id: ContentId,
+    /// Weighted candidate models selected deterministically per scatter instance.
+    pub variants: Vec<ScatterVariant>,
     /// Minimum center-to-center spacing in meters.
     pub min_spacing_m: f32,
     /// Probability in `[0.0, 1.0]` of accepting a valid Poisson candidate.
@@ -211,45 +227,206 @@ pub struct ScatterRule {
     pub seed_salt: u64,
 }
 
-/// Configuration for GPU-instanced wind-swaying grass blades in outdoor zones.
+/// Shared area wind parameters driving grass, trees, shrubs, and actor cloth shaders.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindConfig {
+    /// Enables or disables wind motion and clock accumulation for this area.
+    pub enabled: bool,
+    /// Horizontal XZ wind direction vector (non-zero when enabled).
+    pub direction: [f32; 2],
+    /// Base displacement strength (`0.0..=2.0`).
+    pub strength: f32,
+    /// Wave oscillation speed multiplier (`0.0..=10.0`).
+    pub speed: f32,
+    /// Traveling gust wave intensity (`0.0..=2.0`).
+    pub gust_strength: f32,
+    /// Traveling gust spatial frequency (`0.01..=5.0`).
+    pub gust_frequency: f32,
+    /// High-frequency curl/turbulence intensity (`0.0..=2.0`).
+    pub turbulence: f32,
+}
+
+impl Default for WindConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            direction: [0.80, 0.60],
+            strength: 0.18,
+            speed: 1.80,
+            gust_strength: 0.35,
+            gust_frequency: 0.24,
+            turbulence: 0.30,
+        }
+    }
+}
+
+/// Single GPU-instanced groundcover layer within [`GrassConfig`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrassLayerConfig {
+    /// Unique layer slug within the area.
+    pub id: ContentId,
+    /// Blade or frond geometry shape.
+    pub shape: GroundcoverShape,
+    /// Target patches generated per active terrain chunk (`0..=20_000`).
+    pub blades_per_chunk: u32,
+    /// Blades packed into each patch mesh (`1..=64`).
+    pub blades_per_patch: u32,
+    /// Horizontal patch radius in meters (`0.05..=2.0`).
+    pub patch_radius_m: f32,
+    /// Base blade height in meters (`0.05..=4.0`).
+    pub blade_height: f32,
+    /// Base blade width in meters (`0.005..=1.0`).
+    pub blade_width: f32,
+    /// Forward curvature arch factor (`0.0..=1.5`).
+    pub blade_arch: f32,
+    /// Tip width taper ratio (`0.0..=1.0`).
+    pub tip_taper: f32,
+    /// Overall layer RGBA tint multiplier (`0.0..=1.0`).
+    pub tint_color: [f32; 4],
+    /// Root RGBA color at `uv.y == 0` (`0.0..=1.0`).
+    pub root_color: [f32; 4],
+    /// Tip RGBA color at `uv.y == 1` (`0.0..=1.0`).
+    pub tip_color: [f32; 4],
+    /// Linear HDR emissive RGBA color (`>= 0.0`).
+    pub emissive_color: [f32; 4],
+    /// Bottom-35% root blend weight toward underlying terrain albedo (`0.0..=1.0`).
+    pub ground_color_blend: f32,
+    /// Wind resistance stiffness divisor (`0.1..=3.0`).
+    pub wind_stiffness: f32,
+    /// Minimum elevation in meters where this layer grows.
+    pub min_elevation: f32,
+    /// Maximum elevation in meters where this layer grows.
+    pub max_elevation: f32,
+    /// Maximum terrain slope in degrees where this layer grows (`0.0..=90.0`).
+    pub max_slope_deg: f32,
+    /// Inclusive biome moisture range `(min, max)` within `[0.0, 1.0]`.
+    pub moisture_range: (f32, f32),
+}
+
+impl Default for GrassLayerConfig {
+    fn default() -> Self {
+        Self {
+            id: ContentId::new("meadow_turf").unwrap_or_else(|_| unreachable!("valid slug")),
+            shape: GroundcoverShape::CurvedBlade,
+            blades_per_chunk: 2400,
+            blades_per_patch: 15,
+            patch_radius_m: 0.34,
+            blade_height: 0.38,
+            blade_width: 0.045,
+            blade_arch: 0.30,
+            tip_taper: 0.12,
+            tint_color: [0.27, 0.48, 0.18, 1.0],
+            root_color: [0.10, 0.20, 0.08, 1.0],
+            tip_color: [0.42, 0.64, 0.24, 1.0],
+            emissive_color: [0.0, 0.0, 0.0, 0.0],
+            ground_color_blend: 0.75,
+            wind_stiffness: 1.0,
+            min_elevation: 0.7,
+            max_elevation: 18.0,
+            max_slope_deg: 34.0,
+            moisture_range: (0.0, 1.0),
+        }
+    }
+}
+
+/// Configuration for multi-layer GPU-instanced groundcover in outdoor zones.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GrassConfig {
     /// Enables or disables GPU grass rendering for this area.
-    #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Target blade count generated per active terrain chunk.
-    pub blades_per_chunk: u32,
-    /// Base blade height in meters.
-    pub blade_height: f32,
-    /// Base blade width in meters.
-    pub blade_width: f32,
-    /// Wind displacement strength in meters.
-    pub wind_strength: f32,
-    /// Wind oscillation speed multiplier.
-    pub wind_speed: f32,
-    /// Base grass tint color `[r, g, b, a]`.
-    pub tint_color: [f32; 4],
-    /// Minimum elevation in meters where grass grows.
-    pub min_elevation: f32,
-    /// Maximum elevation in meters where grass grows.
-    pub max_elevation: f32,
-    /// Maximum terrain slope in degrees where grass grows.
-    pub max_slope_deg: f32,
+    /// Ordered groundcover layers (non-empty when enabled; unique `id` values).
+    pub layers: Vec<GrassLayerConfig>,
 }
 
 impl Default for GrassConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            blades_per_chunk: 512,
-            blade_height: 0.45,
-            blade_width: 0.06,
-            wind_strength: 0.14,
-            wind_speed: 1.8,
-            tint_color: [0.24, 0.48, 0.18, 1.0],
-            min_elevation: 0.2,
-            max_elevation: 18.0,
-            max_slope_deg: 32.0,
+            layers: vec![GrassLayerConfig::default()],
+        }
+    }
+}
+
+/// Area-level shading, wind, shadow, and LOD settings for procedural trees and shrubs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TreeConfig {
+    /// Enables or disables procedural tree and shrub spawning for this area.
+    pub enabled: bool,
+    /// Multiplier for low-frequency trunk and limb wind bend (`0.0..=3.0`).
+    pub trunk_sway_scale: f32,
+    /// Multiplier for high-frequency leaf card flutter (`0.0..=3.0`).
+    pub leaf_flutter_scale: f32,
+    /// Area canopy RGBA tint multiplier (`0.0..=1.0`).
+    pub canopy_tint: [f32; 4],
+    /// Backlit foliage subsurface sun translucency (`0.0..=1.0`).
+    pub sun_translucency: f32,
+    /// Interior crown ambient occlusion strength (`0.0..=1.0`).
+    pub crown_ao_strength: f32,
+    /// Chebyshev chunk distance at or beyond which `Lod1` is used (`1..=8`).
+    pub lod1_distance_chunks: u32,
+    /// Whether procedural trees cast shadows.
+    pub cast_shadows: bool,
+    /// Alpha-cutout threshold for leaf card materials (`0.05..=0.95`).
+    pub alpha_cutoff: f32,
+}
+
+impl Default for TreeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            trunk_sway_scale: 1.0,
+            leaf_flutter_scale: 1.0,
+            canopy_tint: [1.0, 1.0, 1.0, 1.0],
+            sun_translucency: 0.35,
+            crown_ao_strength: 0.65,
+            lod1_distance_chunks: 2,
+            cast_shadows: true,
+            alpha_cutoff: 0.45,
+        }
+    }
+}
+
+/// Area-level weathering, tint, overgrowth, and LOD settings for procedural buildings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildingConfig {
+    /// Enables or disables procedural building spawning for this area.
+    pub enabled: bool,
+    /// Area wall RGBA tint multiplier (`0.0..=1.0`).
+    pub wall_tint: [f32; 4],
+    /// Area roof RGBA tint multiplier (`0.0..=1.0`).
+    pub roof_tint: [f32; 4],
+    /// World-space surface weathering/grime blend strength (`0.0..=1.0`).
+    pub weathering: f32,
+    /// Lower-wall moss/sand/grime weathering RGBA color (`0.0..=1.0`).
+    pub ground_weathering_color: [f32; 4],
+    /// Height above ground over which ground weathering fades out (`0.0..=4.0`).
+    pub ground_weathering_height_m: f32,
+    /// Snow accumulation blend on upward-facing surfaces (`0.0..=1.0`).
+    pub snow_coverage: f32,
+    /// Perimeter grass height boost factor around building foundations (`0.0..=2.0`).
+    pub foundation_overgrowth: f32,
+    /// Emissive intensity multiplier for lit window glazing (`0.0..=10.0`).
+    pub window_glow_intensity: f32,
+    /// Chebyshev chunk distance at or beyond which `Lod1` is used (`1..=8`).
+    pub lod1_distance_chunks: u32,
+    /// Whether procedural buildings cast shadows.
+    pub cast_shadows: bool,
+}
+
+impl Default for BuildingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            wall_tint: [1.0, 1.0, 1.0, 1.0],
+            roof_tint: [1.0, 1.0, 1.0, 1.0],
+            weathering: 0.25,
+            ground_weathering_color: [0.22, 0.36, 0.16, 1.0],
+            ground_weathering_height_m: 0.85,
+            snow_coverage: 0.0,
+            foundation_overgrowth: 1.0,
+            window_glow_intensity: 1.5,
+            lod1_distance_chunks: 2,
+            cast_shadows: true,
         }
     }
 }
@@ -310,11 +487,15 @@ pub struct OutdoorGeneratorConfig {
     /// Authorial non-destructive height/road/water stamps.
     #[serde(default)]
     pub stamps: Vec<TerrainStamp>,
-    /// GPU-instanced wind grass configuration.
-    #[serde(default)]
+    /// Shared wind field configuration for grass, trees, shrubs, and actor cloth.
+    pub wind: WindConfig,
+    /// Multi-layer GPU-instanced groundcover configuration.
     pub grass: GrassConfig,
+    /// Procedural tree and shrub shading/LOD configuration.
+    pub trees: TreeConfig,
+    /// Procedural building weathering/overgrowth/LOD configuration.
+    pub buildings: BuildingConfig,
     /// Day/night sky and celestial configuration.
-    #[serde(default)]
     pub sky: SkyConfig,
 }
 
@@ -400,6 +581,8 @@ pub struct DungeonWfcConfig {
 }
 
 /// Procedural environment generator mode for an area.
+// Stored once per area definition; keep unboxed to avoid unnecessary indirection.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AreaGenerator {
     /// Chunked 3D outdoor heightmap terrain with stamps, splatmap, scatter, and grass.
@@ -627,6 +810,86 @@ impl AreaDefinition {
     ///     is_outdoor: true,
     ///     generator: Outdoor((
     ///         seed: 12345,
+    ///         noise: (
+    ///             octaves: 5,
+    ///             frequency: 0.015,
+    ///             lacunarity: 2.0,
+    ///             persistence: 0.5,
+    ///             amplitude: 14.0,
+    ///             base_elevation: 2.0,
+    ///             moisture_frequency: 0.008,
+    ///             temperature_frequency: 0.006,
+    ///             domain_warp_strength: 4.0,
+    ///             terrace_steps: 0.0,
+    ///             cliff_slope_deg: 36.0,
+    ///         ),
+    ///         wind: (
+    ///             enabled: true,
+    ///             direction: (0.8, 0.6),
+    ///             strength: 0.18,
+    ///             speed: 1.8,
+    ///             gust_strength: 0.35,
+    ///             gust_frequency: 0.24,
+    ///             turbulence: 0.30,
+    ///         ),
+    ///         grass: (
+    ///             enabled: true,
+    ///             layers: [
+    ///                 (
+    ///                     id: "meadow_turf",
+    ///                     shape: CurvedBlade,
+    ///                     blades_per_chunk: 2400,
+    ///                     blades_per_patch: 15,
+    ///                     patch_radius_m: 0.34,
+    ///                     blade_height: 0.38,
+    ///                     blade_width: 0.045,
+    ///                     blade_arch: 0.30,
+    ///                     tip_taper: 0.12,
+    ///                     tint_color: (0.27, 0.48, 0.18, 1.0),
+    ///                     root_color: (0.10, 0.20, 0.08, 1.0),
+    ///                     tip_color: (0.42, 0.64, 0.24, 1.0),
+    ///                     emissive_color: (0.0, 0.0, 0.0, 0.0),
+    ///                     ground_color_blend: 0.75,
+    ///                     wind_stiffness: 1.0,
+    ///                     min_elevation: 0.7,
+    ///                     max_elevation: 18.0,
+    ///                     max_slope_deg: 34.0,
+    ///                     moisture_range: (0.0, 1.0),
+    ///                 ),
+    ///             ],
+    ///         ),
+    ///         trees: (
+    ///             enabled: true,
+    ///             trunk_sway_scale: 1.0,
+    ///             leaf_flutter_scale: 1.0,
+    ///             canopy_tint: (1.0, 1.0, 1.0, 1.0),
+    ///             sun_translucency: 0.35,
+    ///             crown_ao_strength: 0.65,
+    ///             lod1_distance_chunks: 2,
+    ///             cast_shadows: true,
+    ///             alpha_cutoff: 0.45,
+    ///         ),
+    ///         buildings: (
+    ///             enabled: true,
+    ///             wall_tint: (1.0, 1.0, 1.0, 1.0),
+    ///             roof_tint: (1.0, 1.0, 1.0, 1.0),
+    ///             weathering: 0.25,
+    ///             ground_weathering_color: (0.22, 0.36, 0.16, 1.0),
+    ///             ground_weathering_height_m: 0.85,
+    ///             snow_coverage: 0.0,
+    ///             foundation_overgrowth: 1.0,
+    ///             window_glow_intensity: 1.5,
+    ///             lod1_distance_chunks: 2,
+    ///             cast_shadows: true,
+    ///         ),
+    ///         sky: (
+    ///             day_sky_color: (0.42, 0.68, 0.94, 1.0),
+    ///             dusk_dawn_sky_color: (0.85, 0.46, 0.30, 1.0),
+    ///             night_sky_color: (0.03, 0.05, 0.12, 1.0),
+    ///             sun_count: 1,
+    ///             star_density: 0.7,
+    ///             cloud_coverage: 0.4,
+    ///         ),
     ///     )),
     /// )"#;
     /// let area = AreaDefinition::load_from_str(ron_src).expect("valid area RON");
@@ -656,30 +919,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_area_definition_outdoor_ron_roundtrip() {
-        let ron_src = r#"(
-            id: "test_outdoor",
-            name: "Test Outdoor",
-            is_outdoor: true,
-            generator: Outdoor((
-                seed: 99,
-                stamps: [
-                    FlattenCircle(center: (0.0, 0.0), radius: 6.0, falloff: 3.0, target_elevation: 2.0),
-                    RoadSpline(
-                        control_points: [(0.0, 2.0, -10.0), (0.0, 2.0, 10.0)],
-                        width: 3.0,
-                        shoulder_width: 1.5,
-                        conform_terrain: false,
-                    ),
-                    WaterLevel(elevation: -1.0, bounds: None),
-                ],
-            )),
-        )"#;
-        let area = AreaDefinition::load_from_str(ron_src);
-        assert!(area.is_ok());
-        if let Ok(area) = area {
-            assert_eq!(area.id.as_str(), "test_outdoor");
-            assert!(matches!(area.generator, AreaGenerator::Outdoor(_)));
+    fn test_outdoor_generator_config_requires_explicit_sections_and_roundtrips() {
+        let base_outdoor = OutdoorGeneratorConfig {
+            seed: 99,
+            chunk_size_m: DEFAULT_CHUNK_SIZE_M,
+            vertex_resolution: DEFAULT_VERTEX_RESOLUTION,
+            stream_radius_chunks: DEFAULT_STREAM_RADIUS_CHUNKS,
+            noise: TerrainNoiseConfig::default(),
+            biome_splat_layers: Vec::new(),
+            scatter_tables: Vec::new(),
+            stamps: vec![
+                TerrainStamp::FlattenCircle {
+                    center: [0.0, 0.0],
+                    radius: 6.0,
+                    falloff: 3.0,
+                    target_elevation: 2.0,
+                },
+                TerrainStamp::RoadSpline {
+                    control_points: vec![[0.0, 2.0, -10.0], [0.0, 2.0, 10.0]],
+                    width: 3.0,
+                    shoulder_width: 1.5,
+                    conform_terrain: false,
+                },
+                TerrainStamp::WaterLevel {
+                    elevation: -1.0,
+                    bounds: None,
+                },
+            ],
+            wind: WindConfig::default(),
+            grass: GrassConfig::default(),
+            trees: TreeConfig::default(),
+            buildings: BuildingConfig::default(),
+            sky: SkyConfig::default(),
+        };
+
+        let Ok(encoded) = ron::to_string(&base_outdoor) else {
+            panic!("failed to encode OutdoorGeneratorConfig");
+        };
+        let Ok(decoded) = ron::from_str::<OutdoorGeneratorConfig>(&encoded) else {
+            panic!("failed to decode OutdoorGeneratorConfig");
+        };
+        assert_eq!(decoded, base_outdoor);
+
+        let missing_cases = [
+            (
+                "missing_wind",
+                r#"(seed: 1, grass: (enabled: false, layers: []), trees: (enabled: true, trunk_sway_scale: 1.0, leaf_flutter_scale: 1.0, canopy_tint: (1.0,1.0,1.0,1.0), sun_translucency: 0.35, crown_ao_strength: 0.65, lod1_distance_chunks: 2, cast_shadows: true, alpha_cutoff: 0.45), buildings: (enabled: true, wall_tint: (1.0,1.0,1.0,1.0), roof_tint: (1.0,1.0,1.0,1.0), weathering: 0.25, ground_weathering_color: (0.2,0.3,0.1,1.0), ground_weathering_height_m: 0.85, snow_coverage: 0.0, foundation_overgrowth: 1.0, window_glow_intensity: 1.5, lod1_distance_chunks: 2, cast_shadows: true), sky: (day_sky_color: (0.4,0.6,0.9,1.0), dusk_dawn_sky_color: (0.8,0.4,0.3,1.0), night_sky_color: (0.03,0.05,0.12,1.0), sun_count: 1, star_density: 0.7, cloud_coverage: 0.4))"#,
+            ),
+            (
+                "missing_grass",
+                r#"(seed: 1, wind: (enabled: true, direction: (0.8,0.6), strength: 0.18, speed: 1.8, gust_strength: 0.35, gust_frequency: 0.24, turbulence: 0.30), trees: (enabled: true, trunk_sway_scale: 1.0, leaf_flutter_scale: 1.0, canopy_tint: (1.0,1.0,1.0,1.0), sun_translucency: 0.35, crown_ao_strength: 0.65, lod1_distance_chunks: 2, cast_shadows: true, alpha_cutoff: 0.45), buildings: (enabled: true, wall_tint: (1.0,1.0,1.0,1.0), roof_tint: (1.0,1.0,1.0,1.0), weathering: 0.25, ground_weathering_color: (0.2,0.3,0.1,1.0), ground_weathering_height_m: 0.85, snow_coverage: 0.0, foundation_overgrowth: 1.0, window_glow_intensity: 1.5, lod1_distance_chunks: 2, cast_shadows: true), sky: (day_sky_color: (0.4,0.6,0.9,1.0), dusk_dawn_sky_color: (0.8,0.4,0.3,1.0), night_sky_color: (0.03,0.05,0.12,1.0), sun_count: 1, star_density: 0.7, cloud_coverage: 0.4))"#,
+            ),
+            (
+                "missing_trees",
+                r#"(seed: 1, wind: (enabled: true, direction: (0.8,0.6), strength: 0.18, speed: 1.8, gust_strength: 0.35, gust_frequency: 0.24, turbulence: 0.30), grass: (enabled: false, layers: []), buildings: (enabled: true, wall_tint: (1.0,1.0,1.0,1.0), roof_tint: (1.0,1.0,1.0,1.0), weathering: 0.25, ground_weathering_color: (0.2,0.3,0.1,1.0), ground_weathering_height_m: 0.85, snow_coverage: 0.0, foundation_overgrowth: 1.0, window_glow_intensity: 1.5, lod1_distance_chunks: 2, cast_shadows: true), sky: (day_sky_color: (0.4,0.6,0.9,1.0), dusk_dawn_sky_color: (0.8,0.4,0.3,1.0), night_sky_color: (0.03,0.05,0.12,1.0), sun_count: 1, star_density: 0.7, cloud_coverage: 0.4))"#,
+            ),
+            (
+                "missing_buildings",
+                r#"(seed: 1, wind: (enabled: true, direction: (0.8,0.6), strength: 0.18, speed: 1.8, gust_strength: 0.35, gust_frequency: 0.24, turbulence: 0.30), grass: (enabled: false, layers: []), trees: (enabled: true, trunk_sway_scale: 1.0, leaf_flutter_scale: 1.0, canopy_tint: (1.0,1.0,1.0,1.0), sun_translucency: 0.35, crown_ao_strength: 0.65, lod1_distance_chunks: 2, cast_shadows: true, alpha_cutoff: 0.45), sky: (day_sky_color: (0.4,0.6,0.9,1.0), dusk_dawn_sky_color: (0.8,0.4,0.3,1.0), night_sky_color: (0.03,0.05,0.12,1.0), sun_count: 1, star_density: 0.7, cloud_coverage: 0.4))"#,
+            ),
+            (
+                "missing_sky",
+                r#"(seed: 1, wind: (enabled: true, direction: (0.8,0.6), strength: 0.18, speed: 1.8, gust_strength: 0.35, gust_frequency: 0.24, turbulence: 0.30), grass: (enabled: false, layers: []), trees: (enabled: true, trunk_sway_scale: 1.0, leaf_flutter_scale: 1.0, canopy_tint: (1.0,1.0,1.0,1.0), sun_translucency: 0.35, crown_ao_strength: 0.65, lod1_distance_chunks: 2, cast_shadows: true, alpha_cutoff: 0.45), buildings: (enabled: true, wall_tint: (1.0,1.0,1.0,1.0), roof_tint: (1.0,1.0,1.0,1.0), weathering: 0.25, ground_weathering_color: (0.2,0.3,0.1,1.0), ground_weathering_height_m: 0.85, snow_coverage: 0.0, foundation_overgrowth: 1.0, window_glow_intensity: 1.5, lod1_distance_chunks: 2, cast_shadows: true))"#,
+            ),
+        ];
+        for (label, ron_src) in missing_cases {
+            assert!(
+                ron::from_str::<OutdoorGeneratorConfig>(ron_src).is_err(),
+                "expected missing section error for {label}"
+            );
         }
     }
 

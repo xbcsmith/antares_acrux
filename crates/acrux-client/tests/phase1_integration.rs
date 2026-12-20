@@ -334,6 +334,7 @@ fn test_campaign_outdoor_and_wfc_byte_identical_determinism() {
     assert!(!scatter_a.is_empty());
     for (sa, sb) in scatter_a.iter().zip(scatter_b.iter()) {
         assert_eq!(sa.model_id, sb.model_id);
+        assert_eq!(sa.variant_seed, sb.variant_seed);
         assert_eq!(sa.position[0].to_bits(), sb.position[0].to_bits());
         assert_eq!(sa.position[1].to_bits(), sb.position[1].to_bits());
         assert_eq!(sa.position[2].to_bits(), sb.position[2].to_bits());

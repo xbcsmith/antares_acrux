@@ -179,7 +179,7 @@ pub fn companion_rating(character: &Character, role: StaffRole, rule: &ModifierR
 /// use acrux_domain::stronghold::{StrongholdDefinition, StrongholdState};
 ///
 /// let keep = StrongholdDefinition::from_ron(
-///     r#"(id: "keep", name: "Keep", hub_area: "meadow", starting_treasury: 75)"#,
+///     r#"(id: "keep", name: "Keep", kind: "keep", hub_area: "meadow", starting_treasury: 75)"#,
 /// )
 /// .expect("valid RON");
 /// let state = StrongholdState::found(&keep, 1);
@@ -536,7 +536,7 @@ mod tests {
 
     fn keep() -> Option<StrongholdDefinition> {
         StrongholdDefinition::from_ron(
-            r#"(id: "k", name: "K", hub_area: "a",
+            r#"(id: "k", name: "K", kind: "keep", hub_area: "a",
                 starting_treasury: 100,
                 starting_resources: {"timber": 5},
                 base_stats: (economy: 2),

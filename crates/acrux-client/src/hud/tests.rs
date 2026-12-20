@@ -14,7 +14,9 @@ use crate::session::{
     UiPointerState,
 };
 use crate::terrain_render::ActiveTerrainState;
-use acrux_domain::areas::{GrassConfig, OutdoorGeneratorConfig, TerrainNoiseConfig};
+use acrux_domain::areas::{
+    BuildingConfig, GrassConfig, OutdoorGeneratorConfig, TerrainNoiseConfig, TreeConfig, WindConfig,
+};
 use acrux_domain::interaction::InteractableKind;
 use acrux_domain::party::{PartyDefinition, PartyMemberDef};
 use acrux_domain::types::{Calendar, ContentId, EntityUid, GameTime, WorldPos};
@@ -380,7 +382,7 @@ fn test_minimap_image_is_drawn_and_redrawn_after_the_lead_strays() {
     let configured = app
         .world_mut()
         .resource_mut::<ActiveTerrainState>()
-        .configure_outdoor(area, outdoor_config(), Some(1));
+        .configure_outdoor(area, outdoor_config(), Some(1), Vec::new());
     assert!(configured.is_ok());
     app.update();
     spawn_party(&mut app, 1);
@@ -413,7 +415,10 @@ fn outdoor_config() -> OutdoorGeneratorConfig {
         biome_splat_layers: Vec::new(),
         scatter_tables: Vec::new(),
         stamps: Vec::new(),
+        wind: WindConfig::default(),
         grass: GrassConfig::default(),
+        trees: TreeConfig::default(),
+        buildings: BuildingConfig::default(),
         sky: Default::default(),
     }
 }

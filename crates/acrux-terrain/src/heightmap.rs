@@ -6,7 +6,7 @@
 
 pub use crate::chunk_mesh::{ChunkCache, ChunkMeshData};
 use crate::chunk_mesh::{build_chunk_mesh, compute_splat_weights_impl};
-use crate::stamps;
+use crate::stamps::{self, BuildingSiteFootprint};
 use acrux_domain::areas::OutdoorGeneratorConfig;
 use bevy_math::Vec2;
 use noise::{NoiseFn, Perlin as DetailPerlin};
@@ -124,6 +124,7 @@ pub struct TerrainSampler {
     moisture_noise: Noise<common_noise::Simplex>,
     temperature_noise: Noise<common_noise::Perlin>,
     detail_noise: DetailPerlin,
+    building_sites: Vec<BuildingSiteFootprint>,
 }
 
 impl fmt::Debug for TerrainSampler {
@@ -147,7 +148,10 @@ impl TerrainSampler {
     /// # Examples
     ///
     /// ```
-    /// use acrux_domain::areas::{GrassConfig, OutdoorGeneratorConfig, SkyConfig, TerrainNoiseConfig};
+    /// use acrux_domain::areas::{
+    ///     BuildingConfig, GrassConfig, OutdoorGeneratorConfig, SkyConfig, TerrainNoiseConfig,
+    ///     TreeConfig, WindConfig,
+    /// };
     /// use acrux_terrain::heightmap::{ChunkCoord, LodLevel, TerrainSampler};
     ///
     /// let cfg = OutdoorGeneratorConfig {
@@ -159,7 +163,10 @@ impl TerrainSampler {
     ///     biome_splat_layers: Vec::new(),
     ///     scatter_tables: Vec::new(),
     ///     stamps: Vec::new(),
+    ///     wind: WindConfig::default(),
     ///     grass: GrassConfig::default(),
+    ///     trees: TreeConfig::default(),
+    ///     buildings: BuildingConfig::default(),
     ///     sky: SkyConfig::default(),
     /// };
     /// let Ok(sampler) = TerrainSampler::new(cfg) else {
@@ -204,7 +211,21 @@ impl TerrainSampler {
             moisture_noise,
             temperature_noise,
             detail_noise,
+            building_sites: Vec::new(),
         })
+    }
+
+    /// Attaches building site footprints used for terrain pad splat blending and scatter exclusion.
+    #[must_use]
+    pub fn with_building_sites(mut self, sites: Vec<BuildingSiteFootprint>) -> Self {
+        self.building_sites = sites;
+        self
+    }
+
+    /// Returns the registered building site footprints.
+    #[must_use]
+    pub fn building_sites(&self) -> &[BuildingSiteFootprint] {
+        &self.building_sites
     }
 
     /// Returns the underlying [`OutdoorGeneratorConfig`].
@@ -256,7 +277,18 @@ impl TerrainSampler {
             f64::from(pos.y) * detail_freq,
         ]) as f32;
 
-        cfg.base_elevation + (normalized * 0.92 + detail * 0.08) * cfg.amplitude
+        let raw = cfg.base_elevation + (normalized * 0.92 + detail * 0.08) * cfg.amplitude;
+        if cfg.terrace_steps > 0.0 && cfg.amplitude > 0.0 {
+            let h_norm = ((raw - cfg.base_elevation) / cfg.amplitude).clamp(-1.0, 1.0);
+            let scaled = (h_norm * 0.5 + 0.5) * cfg.terrace_steps;
+            let step = scaled.floor();
+            let frac = scaled - step;
+            let smooth = stamps::smoothstep(0.65, 1.0, frac);
+            let terraced_norm = ((step + smooth) / cfg.terrace_steps) * 2.0 - 1.0;
+            cfg.base_elevation + terraced_norm * cfg.amplitude
+        } else {
+            raw
+        }
     }
 
     /// Evaluates the final terrain elevation in meters with all authorial stamps applied.
@@ -319,7 +351,12 @@ impl TerrainSampler {
         let temperature = self.sample_temperature(x, z);
         let normal = self.sample_normal(x, z);
         let slope_deg = normal[1].clamp(0.0, 1.0).acos().to_degrees();
-        let road_mask = stamps::road_mask(x, z, &self.config.stamps);
+        let road_mask = stamps::road_mask(x, z, &self.config.stamps).max(stamps::site_pad_mask(
+            x,
+            z,
+            &self.building_sites,
+            0.85,
+        ));
 
         TerrainSample {
             height,
@@ -370,7 +407,9 @@ fn derive_subseed_u32(seed: u64, salt: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use acrux_domain::areas::{GrassConfig, SkyConfig, TerrainNoiseConfig};
+    use acrux_domain::areas::{
+        BuildingConfig, GrassConfig, SkyConfig, TerrainNoiseConfig, TreeConfig, WindConfig,
+    };
 
     fn test_config(seed: u64) -> OutdoorGeneratorConfig {
         OutdoorGeneratorConfig {
@@ -382,7 +421,10 @@ mod tests {
             biome_splat_layers: Vec::new(),
             scatter_tables: Vec::new(),
             stamps: Vec::new(),
+            wind: WindConfig::default(),
             grass: GrassConfig::default(),
+            trees: TreeConfig::default(),
+            buildings: BuildingConfig::default(),
             sky: SkyConfig::default(),
         }
     }
@@ -439,5 +481,49 @@ mod tests {
             assert_eq!(wa, wb);
             assert!((wa.iter().sum::<f32>() - 1.0).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn test_sample_raw_height_terrace_steps_creates_flat_plateaus() {
+        let mut smooth_cfg = test_config(2026);
+        smooth_cfg.noise.terrace_steps = 0.0;
+        smooth_cfg.noise.amplitude = 16.0;
+
+        let mut terraced_cfg = smooth_cfg.clone();
+        terraced_cfg.noise.terrace_steps = 4.0;
+
+        let Ok(smooth) = TerrainSampler::new(smooth_cfg) else {
+            panic!("valid smooth config");
+        };
+        let Ok(terraced) = TerrainSampler::new(terraced_cfg) else {
+            panic!("valid terraced config");
+        };
+
+        let mut plateau_hits = 0usize;
+        let mut differs_from_smooth = false;
+        let step_size = 2.0 * terraced.config().noise.amplitude / 4.0;
+        for ix in 0..32 {
+            for iz in 0..32 {
+                let x = ix as f32 * 2.5 - 40.0;
+                let z = iz as f32 * 2.5 - 40.0;
+                let hs = smooth.sample_raw_height(x, z);
+                let ht = terraced.sample_raw_height(x, z);
+                if (ht - hs).abs() > 0.25 {
+                    differs_from_smooth = true;
+                }
+                let min_h =
+                    terraced.config().noise.base_elevation - terraced.config().noise.amplitude;
+                let step_index = ((ht - min_h) / step_size).round();
+                let expected_plateau = min_h + step_index * step_size;
+                if (ht - expected_plateau).abs() < 1e-4 {
+                    plateau_hits += 1;
+                }
+            }
+        }
+        assert!(differs_from_smooth, "terracing must alter raw heights");
+        assert!(
+            plateau_hits > 100,
+            "expected substantial flat plateau coverage, got {plateau_hits}/1024"
+        );
     }
 }

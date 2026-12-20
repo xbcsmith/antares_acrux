@@ -22,6 +22,8 @@ pub mod third_person;
 /// Interpolation between the two modes.
 pub mod transition;
 
+use crate::building_material::BuildingWeatheringMaterial;
+use crate::foliage_material::FoliageWindMaterial;
 use crate::session::{AcruxSet, ensure_session};
 use bevy::prelude::*;
 
@@ -48,7 +50,9 @@ pub struct DualCameraPlugin;
 impl Plugin for DualCameraPlugin {
     fn build(&self, app: &mut App) {
         ensure_session(app);
-        app.init_resource::<cutaway::CutawayCache>()
+        app.init_resource::<cutaway::CutawayCache<StandardMaterial>>()
+            .init_resource::<cutaway::CutawayCache<FoliageWindMaterial>>()
+            .init_resource::<cutaway::CutawayCache<BuildingWeatheringMaterial>>()
             .add_systems(Startup, systems::spawn_camera)
             .add_systems(
                 Update,

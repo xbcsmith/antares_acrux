@@ -7,7 +7,9 @@ use crate::database::ContentDatabase;
 use crate::validation_areas::validate_single_area;
 use crate::validation_navmesh::validate_area_navmesh;
 use crate::validation_session::{validate_audio_manifest, validate_config, validate_party};
+use acrux_domain::models::ColliderSpec;
 use acrux_domain::path_security::validate_campaign_relative_path;
+use acrux_domain::procedural::ProceduralModelSpec;
 use std::collections::BTreeSet;
 
 pub use crate::validation_error::{CampaignValidationError, Severity};
@@ -200,12 +202,81 @@ impl<'a> Validator<'a> {
         validate_audio_manifest(self.db)
     }
 
-    /// Validates all entries in `models.ron`, verifying path safety, file existence,
-    /// GLTF 2.0 parsing, scene index bounds, socket bone nodes, and animation clips.
+    /// Validates all entries in `models.ron`, verifying procedural specifications,
+    /// rig bindings, socket bones, collider recommendations, and (when `glb_path` is
+    /// non-empty) `.glb` path safety, file existence, GLTF 2.0 parsing, scene index
+    /// bounds, socket bone nodes, and animation clips.
     #[must_use]
     pub fn validate_models(&self) -> Vec<CampaignValidationError> {
         let mut findings = Vec::new();
         for (model_id, def) in self.db.models.iter() {
+            if def.glb_path.trim().is_empty() {
+                let Some(ref spec) = def.procedural else {
+                    findings.push(CampaignValidationError::InvalidProceduralModel {
+                        model_id: model_id.clone(),
+                        reason: "model must specify either a non-empty glb_path or procedural spec"
+                            .to_string(),
+                    });
+                    continue;
+                };
+
+                if let Err(reason) = spec.validate() {
+                    findings.push(CampaignValidationError::InvalidProceduralModel {
+                        model_id: model_id.clone(),
+                        reason,
+                    });
+                }
+
+                let is_actor = matches!(spec, ProceduralModelSpec::Actor(_));
+                if !def.animations.all_entries().is_empty()
+                    || (!is_actor && !def.sockets.all_entries().is_empty())
+                {
+                    findings.push(CampaignValidationError::ProceduralModelHasRigBindings {
+                        model_id: model_id.clone(),
+                    });
+                }
+
+                if is_actor {
+                    let expected_bones: BTreeSet<String> =
+                        spec.expected_bone_names().into_iter().collect();
+                    for (socket, bone_name) in def.sockets.all_entries() {
+                        if !expected_bones.contains(bone_name) {
+                            findings.push(CampaignValidationError::MissingProceduralSocketBone {
+                                model_id: model_id.clone(),
+                                socket: socket.to_string(),
+                                bone_name: bone_name.to_string(),
+                            });
+                        }
+                    }
+                }
+
+                if def.collider == ColliderSpec::None {
+                    let rec = spec.recommended_collider();
+                    if rec != ColliderSpec::None {
+                        findings.push(CampaignValidationError::MissingProceduralCollider {
+                            model_id: model_id.clone(),
+                            recommended: rec,
+                        });
+                    }
+                } else if let Some(reason) = spec.validate_collider(&def.collider) {
+                    findings.push(CampaignValidationError::ProceduralColliderMismatch {
+                        model_id: model_id.clone(),
+                        reason,
+                        recommended: spec.recommended_collider(),
+                    });
+                }
+                continue;
+            }
+
+            if let Some(ref spec) = def.procedural
+                && let Err(reason) = spec.validate()
+            {
+                findings.push(CampaignValidationError::InvalidProceduralModel {
+                    model_id: model_id.clone(),
+                    reason,
+                });
+            }
+
             let resolved =
                 match validate_campaign_relative_path(&self.db.campaign_root, &def.glb_path) {
                     Ok(p) => p,

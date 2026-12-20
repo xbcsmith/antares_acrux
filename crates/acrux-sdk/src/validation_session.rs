@@ -8,9 +8,10 @@ use crate::validation::CampaignValidationError;
 use acrux_domain::areas::AreaDefinition;
 use acrux_domain::audio::AudioBus;
 use acrux_domain::campaign::GameConfig;
-use acrux_domain::models::{AnimationAction, EquipmentSocket};
+use acrux_domain::models::{AnimationAction, EquipmentSocket, ModelVisualSource};
 use acrux_domain::party::PartyMemberDef;
 use acrux_domain::path_security::validate_campaign_relative_path;
+use acrux_domain::procedural::ProceduralModelSpec;
 use acrux_domain::types::ContentId;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -125,9 +126,10 @@ fn validate_member(
         findings.push(unknown_model("model_id".to_string(), &member.model_id));
         return;
     };
+    let resolved_sockets = model.resolved_sockets();
     for socket in member.equipment.keys() {
         let key = EquipmentSocket::from_key(socket);
-        if model.sockets.bone_name(&key).is_none() {
+        if resolved_sockets.bone_name(&key).is_none() {
             findings.push(CampaignValidationError::UnknownPartyEquipmentSocket {
                 member_id: member.id.clone(),
                 socket: socket.clone(),
@@ -135,13 +137,19 @@ fn validate_member(
             });
         }
     }
-    for action in LOCOMOTION {
-        if model.animations.clip_name(action).is_none() {
-            findings.push(CampaignValidationError::MissingPartyLocomotionClip {
-                member_id: member.id.clone(),
-                model_id: member.model_id.clone(),
-                action,
-            });
+    let is_procedural_actor = matches!(
+        model.visual_source(),
+        Some(ModelVisualSource::Procedural(ProceduralModelSpec::Actor(_)))
+    );
+    if !is_procedural_actor {
+        for action in LOCOMOTION {
+            if model.animations.clip_name(action).is_none() {
+                findings.push(CampaignValidationError::MissingPartyLocomotionClip {
+                    member_id: member.id.clone(),
+                    model_id: member.model_id.clone(),
+                    action,
+                });
+            }
         }
     }
 }

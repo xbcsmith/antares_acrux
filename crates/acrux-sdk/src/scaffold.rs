@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! New campaign templates: a small outdoor area, a two-member party, a
-//! wandering villager, and placeholder `.glb` models that validate and play.
+//! wandering villager, and procedural starter models that validate and play
+//! without generating any `.glb` files.
 
-use crate::glb_builder::{build_rigged_avatar_glb, build_static_mesh_glb};
 use acrux_domain::campaign::{CampaignMetadata, GameConfig};
 use acrux_domain::types::ContentId;
 use ron::ser::PrettyConfig;
@@ -158,25 +158,6 @@ pub fn init_campaign(dir: &Path, spec: &CampaignSpec) -> Result<Vec<PathBuf>, Sc
     for (relative, text) in FILES {
         written.push(write(dir, relative, text.as_bytes())?);
     }
-    for (name, color) in [
-        ("hero", [0.24, 0.34, 0.54, 1.0]),
-        ("villager", [0.55, 0.42, 0.25, 1.0]),
-    ] {
-        let relative = format!("assets/models/{name}.glb");
-        written.push(write(
-            dir,
-            &relative,
-            &build_rigged_avatar_glb(name, color),
-        )?);
-    }
-    let boulder = build_static_mesh_glb(
-        "boulder",
-        [0.8, 0.6, 0.8],
-        [0.45, 0.45, 0.42, 1.0],
-        0.9,
-        0.0,
-    );
-    written.push(write(dir, "assets/models/boulder.glb", &boulder)?);
     let scripts = dir.join("scripts");
     std::fs::create_dir_all(&scripts).map_err(|source| ScaffoldError::Io {
         path: scripts.display().to_string(),

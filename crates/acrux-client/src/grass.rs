@@ -18,7 +18,9 @@ pub use pipeline::{
 
 use crate::session::GameSession;
 use crate::terrain_material::srgb_array_to_linear_vec4;
-use acrux_domain::areas::GrassConfig;
+use crate::wind::{WindFieldUniform, WindSettings};
+use acrux_domain::areas::{GrassConfig, GrassLayerConfig};
+use acrux_domain::procedural::GroundcoverShape;
 use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::core_pipeline::core_3d::Opaque3d;
 use bevy::ecs::query::ROQueryItem;
@@ -87,14 +89,20 @@ pub struct GrassInstanceGpu {
     pub scale: f32,
     /// Y-axis yaw rotation in radians (`@location(12)`).
     pub rotation_y: f32,
-    /// 12-byte padding to reach 16-byte aligned 48-byte stride.
-    pub _pad: [f32; 3],
+    /// Linear terrain splat albedo RGB sampled at the patch root (`@location(13)`).
+    pub ground_color: [f32; 3],
 }
 
 impl GrassInstanceGpu {
     /// Constructs a new [`GrassInstanceGpu`] with deterministic position-derived wind phase.
     #[must_use]
-    pub fn new(position: [f32; 3], normal: [f32; 3], scale: f32, rotation_y: f32) -> Self {
+    pub fn new(
+        position: [f32; 3],
+        normal: [f32; 3],
+        scale: f32,
+        rotation_y: f32,
+        ground_color: [f32; 3],
+    ) -> Self {
         let phase = (position[0] * 73.0 + position[2] * 47.0).sin() * std::f32::consts::PI;
         Self {
             position,
@@ -102,7 +110,7 @@ impl GrassInstanceGpu {
             normal,
             scale,
             rotation_y,
-            _pad: [0.0; 3],
+            ground_color,
         }
     }
 }
@@ -147,19 +155,17 @@ impl SyncComponent<RenderApp> for GrassInstanceBatch {
     type Target = Self;
 }
 
-/// Tightly packed 144-byte GPU wind, tint, distance-fade, and interactor uniform
+/// Tightly packed 176-byte GPU wind, tint, emissive, distance-fade, and interactor uniform
 /// uploaded to `@group(3) @binding(0)`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GrassWindUniform {
-    /// Normalized XZ wind direction vector.
-    pub direction: [f32; 2],
-    /// Peak blade tip displacement in meters.
-    pub strength: f32,
-    /// Wind oscillation frequency multiplier.
-    pub speed: f32,
+    /// Shared 32-byte wind field parameters and elapsed time.
+    pub wind: WindFieldUniform,
     /// Linear RGBA tint color applied across grass patches.
     pub tint_color: [f32; 4],
+    /// Linear HDR RGBA emissive tint multiplied by `uv_b.y`.
+    pub emissive_color: [f32; 4],
     /// Packed controls: `(fade_start_m, fade_end_m, interactor_count, bend_radius_m)`.
     pub fade_params: [f32; 4],
     /// Up to [`MAX_GRASS_INTERACTORS`] world positions `[x, y, z, radius]` that bend grass.
@@ -168,54 +174,41 @@ pub struct GrassWindUniform {
 
 impl Default for GrassWindUniform {
     fn default() -> Self {
-        Self::from_config(&GrassConfig::default(), [0.8, 0.6])
+        GrassWindSettings::default().to_uniform(&WindSettings::default())
     }
 }
 
 impl GrassWindUniform {
-    /// Converts a domain [`GrassConfig`] and horizontal direction into a GPU [`GrassWindUniform`].
+    /// Converts a domain [`GrassConfig`] and shared [`WindSettings`] into a GPU [`GrassWindUniform`].
     #[must_use]
-    pub fn from_config(config: &GrassConfig, direction: [f32; 2]) -> Self {
-        let dir_vec = Vec2::from_array(direction);
-        let norm = if dir_vec.length_squared() > 1e-6 {
-            dir_vec.normalize()
-        } else {
-            Vec2::X
-        };
-        let linear_tint = srgb_array_to_linear_vec4(config.tint_color).to_array();
-        Self {
-            direction: norm.to_array(),
-            strength: if config.enabled {
-                config.wind_strength.max(0.0)
-            } else {
-                0.0
-            },
-            speed: config.wind_speed.max(0.0),
-            tint_color: linear_tint,
-            fade_params: [
-                DEFAULT_GRASS_FADE_START_M,
-                DEFAULT_GRASS_FADE_END_M,
-                0.0,
-                DEFAULT_GRASS_BEND_RADIUS_M,
-            ],
-            interactors: [[0.0; 4]; MAX_GRASS_INTERACTORS],
-        }
+    pub fn from_config(config: &GrassConfig, wind: &WindSettings) -> Self {
+        let mut settings = GrassWindSettings::default();
+        settings.apply_grass_config(config);
+        settings.to_uniform(wind)
     }
 }
 
-/// Main-world resource controlling global grass wind, fade, and trampling parameters,
+fn max_layer_emissive(layers: &[GrassLayerConfig]) -> [f32; 4] {
+    let mut out = [0.0_f32; 4];
+    for layer in layers {
+        for (dst, &src) in out.iter_mut().zip(&layer.emissive_color) {
+            *dst = dst.max(src.max(0.0));
+        }
+    }
+    out
+}
+
+/// Main-world resource controlling global grass tint, emissive, fade, and trampling parameters,
 /// extracted to [`RenderApp`].
 #[derive(Resource, ExtractResource, Clone, Debug, PartialEq)]
 #[extract_app(RenderApp)]
 pub struct GrassWindSettings {
-    /// Normalized XZ wind direction.
-    pub direction: [f32; 2],
-    /// Wind sway amplitude in meters.
-    pub strength: f32,
-    /// Wind oscillation speed multiplier.
-    pub speed: f32,
-    /// Authored sRGB RGBA tint color for grass blades.
+    /// Authored sRGB RGBA tint multiplier applied globally to grass layers.
+    ///
+    /// Set to opaque white when per-layer tints are baked into mesh vertex colors.
     pub tint_color: [f32; 4],
+    /// Linear HDR RGBA emissive color added scaled by per-vertex `uv_b.y`.
+    pub emissive_color: [f32; 4],
     /// Distance in meters where grass starts scaling down.
     pub fade_start_m: f32,
     /// Distance in meters where grass finishes fading out.
@@ -232,10 +225,8 @@ impl Default for GrassWindSettings {
     fn default() -> Self {
         let cfg = GrassConfig::default();
         Self {
-            direction: [0.8, 0.6],
-            strength: cfg.wind_strength,
-            speed: cfg.wind_speed,
-            tint_color: cfg.tint_color,
+            tint_color: [1.0, 1.0, 1.0, 1.0],
+            emissive_color: max_layer_emissive(&cfg.layers),
             fade_start_m: DEFAULT_GRASS_FADE_START_M,
             fade_end_m: DEFAULT_GRASS_FADE_END_M,
             bend_radius_m: DEFAULT_GRASS_BEND_RADIUS_M,
@@ -246,37 +237,35 @@ impl Default for GrassWindSettings {
 }
 
 impl GrassWindSettings {
-    /// Updates wind settings in-place from an area's [`GrassConfig`].
+    /// Updates grass settings in-place from an area's [`GrassConfig`].
+    ///
+    /// Resets `tint_color` to opaque white because each layer mesh bakes its own
+    /// `tint_color * mix(root_color, tip_color, t)` into `ATTRIBUTE_COLOR`, and takes
+    /// the per-channel max emissive color across configured layers (non-emissive
+    /// layers emit `0.0` in `ATTRIBUTE_UV_1.y` so they remain unlit by emissive tint).
     pub fn apply_grass_config(&mut self, config: &GrassConfig) {
         self.enabled = config.enabled;
-        self.strength = config.wind_strength.max(0.0);
-        self.speed = config.wind_speed.max(0.0);
-        self.tint_color = config.tint_color;
+        self.tint_color = [1.0, 1.0, 1.0, 1.0];
+        self.emissive_color = max_layer_emissive(&config.layers);
     }
 
-    /// Packs these settings into a 144-byte GPU [`GrassWindUniform`].
+    /// Packs these settings together with shared [`WindSettings`] into a 176-byte
+    /// GPU [`GrassWindUniform`].
     #[must_use]
-    pub fn to_uniform(&self) -> GrassWindUniform {
-        let dir = Vec2::from_array(self.direction);
-        let norm = if dir.length_squared() > 1e-6 {
-            dir.normalize()
-        } else {
-            Vec2::X
-        };
+    pub fn to_uniform(&self, wind: &WindSettings) -> GrassWindUniform {
+        let mut wind_uniform = wind.to_uniform();
+        if !self.enabled {
+            wind_uniform.strength = 0.0;
+        }
         let mut interactors = [[0.0_f32; 4]; MAX_GRASS_INTERACTORS];
         let count = self.interactors.len().min(MAX_GRASS_INTERACTORS);
         interactors[..count].copy_from_slice(&self.interactors[..count]);
         let fade_start = self.fade_start_m.max(1.0);
         let fade_end = self.fade_end_m.max(fade_start + 1.0);
         GrassWindUniform {
-            direction: norm.to_array(),
-            strength: if self.enabled {
-                self.strength.max(0.0)
-            } else {
-                0.0
-            },
-            speed: self.speed.max(0.0),
+            wind: wind_uniform,
             tint_color: srgb_array_to_linear_vec4(self.tint_color).to_array(),
+            emissive_color: self.emissive_color,
             fade_params: [
                 fade_start,
                 fade_end,
@@ -306,33 +295,178 @@ pub fn sync_grass_interactors(
     }
 }
 
-/// Builds a dense multi-blade curved grass patch [`Mesh`] for GPU instancing.
+struct PatchBuffers {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    uvs_b: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+    tint_lin: Vec4,
+    root_lin: Vec4,
+    tip_lin: Vec4,
+    ground_blend: f32,
+    stiffness_inv: f32,
+    has_emissive: bool,
+}
+
+impl PatchBuffers {
+    fn new(layer: &GrassLayerConfig, blade_count: usize) -> Self {
+        let cap_verts = blade_count * 13;
+        let cap_idx = blade_count * 39;
+        let has_emissive = layer.emissive_color[0] > 0.0
+            || layer.emissive_color[1] > 0.0
+            || layer.emissive_color[2] > 0.0;
+        Self {
+            positions: Vec::with_capacity(cap_verts),
+            normals: Vec::with_capacity(cap_verts),
+            uvs: Vec::with_capacity(cap_verts),
+            uvs_b: Vec::with_capacity(cap_verts),
+            colors: Vec::with_capacity(cap_verts),
+            indices: Vec::with_capacity(cap_idx),
+            tint_lin: srgb_array_to_linear_vec4(layer.tint_color),
+            root_lin: srgb_array_to_linear_vec4(layer.root_color),
+            tip_lin: srgb_array_to_linear_vec4(layer.tip_color),
+            ground_blend: layer.ground_color_blend.clamp(0.0, 1.0),
+            stiffness_inv: 1.0 / layer.wind_stiffness.max(0.1),
+            has_emissive,
+        }
+    }
+
+    fn push_vertex(
+        &mut self,
+        pos: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        t: f32,
+        tint_scale: f32,
+    ) {
+        let tc = t.clamp(0.0, 1.0);
+        let mixed = self.root_lin.lerp(self.tip_lin, tc);
+        self.positions.push(pos);
+        self.normals.push(normal);
+        self.uvs.push(uv);
+        self.uvs_b
+            .push([self.stiffness_inv, if self.has_emissive { tc } else { 0.0 }]);
+        self.colors.push([
+            (self.tint_lin.x * mixed.x * tint_scale).max(0.0),
+            (self.tint_lin.y * mixed.y * tint_scale).max(0.0),
+            (self.tint_lin.z * mixed.z * tint_scale).max(0.0),
+            self.ground_blend,
+        ]);
+    }
+
+    fn push_ribbon(
+        &mut self,
+        rot: &impl Fn([f32; 3]) -> [f32; 3],
+        rot_n: &impl Fn(f32) -> [f32; 3],
+        rings: &[(f32, f32, f32, f32, f32)],
+        tint_scale: f32,
+    ) {
+        // Each ring is (half_width, y, z, t, normal_y); final ring tapers to a single tip vertex.
+        let base_idx = self.positions.len() as u32;
+        for (idx, &(hw, y, z, t, ny)) in rings.iter().enumerate() {
+            let n = rot_n(ny);
+            if idx + 1 == rings.len() {
+                self.push_vertex(rot([0.0, y, z]), n, [0.5, t], t, tint_scale);
+            } else {
+                let inset = (1.0 - t) * 0.5;
+                self.push_vertex(rot([-hw, y, z]), n, [0.5 - inset, t], t, tint_scale);
+                self.push_vertex(rot([hw, y, z]), n, [0.5 + inset, t], t, tint_scale);
+            }
+        }
+        let segs = rings.len().saturating_sub(1);
+        for s in 0..segs {
+            let r = base_idx + (s as u32) * 2;
+            if s + 1 == segs {
+                self.indices.extend_from_slice(&[r, r + 1, r + 2]);
+            } else {
+                self.indices
+                    .extend_from_slice(&[r, r + 1, r + 2, r + 1, r + 3, r + 2]);
+            }
+        }
+    }
+
+    fn push_octa_bulb(
+        &mut self,
+        rot: &impl Fn([f32; 3]) -> [f32; 3],
+        yaw_cos_sin: (f32, f32),
+        center: [f32; 3],
+        radius: f32,
+        tint_scale: f32,
+    ) {
+        let (sin_y, cos_y) = yaw_cos_sin;
+        let rot_up_n = |x: f32, y: f32, z: f32| -> [f32; 3] {
+            Vec3::new(x * cos_y - z * sin_y, y, x * sin_y + z * cos_y)
+                .normalize()
+                .to_array()
+        };
+        let base_idx = self.positions.len() as u32;
+        let [cx, cy, cz] = center;
+        let verts = [
+            ([cx, cy + radius * 1.15, cz], rot_up_n(0.0, 0.95, 0.3122)),
+            ([cx + radius, cy, cz], rot_up_n(0.55, 0.835, 0.0)),
+            ([cx, cy, cz + radius], rot_up_n(0.0, 0.835, 0.55)),
+            ([cx - radius, cy, cz], rot_up_n(-0.55, 0.835, 0.0)),
+            ([cx, cy, cz - radius], rot_up_n(0.0, 0.835, -0.55)),
+            ([cx, cy - radius * 0.9, cz], rot_up_n(0.0, 0.88, 0.475)),
+        ];
+        for (p, n) in verts {
+            self.push_vertex(rot(p), n, [0.5, 1.0], 1.0, tint_scale);
+        }
+        let top = base_idx;
+        let bot = base_idx + 5;
+        let ring = [base_idx + 1, base_idx + 2, base_idx + 3, base_idx + 4];
+        for i in 0..4 {
+            let a = ring[i];
+            let b = ring[(i + 1) % 4];
+            self.indices.extend_from_slice(&[top, a, b, bot, b, a]);
+        }
+    }
+
+    fn into_mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, self.uvs_b);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        mesh.insert_indices(Indices::U32(self.indices));
+        mesh
+    }
+}
+
+/// Builds a multi-blade groundcover patch [`Mesh`] for GPU instancing from a [`GrassLayerConfig`].
 ///
-/// Packs [`GRASS_PATCH_BLADE_COUNT`] tapered 3-segment curved blades inside a disc of
-/// `patch_radius` meters using golden-angle distribution, varied height/arch/yaw, and
-/// strong root-to-tip ambient occlusion in vertex colors so adjacent patches interlock
-/// into a continuous lush meadow carpet.
+/// Supports all five [`GroundcoverShape`] variants using golden-angle distribution, upward-bent
+/// normals (`y` in `0.78..=0.95`), linear `tint_color * mix(root_color, tip_color, t)` in
+/// `ATTRIBUTE_COLOR.rgb`, `ground_color_blend` in `ATTRIBUTE_COLOR.a`, and
+/// `[1.0 / wind_stiffness.max(0.1), emissive_boost]` in `ATTRIBUTE_UV_1`.
 ///
 /// # Examples
 ///
 /// ```
-/// use acrux_client::grass::{GRASS_PATCH_BLADE_COUNT, build_grass_patch_mesh};
+/// use acrux_client::grass::build_grass_patch_mesh;
+/// use acrux_domain::areas::GrassLayerConfig;
 ///
-/// let mesh = build_grass_patch_mesh(0.045, 0.38, 0.34);
-/// assert_eq!(mesh.count_vertices(), GRASS_PATCH_BLADE_COUNT * 7);
+/// let layer = GrassLayerConfig::default();
+/// let mesh = build_grass_patch_mesh(&layer);
+/// assert_eq!(mesh.count_vertices(), layer.blades_per_patch as usize * 7);
+/// assert!(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_UV_1).is_some());
 /// ```
 #[must_use]
-pub fn build_grass_patch_mesh(blade_width: f32, blade_height: f32, patch_radius: f32) -> Mesh {
-    let base_w = blade_width.max(0.005);
-    let base_h = blade_height.max(0.02);
-    let radius = patch_radius.max(0.05);
+pub fn build_grass_patch_mesh(layer: &GrassLayerConfig) -> Mesh {
+    let base_w = layer.blade_width.max(0.005);
+    let base_h = layer.blade_height.max(0.02);
+    let radius = layer.patch_radius_m.max(0.05);
+    let arch_factor = layer.blade_arch.clamp(0.0, 1.5);
+    let tip_taper = layer.tip_taper.clamp(0.0, 1.0);
+    let blade_count = (layer.blades_per_patch as usize).clamp(1, 64);
 
-    let blade_count = GRASS_PATCH_BLADE_COUNT;
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(blade_count * 7);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(blade_count * 7);
-    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(blade_count * 7);
-    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(blade_count * 7);
-    let mut indices: Vec<u32> = Vec::with_capacity(blade_count * 15);
+    let mut bufs = PatchBuffers::new(layer, blade_count);
 
     // Golden angle keeps blades evenly distributed with no visible grid lines.
     const GOLDEN_ANGLE: f32 = 2.399_963_2;
@@ -355,7 +489,7 @@ pub fn build_grass_patch_mesh(blade_width: f32, blade_height: f32, patch_radius:
         let h = base_h * (0.72 + 0.56 * h_hash);
         let half_w = 0.5 * base_w * (0.82 + 0.36 * w_hash);
         let yaw = yaw_hash * std::f32::consts::TAU;
-        let arch = h * (0.18 + 0.24 * arch_hash);
+        let arch = h * arch_factor * (0.60 + 0.80 * arch_hash);
         let tint_scale = 0.88 + 0.24 * tint_hash;
 
         let (sin_y, cos_y) = yaw.sin_cos();
@@ -366,85 +500,100 @@ pub fn build_grass_patch_mesh(blade_width: f32, blade_height: f32, patch_radius:
                 p[0] * sin_y + p[2] * cos_y + offset_z,
             ]
         };
-        let rot_n = |n: Vec3| -> [f32; 3] {
-            Vec3::new(n.x * cos_y - n.z * sin_y, n.y, n.x * sin_y + n.z * cos_y)
-                .normalize()
-                .to_array()
+        let rot_n = |ny: f32| -> [f32; 3] {
+            let y = ny.clamp(0.78, 0.95);
+            let z = (1.0 - y * y).max(0.0).sqrt();
+            [-z * sin_y, y, z * cos_y]
         };
 
-        let y1 = h * 0.34;
-        let y2 = h * 0.69;
-        let y3 = h * 0.96;
-        let z1 = arch * 0.14;
-        let z2 = arch * 0.48;
-        let z3 = arch;
-
-        let base_idx = positions.len() as u32;
-        positions.extend_from_slice(&[
-            rot([-half_w, 0.0, 0.0]),
-            rot([half_w, 0.0, 0.0]),
-            rot([-half_w * 0.78, y1, z1]),
-            rot([half_w * 0.78, y1, z1]),
-            rot([-half_w * 0.44, y2, z2]),
-            rot([half_w * 0.44, y2, z2]),
-            rot([0.0, y3, z3]),
-        ]);
-
-        let n_base = rot_n(Vec3::new(0.0, 0.35, 0.94));
-        let n_mid = rot_n(Vec3::new(0.0, 0.52, 0.85));
-        let n_upper = rot_n(Vec3::new(0.0, 0.70, 0.71));
-        let n_tip = rot_n(Vec3::new(0.0, 0.84, 0.54));
-        normals.extend_from_slice(&[n_base, n_base, n_mid, n_mid, n_upper, n_upper, n_tip]);
-
-        uvs.extend_from_slice(&[
-            [0.0, 0.0],
-            [1.0, 0.0],
-            [0.12, 1.0 / 3.0],
-            [0.88, 1.0 / 3.0],
-            [0.29, 2.0 / 3.0],
-            [0.71, 2.0 / 3.0],
-            [0.5, 1.0],
-        ]);
-
-        // Deep root AO transitioning to warm sunlit tips.
-        let shade = |r: f32, g: f32, b: f32| -> [f32; 4] {
-            [r * tint_scale, g * tint_scale, b * tint_scale, 1.0]
-        };
-        let c0 = shade(0.18, 0.24, 0.15);
-        let c1 = shade(0.44, 0.54, 0.38);
-        let c2 = shade(0.76, 0.86, 0.68);
-        let c3 = shade(1.00, 1.06, 0.88);
-        colors.extend_from_slice(&[c0, c0, c1, c1, c2, c2, c3]);
-
-        indices.extend_from_slice(&[
-            base_idx,
-            base_idx + 1,
-            base_idx + 2,
-            base_idx + 1,
-            base_idx + 3,
-            base_idx + 2,
-            base_idx + 2,
-            base_idx + 3,
-            base_idx + 4,
-            base_idx + 3,
-            base_idx + 5,
-            base_idx + 4,
-            base_idx + 4,
-            base_idx + 5,
-            base_idx + 6,
-        ]);
+        match layer.shape {
+            GroundcoverShape::CurvedBlade => {
+                let w1 = half_w * (0.76 + 0.24 * tip_taper);
+                let w2 = half_w * (0.42 + 0.58 * tip_taper);
+                let rings = [
+                    (half_w, 0.0, 0.0, 0.0, 0.78),
+                    (w1, h * 0.34, arch * 0.14, 1.0 / 3.0, 0.84),
+                    (w2, h * 0.69, arch * 0.48, 2.0 / 3.0, 0.90),
+                    (0.0, h * 0.96, arch, 1.0, 0.95),
+                ];
+                bufs.push_ribbon(&rot, &rot_n, &rings, tint_scale);
+            }
+            GroundcoverShape::BroadFrond => {
+                let fw = half_w * 1.65;
+                let rings = [
+                    (fw * 0.48, 0.0, 0.0, 0.0, 0.80),
+                    (fw * 1.05, h * 0.26, arch * 0.12, 0.28, 0.84),
+                    (fw * 1.15, h * 0.56, arch * 0.42, 0.58, 0.88),
+                    (
+                        fw * (0.52 + 0.36 * tip_taper),
+                        h * 0.82,
+                        arch * 0.82,
+                        0.84,
+                        0.92,
+                    ),
+                    (0.0, h * 0.92, arch * 1.18, 1.0, 0.95),
+                ];
+                bufs.push_ribbon(&rot, &rot_n, &rings, tint_scale);
+            }
+            GroundcoverShape::SpikyTuft => {
+                let flare = h * 0.24;
+                let sw = half_w * 1.15;
+                let rings = [
+                    (sw, 0.0, 0.0, 0.0, 0.79),
+                    (
+                        sw * (0.56 + 0.34 * tip_taper),
+                        h * 0.48,
+                        arch * 0.18 + flare * 0.35,
+                        0.5,
+                        0.87,
+                    ),
+                    (0.0, h * 0.96, arch * 0.40 + flare, 1.0, 0.94),
+                ];
+                bufs.push_ribbon(&rot, &rot_n, &rings, tint_scale);
+            }
+            GroundcoverShape::StalkBulb => {
+                let sw = half_w * 0.52;
+                let tip_y = h * 0.94;
+                let tip_z = arch * 0.65;
+                let rings = [
+                    (sw, 0.0, 0.0, 0.0, 0.80),
+                    (sw * 0.78, h * 0.32, arch * 0.10, 1.0 / 3.0, 0.85),
+                    (sw * 0.58, h * 0.66, arch * 0.34, 2.0 / 3.0, 0.90),
+                    (0.0, tip_y, tip_z, 0.96, 0.94),
+                ];
+                bufs.push_ribbon(&rot, &rot_n, &rings, tint_scale);
+                let bulb_r = (base_w * 1.15).clamp(0.02, h * 0.28);
+                bufs.push_octa_bulb(
+                    &rot,
+                    (sin_y, cos_y),
+                    [0.0, tip_y + bulb_r * 0.55, tip_z],
+                    bulb_r,
+                    tint_scale,
+                );
+            }
+            GroundcoverShape::TallReed => {
+                let rh = h * (1.15 + 0.30 * h_hash);
+                let rw = half_w * 0.82;
+                let r_arch = arch * 0.78;
+                let rings = [
+                    (rw, 0.0, 0.0, 0.0, 0.80),
+                    (rw * 0.86, rh * 0.28, r_arch * 0.08, 0.28, 0.84),
+                    (rw * 0.64, rh * 0.56, r_arch * 0.26, 0.56, 0.88),
+                    (
+                        rw * (0.32 + 0.44 * tip_taper),
+                        rh * 0.82,
+                        r_arch * 0.58,
+                        0.82,
+                        0.92,
+                    ),
+                    (0.0, rh, r_arch * 0.90, 1.0, 0.95),
+                ];
+                bufs.push_ribbon(&rot, &rot_n, &rings, tint_scale);
+            }
+        }
     }
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    bufs.into_mesh()
 }
 
 /// Builds a pure tapered 3-segment grass blade [`Mesh`] with vertical UVs `v in [0.0, 1.0]`.
@@ -570,46 +719,97 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     #[test]
-    fn test_grass_gpu_struct_sizes_and_alignment() {
+    fn test_build_grass_patch_mesh_all_groundcover_shapes_valid() {
         assert_eq!(std::mem::size_of::<GrassInstanceGpu>(), 48);
-        assert!(std::mem::align_of::<GrassInstanceGpu>() >= 4);
-        assert_eq!(std::mem::size_of::<GrassWindUniform>(), 144);
-        assert!(std::mem::align_of::<GrassWindUniform>() >= 4);
-    }
+        assert_eq!(std::mem::offset_of!(GrassInstanceGpu, ground_color), 36);
+        assert_eq!(std::mem::size_of::<GrassWindUniform>(), 176);
+        assert!(GRASS_INSTANCED_SHADER_SOURCE.contains("import acrux_client::wind_common"));
+        assert!(!GRASS_INSTANCED_SHADER_SOURCE.contains("select(-in.world_normal"));
 
-    #[test]
-    fn test_build_grass_patch_mesh_packs_multi_blade_geometry_with_root_ao() {
-        let mesh = build_grass_patch_mesh(0.045, 0.38, 0.34);
-        assert_eq!(mesh.count_vertices(), GRASS_PATCH_BLADE_COUNT * 7);
-        let Some(Indices::U32(idx)) = mesh.indices() else {
-            panic!("grass patch mesh must have U32 indices");
-        };
-        assert_eq!(idx.len(), GRASS_PATCH_BLADE_COUNT * 15);
+        let shapes = [
+            (GroundcoverShape::CurvedBlade, 7, 15, [0.0, 0.0, 0.0, 0.0]),
+            (GroundcoverShape::BroadFrond, 9, 21, [0.0, 0.0, 0.0, 0.0]),
+            (GroundcoverShape::SpikyTuft, 5, 9, [0.0, 0.0, 0.0, 0.0]),
+            (GroundcoverShape::StalkBulb, 13, 39, [0.0, 0.8, 0.5, 1.0]),
+            (GroundcoverShape::TallReed, 9, 21, [0.0, 0.0, 0.0, 0.0]),
+        ];
 
-        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-        else {
-            panic!("grass patch mesh must have vertex colors");
-        };
-        // Root vertex (0) is darker than tip vertex (6) for turf ambient occlusion.
-        assert!(colors[0][1] < colors[6][1]);
+        for (shape, verts_per_blade, idx_per_blade, emissive_color) in shapes {
+            let layer = GrassLayerConfig {
+                shape,
+                blades_per_patch: 6,
+                wind_stiffness: 2.0,
+                emissive_color,
+                ground_color_blend: 0.65,
+                ..GrassLayerConfig::default()
+            };
+            let mesh = build_grass_patch_mesh(&layer);
+            let vert_count = mesh.count_vertices();
+            assert_eq!(vert_count, 6 * verts_per_blade, "shape: {shape:?}");
+
+            let Some(Indices::U32(idx)) = mesh.indices() else {
+                panic!("grass patch mesh must have U32 indices");
+            };
+            assert_eq!(idx.len(), 6 * idx_per_blade, "shape: {shape:?}");
+            assert!(idx.iter().all(|&i| (i as usize) < vert_count));
+
+            let Some(VertexAttributeValues::Float32x3(normals)) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!("grass patch mesh must have Float32x3 normals");
+            };
+            for n in normals {
+                let len = Vec3::from_array(*n).length();
+                assert!((len - 1.0).abs() < 1e-4, "shape: {shape:?}, len: {len}");
+                assert!(n[1] >= 0.75, "shape: {shape:?}, normal.y: {}", n[1]);
+            }
+
+            let Some(VertexAttributeValues::Float32x2(uv1)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+            else {
+                panic!("grass patch mesh must have Float32x2 ATTRIBUTE_UV_1");
+            };
+            assert_eq!(uv1.len(), vert_count);
+            assert!(uv1.iter().all(|v| (v[0] - 0.5).abs() < 1e-5));
+            let has_emissive =
+                emissive_color[0] > 0.0 || emissive_color[1] > 0.0 || emissive_color[2] > 0.0;
+            if has_emissive {
+                assert!(uv1.iter().any(|v| v[1] > 0.9));
+            } else {
+                assert!(uv1.iter().all(|v| v[1].abs() < 1e-6));
+            }
+
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("grass patch mesh must have vertex colors");
+            };
+            assert!(colors.iter().all(|c| (c[3] - 0.65).abs() < 1e-5));
+            assert!(colors[0][1] < colors[verts_per_blade - 1][1]);
+        }
     }
 
     #[test]
     fn test_grass_wind_uniform_normalizes_direction_and_respects_enabled() {
-        let mut cfg = GrassConfig {
-            wind_strength: 0.22,
-            wind_speed: 2.5,
-            ..GrassConfig::default()
+        let wind = WindSettings {
+            direction: [3.0, 4.0],
+            strength: 0.22,
+            speed: 2.5,
+            ..WindSettings::default()
         };
-        let u = GrassWindUniform::from_config(&cfg, [3.0, 4.0]);
-        assert!((u.direction[0] - 0.6).abs() < 1e-5);
-        assert!((u.direction[1] - 0.8).abs() < 1e-5);
-        assert!((u.strength - 0.22).abs() < 1e-6);
+        let mut cfg = GrassConfig::default();
+        let u = GrassWindUniform::from_config(&cfg, &wind);
+        assert!((u.wind.direction[0] - 0.6).abs() < 1e-5);
+        assert!((u.wind.direction[1] - 0.8).abs() < 1e-5);
+        assert!((u.wind.strength - 0.22).abs() < 1e-6);
 
         cfg.enabled = false;
-        let disabled = GrassWindUniform::from_config(&cfg, [0.0, 0.0]);
-        assert!((disabled.direction[0] - 1.0).abs() < 1e-5);
-        assert!((disabled.strength - 0.0).abs() < 1e-6);
+        let disabled_wind = WindSettings {
+            direction: [0.0, 0.0],
+            ..wind
+        };
+        let disabled = GrassWindUniform::from_config(&cfg, &disabled_wind);
+        assert!((disabled.wind.direction[0] - 1.0).abs() < 1e-5);
+        assert!((disabled.wind.strength - 0.0).abs() < 1e-6);
     }
 
     #[test]

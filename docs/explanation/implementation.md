@@ -1521,3 +1521,87 @@ startup it shows New Game, Load, and Quit and New Game only closes the title.
     ally/caster/party spells; `update_hint` shows the spell's display name and
     target-specific instructions; `ScreenAction::SelectSpell` closes the
     spellbook so the battlefield is immediately visible.
+
+## Unified Procedural Object Engine and Shared WESL Wind
+
+Implemented Pattern A genre-agnostic procedural 3D asset generation across
+`acrux-domain`, `acrux-terrain`, and `acrux-client` with optional per-model
+`.glb` overrides and a shared pause-aware WESL wind library:
+
+- **Domain schemas (`crates/acrux-domain/src/procedural.rs`, `models.rs`,
+  `areas.rs`, `stronghold.rs`)**:
+  - Added `ProceduralModelSpec` (`Tree`, `Shrub`, `Boulder`, `Building`,
+    `Actor`) with setting-neutral traits, `ProceduralSurfaceKind` (11 semantic
+    roles), `GroundcoverShape` (5 blade/frond shapes), `BranchingStyle`,
+    `LeafCardPattern`, `BuildingMassing`, `RoofStyle`, `WallTrimStyle`,
+    `BodyPlan` (`Biped`, `MultiLegged`, `Serpentine`, `Amorphous`),
+    `QuadrupedGait`, `SerpentineLocomotion`, `ActorAttachment` (up to 8 per
+    actor), `HeadgearStyle`, `MaterialSlot`, canonical bone names, default
+    sockets, `recommended_collider`, and `validate_collider` drift checks.
+  - Extended `ModelAssetDef` with optional `procedural` and `visual_source()`
+    resolution where non-empty `glb_path` always overrides `procedural`, while
+    `resolved_sockets()` merges explicit socket overrides onto procedural actor
+    defaults.
+  - Added required `wind: WindConfig`, `grass: GrassConfig` (multi-layer
+    `GrassLayerConfig`), `trees: TreeConfig`, `buildings: BuildingConfig`, and
+    `sky: SkyConfig` sections on `OutdoorGeneratorConfig`, replaced
+    `ScatterRule::model_id` with weighted `variants: Vec<ScatterVariant>`, and
+    added `domain_warp_strength`, `terrace_steps`, and `cliff_slope_deg` on
+    `TerrainNoiseConfig`.
+  - Replaced hardcoded stronghold kind enums with campaign-authored
+    `StrongholdDefinition::kind: ContentId`.
+- **Headless mesh, rig, and pose generators (`crates/acrux-terrain/src/procgen/`)**:
+  - Added `builder.rs` (`ProcLod::{Lod0, Lod1}`, `ProcSubMesh`,
+    `ProcObjectMesh`, `MeshBuilder`), `tree.rs`, `shrub.rs`, `boulder.rs`,
+    `building.rs`, `actor.rs` (`build_actor_rig`, `flatten_actor_rig`), and
+    `actor_pose.rs` (`BonePoseDelta`, `evaluate_actor_pose`), dispatched through
+    `generate_procedural_object`.
+  - Updated `crates/acrux-terrain/src/scatter.rs` to pick weighted variants and
+    emit deterministic `variant_seed` values per `ScatterInstance`.
+- **Shared WESL wind library and Bevy `0.20.1` materials (`crates/acrux-client/`)**:
+  - Added `wind.rs` and `assets/shaders/wind_common.wesl`
+    (`embedded://acrux_client/wind_common.wesl`, imported as
+    `acrux_client::wind_common`) with 32-byte `WindFieldUniform` /
+    `WindFieldShaderUniform`, `WindSettings`, `BuildingSettings`,
+    `OutdoorEnvironmentParams`, and pause-aware `advance_wind_clock`.
+  - Added `foliage_material.rs` and `assets/shaders/foliage_wind.wesl`
+    (`FoliageWindUniform`, 80 bytes at binding `100`) plus a procedural
+    `512x256` RGBA8 `3x2` leaf cutout atlas (`170x128` cells, 2-texel inset, BFS
+    nearest-opaque RGB dilation, and solid white `SculptedBlob` cell).
+  - Added `building_material.rs` and `assets/shaders/building_weathering.wesl`
+    (`BuildingWeatheringUniform`, 48 bytes at binding `100`) for world-space
+    grime, `UV_1.x` ground contact weathering, and upward-facing snow.
+  - Added `actor_material.rs` and `assets/shaders/actor_surface.wesl`
+    (`ActorSurfaceUniform`, 64 bytes at binding `100`) plus
+    `sync_actor_surface_materials` driving cloth/tendril wind sway, unflipped
+    open-sheet normals, lower-boot/hem weathering, and snow while preserving
+    per-material `ground_weathering_strength`.
+  - Updated `grass.rs` and `assets/shaders/grass_instanced.wgsl` to import
+    `acrux_client::wind_common`, support all five `GroundcoverShape` patch
+    geometries, and expand `GrassWindUniform` from 144 to 176 bytes with the
+    shared 32-byte `WindFieldUniform` and `emissive_color`.
+  - Added `procedural_models.rs` (`ProceduralModelCache`, `ProceduralModelPlugin`)
+    and `actor_animator.rs` (`BoundActorSkeleton`, `ActorLookTarget`) for
+    on-demand mesh/material caching, bone hierarchy playback, and head look-at
+    clamping.
+- **SDK authoring, live previews, and fixture migration (`crates/acrux-sdk/`,
+  `data/test_campaign/`)**:
+  - Added five procedural `CampaignValidationError` variants
+    (`InvalidProceduralModel`, `ProceduralModelHasRigBindings`,
+    `MissingProceduralSocketBone`, `MissingProceduralCollider`,
+    `ProceduralColliderMismatch`), updated `Validator::validate_models` and
+    `validation_session::validate_member` for procedural actors and
+    `resolved_sockets()`, added `PreviewMesh::from_proc_object` and
+    `PreviewMesh::from_actor_rig`, re-keyed `MeshLibrary` on
+    `(glb_path, procedural)`, added the read-only `"Procedural Inspector"` in
+    `models_tab.rs`, and renamed `"Assets (.glb)"` to `"Models"` in
+    `area_panels.rs`.
+  - Migrated `data/test_campaign/data/models.ron` to 39 entries (28 procedural +
+    11 `.glb` fixtures, with `hero_knight` keeping `hero_knight.glb` alongside
+    `procedural: Some(Actor(...))` as a live `.glb`-override showcase), removed
+    the 22 obsolete `.glb` fixtures from `glb_builder.rs` and
+    `data/test_campaign/assets/models/`, updated `outdoor_meadow.ron` to
+    weighted `meadow_trees` scatter (`oak_tree`, `birch_tree`, `pine_tree`,
+    `dead_tree`), and converted starter campaign templates
+    (`crates/acrux-sdk/templates/{models.ron,area.ron}` and `scaffold.rs`) to
+    100% procedural with zero generated `.glb` files.

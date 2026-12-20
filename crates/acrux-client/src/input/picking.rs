@@ -4,8 +4,10 @@
 //! Casting the cursor ray into the world and classifying what it hits.
 
 use crate::area_loader::{AreaStructureEntity, WfcPieceEntity};
-use crate::camera::cutaway::CutawayOriginal;
+use crate::building_material::BuildingWeatheringMaterial;
+use crate::camera::cutaway::{CutawayOriginal, CutawayOriginalFor};
 use crate::combat::Targeting;
+use crate::foliage_material::FoliageWindMaterial;
 use crate::session::{InteractableEntity, MainCamera, PartyAvatar, UiPointerState};
 use crate::sky::{SkyCloudLayer, SkyStarField, SkySunDisc};
 use crate::terrain_render::{TerrainChunkEntity, TerrainGrassEntity, TerrainScatterProp};
@@ -101,6 +103,12 @@ type GroundRoots = Or<(
     With<AreaStructureEntity>,
 )>;
 
+type CutawayMarkers = Or<(
+    With<CutawayOriginal>,
+    With<CutawayOriginalFor<FoliageWindMaterial>>,
+    With<CutawayOriginalFor<BuildingWeatheringMaterial>>,
+)>;
+
 /// Read-only view of the world used to interpret ray hits.
 #[derive(SystemParam)]
 pub(super) struct PickScene<'w, 's> {
@@ -129,7 +137,7 @@ pub(super) struct PickScene<'w, 's> {
     props: Query<'w, 's, (), With<TerrainScatterProp>>,
     ground: Query<'w, 's, (), GroundRoots>,
     pickables: Query<'w, 's, &'static Pickable>,
-    cut_away: Query<'w, 's, (), With<CutawayOriginal>>,
+    cut_away: Query<'w, 's, (), CutawayMarkers>,
 }
 
 impl PickScene<'_, '_> {

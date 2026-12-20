@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! The GLTF Model Inspector beside the model records: bones, clips, one-click
-//! socket and clip mapping, and a scale/yaw preview.
+//! The Model Inspector beside the model records: GLTF bones, clips, one-click
+//! socket and clip mapping, procedural previews, and scale/yaw normalization.
 
 use super::form::{combo, label, slugify};
 use super::records::RecordsState;
@@ -12,9 +12,13 @@ use crate::editor::document::{Table, record_id};
 use crate::editor::gltf_info::{self, ACTIONS, GlbInfo, SOCKETS};
 use crate::editor::preview::PreviewMesh;
 use crate::editor::view3d::OrbitCamera;
+use acrux_domain::models::AnimationAction;
 use acrux_domain::path_security::validate_campaign_relative_path;
+use acrux_domain::procedural::ProceduralModelSpec;
+use acrux_terrain::{ProcLod, build_actor_rig, generate_procedural_object};
 use egui::Color32;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -22,10 +26,23 @@ use std::time::SystemTime;
 const REFERENCE_HEIGHT_M: f32 = 1.8;
 
 type Inspected = (String, Option<SystemTime>, Result<GlbInfo, String>);
+type ProcCache = (
+    ProceduralModelSpec,
+    u8,
+    AnimationAction,
+    u32,
+    PreviewMesh,
+    usize,
+    usize,
+);
 
 /// Inspector cache and preview camera.
 pub struct ModelsState {
     inspected: Option<Inspected>,
+    proc_preview: Option<ProcCache>,
+    preview_variant: u8,
+    preview_action: AnimationAction,
+    preview_phase: f32,
     camera: OrbitCamera,
 }
 
@@ -33,6 +50,10 @@ impl Default for ModelsState {
     fn default() -> Self {
         Self {
             inspected: None,
+            proc_preview: None,
+            preview_variant: 0,
+            preview_action: AnimationAction::Idle,
+            preview_phase: 0.0,
             camera: OrbitCamera {
                 target: [0.0, 0.9, 0.0],
                 pitch_deg: 20.0,
@@ -62,6 +83,78 @@ impl ModelsState {
             .get_or_insert_with(|| (glb_path.to_string(), modified, Err(String::new())))
             .2
     }
+}
+
+/// Generates and caches the procedural preview mesh, triangle count, and submesh count.
+fn procedural_preview<'a>(
+    cache: &'a mut Option<ProcCache>,
+    preview_variant: u8,
+    preview_action: AnimationAction,
+    preview_phase: f32,
+    spec: &ProceduralModelSpec,
+) -> (&'a PreviewMesh, usize, usize) {
+    let max_var = spec.variant_count().saturating_sub(1);
+    let variant = preview_variant.min(max_var);
+    let (action, phase_bits) = if matches!(spec, ProceduralModelSpec::Actor(_)) {
+        (preview_action, preview_phase.to_bits())
+    } else {
+        (AnimationAction::Idle, 0)
+    };
+    let fresh = matches!(
+        cache,
+        Some((cached_spec, cached_var, cached_action, cached_phase, ..))
+            if cached_spec == spec
+                && *cached_var == variant
+                && *cached_action == action
+                && *cached_phase == phase_bits
+    );
+    if !fresh {
+        let (mesh, triangles, submeshes) = match spec {
+            ProceduralModelSpec::Actor(actor) => {
+                let rig = build_actor_rig(actor, variant, ProcLod::Lod0);
+                let mesh =
+                    PreviewMesh::from_actor_rig(&rig, &actor.body_plan, action, preview_phase);
+                let triangles = mesh.triangles.len();
+                let submeshes = rig
+                    .bones
+                    .iter()
+                    .flat_map(|b| &b.mesh.submeshes)
+                    .filter(|s| !s.indices.is_empty())
+                    .map(|s| s.surface)
+                    .collect::<BTreeSet<_>>()
+                    .len();
+                (mesh, triangles, submeshes)
+            }
+            other => {
+                let generated = generate_procedural_object(other, variant, ProcLod::Lod0);
+                let triangles = generated.triangle_count();
+                let submeshes = generated.submeshes.len();
+                let mesh = PreviewMesh::from_proc_object(&generated);
+                (mesh, triangles, submeshes)
+            }
+        };
+        *cache = Some((
+            spec.clone(),
+            variant,
+            action,
+            phase_bits,
+            mesh,
+            triangles,
+            submeshes,
+        ));
+    }
+    let (_, _, _, _, mesh, triangles, submeshes) = cache.get_or_insert_with(|| {
+        (
+            spec.clone(),
+            variant,
+            action,
+            phase_bits,
+            PreviewMesh::default(),
+            0,
+            0,
+        )
+    });
+    (mesh, *triangles, *submeshes)
 }
 
 /// Copies a chosen `.glb` into `assets/models/` and returns its relative path.
@@ -134,66 +227,210 @@ pub fn inspector(
     records: &mut RecordsState,
     state: &mut ModelsState,
 ) -> Option<String> {
-    ui.heading("GLTF Inspector");
-    let mut status = None;
-    if ui.button("Import .glb...").clicked() {
-        status = import_dialog(project, records);
-        ui.ctx().request_repaint();
-    }
     let selected = records.selected(Table::Models);
     let record = selected.and_then(|i| project.records(Table::Models).get(i).cloned());
     let (Some(index), Some(mut record)) = (selected, record) else {
-        ui.weak("Select a model to inspect its .glb.");
+        ui.heading("GLTF Inspector");
+        let status = import_button(ui, "Import .glb...", project, records);
+        ui.weak("Select a model to inspect its .glb or procedural specification.");
         return status;
     };
+
     let path = record["glb_path"].as_str().unwrap_or_default().to_string();
-    let info = match state.info(project.root(), &path) {
-        Ok(info) => info.clone(),
+    let has_procedural = record.get("procedural").is_some_and(|v| !v.is_null());
+
+    if path.trim().is_empty() && has_procedural {
+        return procedural_inspector(ui, project, records, state, index, record);
+    }
+
+    ui.heading("GLTF Inspector");
+    let status = import_button(ui, "Import .glb...", project, records);
+    let before = record.clone();
+
+    if !path.trim().is_empty() && has_procedural {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "This .glb overrides the fallback procedural specification.",
+        );
+        if ui.button("Clear .glb Override").clicked() {
+            record["glb_path"] = Value::from("");
+        }
+    }
+
+    if path.trim().is_empty() {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "model must specify either a non-empty glb_path or procedural spec",
+        );
+        return status;
+    }
+
+    match state.info(project.root(), &path) {
+        Ok(info) => {
+            let info = info.clone();
+            egui::ScrollArea::vertical()
+                .id_salt("model_inspector")
+                .auto_shrink([true, false])
+                .show(ui, |ui| {
+                    preview(ui, &mut state.camera, &info.mesh, &record);
+                    if ui
+                        .button("Map sockets and clips automatically")
+                        .on_hover_text("Match bone and clip names")
+                        .clicked()
+                    {
+                        gltf_info::apply_suggestions(&mut record, &info);
+                    }
+                    let bones = if info.bones.is_empty() {
+                        &info.nodes
+                    } else {
+                        &info.bones
+                    };
+                    ui.label(format!("{} bones, {} clips", bones.len(), info.clips.len()));
+                    mapping(ui, &mut record, "sockets", &SOCKETS, bones);
+                    let clips: Vec<String> = info.clips.iter().map(|c| c.name.clone()).collect();
+                    mapping(ui, &mut record, "animations", &ACTIONS, &clips);
+                    egui::CollapsingHeader::new("Clips")
+                        .id_salt("clip_list")
+                        .show(ui, |ui| {
+                            for (i, clip) in info.clips.iter().enumerate() {
+                                ui.push_id(i, |ui| {
+                                    ui.label(format!(
+                                        "{}  ({:.2} s)",
+                                        clip.name, clip.duration_secs
+                                    ));
+                                });
+                            }
+                        });
+                    egui::CollapsingHeader::new("Bones and nodes")
+                        .id_salt("bone_list")
+                        .show(ui, |ui| {
+                            for (i, node) in info.nodes.iter().enumerate() {
+                                ui.push_id(i, |ui| ui.label(node));
+                            }
+                        });
+                });
+        }
         Err(err) => {
             ui.colored_label(ui.visuals().error_fg_color, err.as_str());
+        }
+    }
+
+    if record != before {
+        update(project, index, record, None);
+        ui.ctx().request_repaint();
+    }
+    status
+}
+
+fn import_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+) -> Option<String> {
+    if ui.button(text).clicked() {
+        let status = import_dialog(project, records);
+        ui.ctx().request_repaint();
+        status
+    } else {
+        None
+    }
+}
+
+fn procedural_inspector(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+    state: &mut ModelsState,
+    index: usize,
+    mut record: Value,
+) -> Option<String> {
+    ui.heading("Procedural Inspector");
+    let status = import_button(ui, "Override with .glb...", project, records);
+    let spec: ProceduralModelSpec = match serde_json::from_value(record["procedural"].clone()) {
+        Ok(spec) => spec,
+        Err(err) => {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Invalid procedural specification: {err}"),
+            );
             return status;
         }
     };
 
     let before = record.clone();
     egui::ScrollArea::vertical()
-        .id_salt("model_inspector")
+        .id_salt("procedural_inspector")
         .auto_shrink([true, false])
         .show(ui, |ui| {
-            preview(ui, &mut state.camera, &info.mesh, &record);
-            if ui
-                .button("Map sockets and clips automatically")
-                .on_hover_text("Match bone and clip names")
-                .clicked()
-            {
-                gltf_info::apply_suggestions(&mut record, &info);
-            }
-            let bones = if info.bones.is_empty() {
-                &info.nodes
+            if let Err(reason) = spec.validate() {
+                ui.colored_label(ui.visuals().error_fg_color, reason);
             } else {
-                &info.bones
-            };
-            ui.label(format!("{} bones, {} clips", bones.len(), info.clips.len()));
-            mapping(ui, &mut record, "sockets", &SOCKETS, bones);
-            let clips: Vec<String> = info.clips.iter().map(|c| c.name.clone()).collect();
-            mapping(ui, &mut record, "animations", &ACTIONS, &clips);
-            egui::CollapsingHeader::new("Clips")
-                .id_salt("clip_list")
-                .show(ui, |ui| {
-                    for (i, clip) in info.clips.iter().enumerate() {
-                        ui.push_id(i, |ui| {
-                            ui.label(format!("{}  ({:.2} s)", clip.name, clip.duration_secs));
+                let (mesh, triangles, submeshes) = procedural_preview(
+                    &mut state.proc_preview,
+                    state.preview_variant,
+                    state.preview_action,
+                    state.preview_phase,
+                    &spec,
+                );
+                preview(ui, &mut state.camera, mesh, &record);
+                if spec.variant_count() > 1 {
+                    let max_var = spec.variant_count().saturating_sub(1);
+                    let mut variant = state.preview_variant.min(max_var);
+                    if ui
+                        .add(egui::Slider::new(&mut variant, 0..=max_var).text("Variant"))
+                        .changed()
+                    {
+                        state.preview_variant = variant;
+                    }
+                }
+                ui.label(format!("{triangles} triangles, {submeshes} submeshes"));
+                if matches!(spec, ProceduralModelSpec::Actor(_)) {
+                    let action_options: Vec<&str> =
+                        AnimationAction::all().iter().map(|a| a.as_str()).collect();
+                    let mut current_action = state.preview_action.as_str().to_string();
+                    ui.horizontal(|ui| {
+                        ui.label("Action");
+                        if combo(ui, "proc_action", &mut current_action, &action_options)
+                            && let Some(&selected_action) = AnimationAction::all()
+                                .iter()
+                                .find(|a| a.as_str() == current_action)
+                        {
+                            state.preview_action = selected_action;
+                        }
+                    });
+                    ui.add(egui::Slider::new(&mut state.preview_phase, 0.0..=1.0).text("Phase"));
+                    egui::CollapsingHeader::new("Bones and sockets")
+                        .id_salt("proc_bone_list")
+                        .show(ui, |ui| {
+                            ui.strong("Sockets");
+                            for (socket, bone) in spec.default_sockets().all_entries() {
+                                ui.push_id(socket, |ui| {
+                                    ui.label(format!("{socket} -> {bone}"));
+                                });
+                            }
+                            ui.separator();
+                            ui.strong("Bones");
+                            for (i, bone) in spec.expected_bone_names().iter().enumerate() {
+                                ui.push_id(i, |ui| {
+                                    ui.label(bone);
+                                });
+                            }
                         });
-                    }
-                });
-            egui::CollapsingHeader::new("Bones and nodes")
-                .id_salt("bone_list")
-                .show(ui, |ui| {
-                    for (i, node) in info.nodes.iter().enumerate() {
-                        ui.push_id(i, |ui| ui.label(node));
-                    }
-                });
+                }
+            }
+
+            let recommended = spec.recommended_collider();
+            if ui
+                .button("Apply Recommended Collider")
+                .on_hover_text(format!("{recommended:?}"))
+                .clicked()
+                && let Ok(value) = serde_json::to_value(&recommended)
+            {
+                record["collider"] = value;
+            }
         });
+
     if record != before {
         update(project, index, record, None);
         ui.ctx().request_repaint();

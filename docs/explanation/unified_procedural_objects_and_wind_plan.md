@@ -320,17 +320,17 @@ library (`crates/acrux-client/assets/shaders/wind_common.wesl`) across
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `crates/acrux-domain/src/procedural.rs` exported with all procedural spec
-      structs, enums, validators, and `recommended_collider` formulas.
-- [ ] `StrongholdDefinition::kind` converted to required `ContentId` across all
-      7 domain, sim, SDK, and campaign RON sites.
-- [ ] `ModelAssetDef` and `ModelDatabase` updated with `ModelVisualSource`
-      (`.glb` overrides `procedural`).
-- [ ] `ScatterRule::variants`, `ScatterInstance::variant_seed`, and
+- [x] `crates/acrux-domain/src/procedural.rs` exported with all procedural spec
+      structs, enums, validators, and `recommended_collider` formulas. (completed)
+- [x] `StrongholdDefinition::kind` converted to required `ContentId` across all
+      7 domain, sim, SDK, and campaign RON sites. (completed)
+- [x] `ModelAssetDef` and `ModelDatabase` updated with `ModelVisualSource`
+      (`.glb` overrides `procedural`). (completed)
+- [x] `ScatterRule::variants`, `ScatterInstance::variant_seed`, and
       `crates/acrux-sdk/src/editor/schema/procedural.rs` wired across domain,
-      terrain, SDK schema/validation, and `outdoor_meadow.ron`.
-- [ ] Pure-Rust `crates/acrux-terrain/src/procgen/{mod.rs,builder.rs}` core and
-      Phase 1 unit tests passing.
+      terrain, SDK schema/validation, and `outdoor_meadow.ron`. (completed)
+- [x] Pure-Rust `crates/acrux-terrain/src/procgen/{mod.rs,builder.rs}` core and
+      Phase 1 unit tests passing. (completed)
 
 #### 1.6 Success Criteria
 
@@ -493,19 +493,19 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] Required `WindConfig`, updated `GrassConfig`, `TreeConfig`, and
+- [x] Required `WindConfig`, updated `GrassConfig`, `TreeConfig`, and
       `BuildingConfig` across `areas.rs`, SDK schema/validator,
-      `templates/area.ron`, `outdoor_meadow.ron`, and all test literals.
-- [ ] `crates/acrux-client/assets/shaders/wind_common.wesl` and
+      `templates/area.ron`, `outdoor_meadow.ron`, and all test literals. (completed)
+- [x] `crates/acrux-client/assets/shaders/wind_common.wesl` and
       `crates/acrux-client/src/wind.rs` (`WindFieldUniform`, `WindSettings`,
-      `BuildingSettings`, `OutdoorEnvironmentParams`, `WindPlugin`).
-- [ ] `grass.rs`, `grass/pipeline.rs`, and `grass_instanced.wgsl` migrated to
+      `BuildingSettings`, `OutdoorEnvironmentParams`, `WindPlugin`). (completed)
+- [x] `grass.rs`, `grass/pipeline.rs`, and `grass_instanced.wgsl` migrated to
       176-byte `GrassWindUniform`, 5 `GroundcoverShape` meshes, and
-      `wind_common.wesl`.
-- [ ] `foliage_wind.wesl`, `foliage_material.rs`, `building_weathering.wesl`,
+      `wind_common.wesl`. (completed)
+- [x] `foliage_wind.wesl`, `foliage_material.rs`, `building_weathering.wesl`,
       and `building_material.rs` (`TreeSettings`, `FoliageWindMaterial`,
-      `512x256` RGB-dilated leaf atlas, `BuildingWeatheringMaterial`).
-- [ ] Phase 2 unit, doctest, SDK scaffold, and headless tests passing.
+      `512x256` RGB-dilated leaf atlas, `BuildingWeatheringMaterial`). (completed)
+- [x] Phase 2 unit, doctest, SDK scaffold, and headless tests passing. (completed)
 
 #### 2.6 Success Criteria
 
@@ -582,15 +582,15 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `crates/acrux-terrain/src/procgen/tree.rs` (5 `BranchingStyle` grammars
-      including `BareSkeletal`, 5 `LeafCardPattern` UV cells, `Lod0`/`Lod1`).
-- [ ] `crates/acrux-terrain/src/procgen/shrub.rs` and
-      `crates/acrux-terrain/src/procgen/boulder.rs`.
-- [ ] `crates/acrux-client/src/procedural_models.rs` (`ProceduralModelCache`,
-      `ModelVisualParams`, `attach_model_visual`, `ProceduralModelPlugin`).
-- [ ] `terrain_render.rs`, `area_loader.rs`, and `camera/cutaway.rs` wired to
-      `ModelVisualParams`, `TreeConfig`, and `FoliageWindMaterial` cutaway.
-- [ ] Phase 3 geometry invariant and headless client tests passing.
+- [x] `crates/acrux-terrain/src/procgen/tree.rs` (5 `BranchingStyle` grammars
+      including `BareSkeletal`, 5 `LeafCardPattern` UV cells, `Lod0`/`Lod1`). (completed)
+- [x] `crates/acrux-terrain/src/procgen/shrub.rs` and
+      `crates/acrux-terrain/src/procgen/boulder.rs`. (completed)
+- [x] `crates/acrux-client/src/procedural_models.rs` (`ProceduralModelCache`,
+      `ModelVisualParams`, `attach_model_visual`, `ProceduralModelPlugin`). (completed)
+- [x] `terrain_render.rs`, `area_loader.rs`, and `camera/cutaway.rs` wired to
+      `ModelVisualParams`, `TreeConfig`, and `FoliageWindMaterial` cutaway. (completed)
+- [x] Phase 3 geometry invariant and headless client tests passing. (completed)
 
 #### 3.6 Success Criteria
 
@@ -670,13 +670,13 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `crates/acrux-terrain/src/procgen/building.rs` implementing all
+- [x] `crates/acrux-terrain/src/procgen/building.rs` implementing all
       `BuildingMassing`, `RoofStyle`, and `WallTrimStyle` grammars at `Lod0` and
-      `Lod1`.
-- [ ] `ProceduralModelCache` multi-surface building PBR material synthesis.
-- [ ] `area_loader.rs` and `stronghold.rs` migrated to `attach_model_visual` and
-      `ModelVisualParams`.
-- [ ] Phase 4 building grammar and stronghold upgrade/NavMesh tests passing.
+      `Lod1`. (completed)
+- [x] `ProceduralModelCache` multi-surface building PBR material synthesis. (completed)
+- [x] `area_loader.rs` and `stronghold.rs` migrated to `attach_model_visual` and
+      `ModelVisualParams`. (completed)
+- [x] Phase 4 building grammar and stronghold upgrade/NavMesh tests passing. (completed)
 
 #### 4.6 Success Criteria
 
@@ -758,18 +758,18 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `crates/acrux-terrain/src/procgen/actor.rs` (`build_actor_rig` for all 4
-      `BodyPlan`s and all 6 `ActorAttachment`s at `Lod0`/`Lod1`).
-- [ ] `crates/acrux-terrain/src/procgen/actor_pose.rs` (`evaluate_actor_pose`
-      for all 4 `BodyPlan`s and all 10 `AnimationAction`s).
-- [ ] `crates/acrux-client/assets/shaders/actor_surface.wesl`,
+- [x] `crates/acrux-terrain/src/procgen/actor.rs` (`build_actor_rig` for all 4
+      `BodyPlan`s and all 6 `ActorAttachment`s at `Lod0`/`Lod1`). (completed)
+- [x] `crates/acrux-terrain/src/procgen/actor_pose.rs` (`evaluate_actor_pose`
+      for all 4 `BodyPlan`s and all 10 `AnimationAction`s). (completed)
+- [x] `crates/acrux-client/assets/shaders/actor_surface.wesl`,
       `crates/acrux-client/src/actor_material.rs`, and
-      `crates/acrux-client/src/actor_animator.rs`.
-- [ ] `party.rs`, `area_loader.rs`, `stronghold.rs`, and
+      `crates/acrux-client/src/actor_animator.rs`. (completed)
+- [x] `party.rs`, `area_loader.rs`, `stronghold.rs`, and
       `gltf_avatar/systems.rs` routed through `attach_actor_visual` /
-      `attach_model_visual` with contact shadow disc and zero `Occluder` tags.
-- [ ] Phase 5 procedural actor rig, pose solver, equipment socket, and headless
-      tests passing.
+      `attach_model_visual` with contact shadow disc and zero `Occluder` tags. (completed)
+- [x] Phase 5 procedural actor rig, pose solver, equipment socket, and headless
+      tests passing. (completed)
 
 #### 5.6 Success Criteria
 
@@ -943,26 +943,26 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `Validator::validate_models`, `validate_party_member`, and
+- [x] `Validator::validate_models`, `validate_party_member`, and
       `CampaignValidationError` (`InvalidProceduralModel`,
       `ProceduralModelHasRigBindings`, `MissingProceduralSocketBone`,
       `MissingProceduralCollider`, `ProceduralColliderMismatch`) implemented and
-      tested in `acrux-sdk`.
-- [ ] `PreviewMesh::from_proc_object`, `PreviewMesh::from_actor_rig`,
+      tested in `acrux-sdk`. (completed)
+- [x] `PreviewMesh::from_proc_object`, `PreviewMesh::from_actor_rig`,
       `MeshLibrary` procedural cache invalidation, `models_tab.rs` Procedural
       Inspector (variant + pose preview, bone list,
       `"Apply Recommended     Collider"`, `.glb` override controls), and
-      `area_panels.rs` `"Models"` label complete.
-- [ ] `data/test_campaign` (`39` model defs: `28` procedural + `11` `.glb`, with
+      `area_panels.rs` `"Models"` label complete. (completed)
+- [x] `data/test_campaign` (`39` model defs: `28` procedural + `11` `.glb`, with
       `hero_knight` demonstrating `.glb` override on `Actor`) and `acrux-sdk`
       starter templates (`templates/models.ron`, `templates/area.ron`,
       `scaffold.rs`, 100% procedural with zero generated `.glb` files) migrated;
       `22` obsolete `.glb` fixtures removed from `glb_builder.rs` and
-      `data/test_campaign/assets/models/`, and count tests updated.
-- [ ] `docs/reference/procedural_objects_and_wind_ron_reference.md` and
+      `data/test_campaign/assets/models/`, and count tests updated. (completed)
+- [x] `docs/reference/procedural_objects_and_wind_ron_reference.md` and
       `docs/how-to/author_procedural_objects_and_glb_overrides.md` created;
       `docs/explanation/implementation.md`, `docs/explanation/next_plans.md`,
-      and `README.md` updated; `make md-lint` passing.
+      and `README.md` updated; `make md-lint` passing. (completed)
 
 #### 6.6 Success Criteria
 

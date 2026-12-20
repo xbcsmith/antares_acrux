@@ -31,6 +31,7 @@ pub mod npc;
 pub mod party;
 pub mod path_security;
 pub mod point_buy;
+pub mod procedural;
 pub mod proficiency;
 pub mod progression;
 pub mod quest;

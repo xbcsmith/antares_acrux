@@ -5,8 +5,9 @@
 //! connections, and edge-case validation.
 
 use acrux_domain::areas::{
-    BiomeSplatLayer, DungeonKitPiece, DungeonPieceSockets, DungeonWfcConfig, GrassConfig,
-    OutdoorGeneratorConfig, PinnedCell, PinnedRoom, SkyConfig, TerrainNoiseConfig, TerrainStamp,
+    BiomeSplatLayer, BuildingConfig, DungeonKitPiece, DungeonPieceSockets, DungeonWfcConfig,
+    GrassConfig, OutdoorGeneratorConfig, PinnedCell, PinnedRoom, SkyConfig, TerrainNoiseConfig,
+    TerrainStamp, TreeConfig, WindConfig,
 };
 use acrux_domain::types::ContentId;
 use acrux_terrain::{TerrainSampler, WfcError, generate_wfc_dungeon};
@@ -61,7 +62,10 @@ fn test_custom_biome_splat_layers_and_road_channel_boost() {
             shoulder_width: 2.0,
             conform_terrain: false,
         }],
+        wind: WindConfig::default(),
         grass: GrassConfig::default(),
+        trees: TreeConfig::default(),
+        buildings: BuildingConfig::default(),
         sky: SkyConfig::default(),
     };
 

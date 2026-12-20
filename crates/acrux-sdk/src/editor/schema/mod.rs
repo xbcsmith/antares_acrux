@@ -10,6 +10,7 @@
 //! default: unit variants are strings, other variants are single-key objects.
 
 pub mod content;
+pub mod procedural;
 pub mod rules;
 pub mod story;
 pub mod world;

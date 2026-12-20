@@ -33,7 +33,7 @@ floats! {
 }
 
 counts! {
-    C_1 = 1; C_5 = 5; C_10 = 10; C_33 = 33; C_64 = 64; C_512 = 512;
+    C_1 = 1; C_5 = 5; C_10 = 10; C_33 = 33; C_64 = 64;
 }
 
 texts! {
@@ -373,6 +373,7 @@ static CLIPS: Shape = Shape::Struct(&[
 pub static MODEL_RECORD: Shape = Shape::Struct(&[
     ("id", &ID),
     ("glb_path", &GLB_PATH),
+    ("procedural", &super::procedural::OPT_PROCEDURAL_MODEL_SPEC),
     ("scene_index", &U32),
     ("scale", &ONE),
     ("axis_scale", &SCALE3),
@@ -417,7 +418,6 @@ pub static PARTY: Shape = Shape::Struct(&[
     ("characters", &MEMBERS),
 ]);
 
-static STRONGHOLD_KIND: Shape = Shape::Choice(&["Keep", "Guildhall", "Bastion"]);
 static STAFF_ROLE: Shape = Shape::Choice(&[
     "Marshal",
     "Steward",
@@ -554,7 +554,7 @@ static ECONOMY: Shape = Shape::Struct(&[
 pub static STRONGHOLD_SETTINGS: Shape = Shape::Struct(&[
     ("id", &ID),
     ("name", &NAME),
-    ("kind", &STRONGHOLD_KIND),
+    ("kind", &ID),
     ("hub_area", &AREA),
     ("starting_treasury", &U32),
     ("starting_resources", &RESOURCES),
@@ -566,7 +566,7 @@ pub static STRONGHOLD_SETTINGS: Shape = Shape::Struct(&[
 pub static STRONGHOLD: Shape = Shape::Struct(&[
     ("id", &ID),
     ("name", &NAME),
-    ("kind", &STRONGHOLD_KIND),
+    ("kind", &ID),
     ("hub_area", &AREA),
     ("starting_treasury", &U32),
     ("starting_resources", &RESOURCES),
@@ -589,6 +589,8 @@ static NOISE: Shape = Shape::Struct(&[
     ("moisture_frequency", &Shape::Float(0.008)),
     ("temperature_frequency", &Shape::Float(0.006)),
     ("domain_warp_strength", &F_4),
+    ("terrace_steps", &ZERO),
+    ("cliff_slope_deg", &Shape::Float(36.0)),
 ]);
 static SPLAT_LAYER: Shape = Shape::Struct(&[
     ("id", &ID),
@@ -616,7 +618,7 @@ static SALT: Shape = Shape::Int {
 };
 static SCATTER_RULE: Shape = Shape::Struct(&[
     ("id", &ID),
-    ("model_id", &MODEL),
+    ("variants", &super::procedural::SCATTER_VARIANTS),
     ("min_spacing_m", &F_4),
     ("density", &ONE),
     ("scale_range", &SCALE_RANGE),
@@ -671,18 +673,6 @@ pub static STAMP: Shape = Shape::Enum(&[
     },
 ]);
 static STAMPS: Shape = Shape::List(&STAMP);
-static GRASS: Shape = Shape::Struct(&[
-    ("enabled", &YES),
-    ("blades_per_chunk", &C_512),
-    ("blade_height", &F_0_4),
-    ("blade_width", &F_0_1),
-    ("wind_strength", &F_0_1),
-    ("wind_speed", &F_2),
-    ("tint_color", &RGBA),
-    ("min_elevation", &ZERO),
-    ("max_elevation", &F_32),
-    ("max_slope_deg", &F_32),
-]);
 static SKY: Shape = Shape::Struct(&[
     ("day_sky_color", &RGBA),
     ("dusk_dawn_sky_color", &RGBA),
@@ -700,7 +690,10 @@ static OUTDOOR: Shape = Shape::Struct(&[
     ("biome_splat_layers", &SPLAT_LAYERS),
     ("scatter_tables", &SCATTER_RULES),
     ("stamps", &STAMPS),
-    ("grass", &GRASS),
+    ("wind", &super::procedural::WIND),
+    ("grass", &super::procedural::GRASS),
+    ("trees", &super::procedural::TREES),
+    ("buildings", &super::procedural::BUILDINGS),
     ("sky", &SKY),
 ]);
 

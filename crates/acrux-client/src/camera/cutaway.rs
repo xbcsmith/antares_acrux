@@ -7,8 +7,11 @@
 //! Instead each occluding mesh is pointed at a cached translucent clone and
 //! pointed back when it stops occluding.
 
+use crate::building_material::BuildingWeatheringMaterial;
+use crate::foliage_material::FoliageWindMaterial;
 use crate::session::{CameraState, ClientSettings, MainCamera, Occluder, PartyAvatar};
 use acrux_domain::config::CameraMode;
+use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -108,7 +111,49 @@ fn parallelogram_hits_box(center: Vec3, u: Vec3, v: Vec3, half: Vec3) -> bool {
     true
 }
 
-/// Marks a mesh currently drawn with a translucent clone.
+/// Material asset capable of producing a translucent cutaway clone.
+pub trait CutawayMaterial: Asset + bevy::pbr::Material {
+    /// Returns a cloned material blended at the supplied opacity multiplier.
+    #[must_use]
+    fn faded_copy(&self, alpha: f32) -> Self;
+}
+
+impl CutawayMaterial for StandardMaterial {
+    fn faded_copy(&self, alpha: f32) -> Self {
+        let mut clone = self.clone();
+        clone.base_color = clone
+            .base_color
+            .with_alpha(clone.base_color.alpha() * alpha);
+        clone.alpha_mode = AlphaMode::Blend;
+        clone
+    }
+}
+
+impl CutawayMaterial for FoliageWindMaterial {
+    fn faded_copy(&self, alpha: f32) -> Self {
+        let mut clone = self.clone();
+        clone.base.base_color = clone
+            .base
+            .base_color
+            .with_alpha(clone.base.base_color.alpha() * alpha);
+        clone.base.alpha_mode = AlphaMode::Blend;
+        clone
+    }
+}
+
+impl CutawayMaterial for BuildingWeatheringMaterial {
+    fn faded_copy(&self, alpha: f32) -> Self {
+        let mut clone = self.clone();
+        clone.base.base_color = clone
+            .base
+            .base_color
+            .with_alpha(clone.base.base_color.alpha() * alpha);
+        clone.base.alpha_mode = AlphaMode::Blend;
+        clone
+    }
+}
+
+/// Marks a [`StandardMaterial`] mesh currently drawn with a translucent clone.
 #[derive(Component, Debug, Clone)]
 pub struct CutawayOriginal {
     /// Occluder responsible for the swap.
@@ -119,31 +164,162 @@ pub struct CutawayOriginal {
     pub faded: Handle<StandardMaterial>,
 }
 
-/// Translucent clones keyed by the material they were made from.
-#[derive(Resource, Debug, Default)]
-pub(crate) struct CutawayCache(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
+/// Marks a custom-material mesh currently drawn with a translucent clone.
+#[derive(Component, Debug, Clone)]
+pub struct CutawayOriginalFor<M: Asset> {
+    /// Occluder responsible for the swap.
+    pub owner: Entity,
+    /// Material to restore.
+    pub original: Handle<M>,
+    /// Translucent clone that replaced it.
+    pub faded: Handle<M>,
+}
 
-impl CutawayCache {
+/// Translucent clones keyed by the material they were made from.
+#[derive(Resource, Debug)]
+pub struct CutawayCache<M: Asset = StandardMaterial>(HashMap<AssetId<M>, Handle<M>>);
+
+impl<M: Asset> Default for CutawayCache<M> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<M: CutawayMaterial> CutawayCache<M> {
     fn faded(
         &mut self,
-        materials: &mut Assets<StandardMaterial>,
-        original: &Handle<StandardMaterial>,
+        materials: &mut Assets<M>,
+        original: &Handle<M>,
         alpha: f32,
-    ) -> Option<Handle<StandardMaterial>> {
+    ) -> Option<Handle<M>> {
         if let Some(handle) = self.0.get(&original.id()) {
             return Some(handle.clone());
         }
         // A material that has not finished loading is retried next frame.
-        let mut clone = materials.get(original)?.clone();
-        clone.base_color = clone
-            .base_color
-            .with_alpha(clone.base_color.alpha() * alpha);
-        clone.alpha_mode = AlphaMode::Blend;
+        let clone = materials.get(original)?.faded_copy(alpha);
         let handle = materials.add(clone);
         // Forget clones of materials that were unloaded with their area.
         self.0.retain(|id, _| materials.get(*id).is_some());
         self.0.insert(original.id(), handle.clone());
         Some(handle)
+    }
+}
+
+#[derive(SystemParam)]
+pub(crate) struct StandardCutawayPass<'w, 's> {
+    cache: ResMut<'w, CutawayCache<StandardMaterial>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    opaque: Query<'w, 's, &'static MeshMaterial3d<StandardMaterial>, Without<CutawayOriginal>>,
+    swapped: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static MeshMaterial3d<StandardMaterial>,
+            &'static CutawayOriginal,
+        ),
+    >,
+}
+
+impl StandardCutawayPass<'_, '_> {
+    fn apply(
+        &mut self,
+        commands: &mut Commands,
+        children: &Query<&Children>,
+        occluding: &HashSet<Entity>,
+        alpha: f32,
+    ) {
+        let Some(ref mut materials) = self.materials else {
+            return;
+        };
+        for (entity, material, cutaway) in &self.swapped {
+            if occluding.contains(&cutaway.owner) {
+                continue;
+            }
+            let mut entity = commands.entity(entity);
+            // Leave the material alone if something else has replaced it since.
+            if material.0 == cutaway.faded {
+                entity.try_insert(MeshMaterial3d(cutaway.original.clone()));
+            }
+            entity.try_remove::<CutawayOriginal>();
+        }
+        // Revisited every frame so meshes that load late are faded too.
+        for &owner in occluding {
+            for entity in std::iter::once(owner).chain(children.iter_descendants(owner)) {
+                let Ok(material) = self.opaque.get(entity) else {
+                    continue;
+                };
+                let Some(faded) = self.cache.faded(materials, &material.0, alpha) else {
+                    continue;
+                };
+                commands.entity(entity).try_insert((
+                    CutawayOriginal {
+                        owner,
+                        original: material.0.clone(),
+                        faded: faded.clone(),
+                    },
+                    MeshMaterial3d(faded),
+                ));
+            }
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub(crate) struct CutawayPass<'w, 's, M: CutawayMaterial> {
+    cache: ResMut<'w, CutawayCache<M>>,
+    materials: Option<ResMut<'w, Assets<M>>>,
+    opaque: Query<'w, 's, &'static MeshMaterial3d<M>, Without<CutawayOriginalFor<M>>>,
+    swapped: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static MeshMaterial3d<M>,
+            &'static CutawayOriginalFor<M>,
+        ),
+    >,
+}
+
+impl<M: CutawayMaterial> CutawayPass<'_, '_, M> {
+    fn apply(
+        &mut self,
+        commands: &mut Commands,
+        children: &Query<&Children>,
+        occluding: &HashSet<Entity>,
+        alpha: f32,
+    ) {
+        let Some(ref mut materials) = self.materials else {
+            return;
+        };
+        for (entity, material, cutaway) in &self.swapped {
+            if occluding.contains(&cutaway.owner) {
+                continue;
+            }
+            let mut entity = commands.entity(entity);
+            if material.0 == cutaway.faded {
+                entity.try_insert(MeshMaterial3d(cutaway.original.clone()));
+            }
+            entity.try_remove::<CutawayOriginalFor<M>>();
+        }
+        for &owner in occluding {
+            for entity in std::iter::once(owner).chain(children.iter_descendants(owner)) {
+                let Ok(material) = self.opaque.get(entity) else {
+                    continue;
+                };
+                let Some(faded) = self.cache.faded(materials, &material.0, alpha) else {
+                    continue;
+                };
+                commands.entity(entity).try_insert((
+                    CutawayOriginalFor {
+                        owner,
+                        original: material.0.clone(),
+                        faded: faded.clone(),
+                    },
+                    MeshMaterial3d(faded),
+                ));
+            }
+        }
     }
 }
 
@@ -153,18 +329,14 @@ pub(crate) fn update_cutaway(
     mut commands: Commands,
     settings: Res<ClientSettings>,
     state: Res<CameraState>,
-    mut cache: ResMut<CutawayCache>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
     cameras: Query<&Transform, With<MainCamera>>,
     avatars: Query<&Transform, With<PartyAvatar>>,
     occluders: Query<(Entity, &Occluder, &GlobalTransform)>,
     children: Query<&Children>,
-    opaque: Query<&MeshMaterial3d<StandardMaterial>, Without<CutawayOriginal>>,
-    swapped: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &CutawayOriginal)>,
+    mut standard: StandardCutawayPass,
+    mut foliage: CutawayPass<FoliageWindMaterial>,
+    mut building: CutawayPass<BuildingWeatheringMaterial>,
 ) {
-    let Some(mut materials) = materials else {
-        return;
-    };
     let config = &settings.0.camera.isometric;
 
     let mut occluding = HashSet::new();
@@ -192,37 +364,9 @@ pub(crate) fn update_cutaway(
         }
     }
 
-    for (entity, material, cutaway) in &swapped {
-        if occluding.contains(&cutaway.owner) {
-            continue;
-        }
-        let mut entity = commands.entity(entity);
-        // Leave the material alone if something else has replaced it since.
-        if material.0 == cutaway.faded {
-            entity.try_insert(MeshMaterial3d(cutaway.original.clone()));
-        }
-        entity.try_remove::<CutawayOriginal>();
-    }
-
-    // Revisited every frame so meshes that load late are faded too.
-    for &owner in &occluding {
-        for entity in std::iter::once(owner).chain(children.iter_descendants(owner)) {
-            let Ok(material) = opaque.get(entity) else {
-                continue;
-            };
-            let Some(faded) = cache.faded(&mut materials, &material.0, config.cutaway_alpha) else {
-                continue;
-            };
-            commands.entity(entity).try_insert((
-                CutawayOriginal {
-                    owner,
-                    original: material.0.clone(),
-                    faded: faded.clone(),
-                },
-                MeshMaterial3d(faded),
-            ));
-        }
-    }
+    standard.apply(&mut commands, &children, &occluding, config.cutaway_alpha);
+    foliage.apply(&mut commands, &children, &occluding, config.cutaway_alpha);
+    building.apply(&mut commands, &children, &occluding, config.cutaway_alpha);
 }
 
 #[cfg(test)]
@@ -309,13 +453,34 @@ mod tests {
                 mode: CameraMode::Isometric,
                 ..default()
             })
-            .init_resource::<CutawayCache>()
+            .init_resource::<CutawayCache<StandardMaterial>>()
+            .init_resource::<CutawayCache<FoliageWindMaterial>>()
+            .init_resource::<CutawayCache<BuildingWeatheringMaterial>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<FoliageWindMaterial>>()
+            .init_resource::<Assets<BuildingWeatheringMaterial>>()
             .add_systems(Update, update_cutaway);
         let original = app
             .world_mut()
             .resource_mut::<Assets<StandardMaterial>>()
             .add(StandardMaterial::default());
+        let original_foliage = app
+            .world_mut()
+            .resource_mut::<Assets<FoliageWindMaterial>>()
+            .add(FoliageWindMaterial {
+                base: StandardMaterial {
+                    alpha_mode: AlphaMode::Mask(0.45),
+                    ..default()
+                },
+                extension: Default::default(),
+            });
+        let original_building = app
+            .world_mut()
+            .resource_mut::<Assets<BuildingWeatheringMaterial>>()
+            .add(BuildingWeatheringMaterial {
+                base: StandardMaterial::default(),
+                extension: Default::default(),
+            });
         let world = app.world_mut();
         world.spawn((MainCamera, Transform::from_translation(CAMERA)));
         world.spawn((
@@ -338,6 +503,14 @@ mod tests {
             .world_mut()
             .spawn((MeshMaterial3d(original.clone()), ChildOf(owner)))
             .id();
+        let foliage_mesh = app
+            .world_mut()
+            .spawn((MeshMaterial3d(original_foliage.clone()), ChildOf(owner)))
+            .id();
+        let building_mesh = app
+            .world_mut()
+            .spawn((MeshMaterial3d(original_building.clone()), ChildOf(owner)))
+            .id();
         app.update();
 
         let current = |app: &App, entity: Entity| {
@@ -347,10 +520,60 @@ mod tests {
         };
         assert_ne!(current(&app, mesh), Some(original.clone()));
         assert_eq!(current(&app, bystander), Some(original.clone()));
+        let faded_foliage = app
+            .world()
+            .get::<MeshMaterial3d<FoliageWindMaterial>>(foliage_mesh)
+            .map(|m| m.0.clone());
+        assert_ne!(faded_foliage, Some(original_foliage.clone()));
+        if let Some(ref handle) = faded_foliage
+            && let Some(mat) = app
+                .world()
+                .resource::<Assets<FoliageWindMaterial>>()
+                .get(handle)
+        {
+            assert_eq!(mat.base.alpha_mode, AlphaMode::Blend);
+            assert!(mat.base.base_color.alpha() < 1.0);
+        }
+        let faded_building = app
+            .world()
+            .get::<MeshMaterial3d<BuildingWeatheringMaterial>>(building_mesh)
+            .map(|m| m.0.clone());
+        assert_ne!(faded_building, Some(original_building.clone()));
+        if let Some(ref handle) = faded_building
+            && let Some(mat) = app
+                .world()
+                .resource::<Assets<BuildingWeatheringMaterial>>()
+                .get(handle)
+        {
+            assert_eq!(mat.base.alpha_mode, AlphaMode::Blend);
+            assert!(mat.base.base_color.alpha() < 1.0);
+        }
 
         app.world_mut().resource_mut::<CameraState>().mode = CameraMode::ThirdPerson;
         app.update();
         assert_eq!(current(&app, mesh), Some(original.clone()));
         assert!(app.world().get::<CutawayOriginal>(mesh).is_none());
+        assert_eq!(
+            app.world()
+                .get::<MeshMaterial3d<FoliageWindMaterial>>(foliage_mesh)
+                .map(|m| m.0.clone()),
+            Some(original_foliage)
+        );
+        assert!(
+            app.world()
+                .get::<CutawayOriginalFor<FoliageWindMaterial>>(foliage_mesh)
+                .is_none()
+        );
+        assert_eq!(
+            app.world()
+                .get::<MeshMaterial3d<BuildingWeatheringMaterial>>(building_mesh)
+                .map(|m| m.0.clone()),
+            Some(original_building)
+        );
+        assert!(
+            app.world()
+                .get::<CutawayOriginalFor<BuildingWeatheringMaterial>>(building_mesh)
+                .is_none()
+        );
     }
 }

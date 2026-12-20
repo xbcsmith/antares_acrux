@@ -25,6 +25,10 @@
 //! Phase 4 adds tactical combat ([`AcruxPhase4Plugin`]): the movement ribbon,
 //! ground decals, initiative ribbon, turn bar, overhead plates, and combat input.
 
+/// Procedural actor skeletal animation and look-at target tracking.
+pub mod actor_animator;
+/// Cloth-wind, ground weathering, and snow material extension for procedural actors.
+pub mod actor_material;
 /// Ambient actor presentation, gait animation, and crowd agents.
 pub mod actors;
 /// Campaign area loading for outdoor heightmap and WFC `.glb` dungeon zones.
@@ -33,6 +37,8 @@ pub mod area_loader;
 pub mod audio;
 /// Exploration banter speech bubbles.
 pub mod banter;
+/// World-space building weathering, ground grime, and snow material extension.
+pub mod building_material;
 /// Third-Person and Isometric Tactical cameras.
 pub mod camera;
 /// Tactical combat visuals, HUD, and input.
@@ -43,6 +49,8 @@ pub mod dialogue;
 /// Door swinging, collision, and navigation mesh exclusion.
 pub mod doors;
 mod event_log;
+/// Connected-skeleton foliage wind material, procedural leaf atlas, and tree settings.
+pub mod foliage_material;
 /// GLTF 2.0 scene caching, normalization nodes, skeletal animations, and equipment sockets.
 pub mod gltf_avatar;
 /// GPU-instanced wind-swaying grass pipeline and blade mesh builder.
@@ -60,6 +68,8 @@ pub mod movement_world;
 pub mod navigation;
 /// Party avatar spawning, simulation bridge, and animation sync.
 pub mod party;
+/// Procedural model mesh/material cache, visual attachment helper, and shader uniform sync.
+pub mod procedural_models;
 /// `bevy_egui` management screens: inventory, merchant, spellbook, inn, temple,
 /// training, rest, containers, and the pause/save/load menu.
 pub mod screens;
@@ -73,6 +83,8 @@ pub mod stronghold;
 pub mod terrain_material;
 /// Chunked procedural terrain streaming, `avian3d` colliders, and biome scatter spawning.
 pub mod terrain_render;
+/// Shared pause-aware wind field clock, GPU wind uniforms, and building settings.
+pub mod wind;
 
 use bevy::prelude::*;
 
@@ -84,6 +96,9 @@ impl Plugin for AcruxPhase1Plugin {
         app.add_plugins((
             gltf_avatar::GltfAvatarPlugin,
             terrain_render::TerrainRenderPlugin,
+            procedural_models::ProceduralModelPlugin,
+            actor_material::ActorMaterialPlugin,
+            actor_animator::ActorAnimatorPlugin,
             area_loader::AreaLoaderPlugin,
         ));
     }
