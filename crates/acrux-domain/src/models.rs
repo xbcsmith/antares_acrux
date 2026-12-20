@@ -7,6 +7,7 @@
 //! transforms, collider specifications, skeleton bone sockets, and named
 //! skeletal animation clip mappings.
 
+use crate::procedural::ProceduralModelSpec;
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -305,13 +306,34 @@ fn default_axis_scale() -> [f32; 3] {
     [1.0, 1.0, 1.0]
 }
 
-/// Complete manifest entry for a single GLTF 2.0 (`.glb`) 3D asset.
+/// Resolved visual source for a [`ModelAssetDef`].
+///
+/// Non-empty [`ModelAssetDef::glb_path`] values always override
+/// [`ModelAssetDef::procedural`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ModelVisualSource<'a> {
+    /// Load and spawn a `.glb` scene asset.
+    Glb {
+        /// Campaign-relative `.glb` path.
+        path: &'a str,
+        /// GLTF scene index to instantiate.
+        scene_index: usize,
+    },
+    /// Generate meshes and materials procedurally from a spec.
+    Procedural(&'a ProceduralModelSpec),
+}
+
+/// Complete manifest entry for a single `.glb` or procedural 3D asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelAssetDef {
     /// Unique content slug identifying this model.
     pub id: ContentId,
-    /// Campaign-relative path to the `.glb` binary file.
+    /// Campaign-relative path to the `.glb` binary file (empty for procedural-only models).
+    #[serde(default)]
     pub glb_path: String,
+    /// Optional procedural generation specification (used when `glb_path` is empty).
+    #[serde(default)]
+    pub procedural: Option<ProceduralModelSpec>,
     /// GLTF scene index to spawn (defaults to `0`).
     #[serde(default)]
     pub scene_index: usize,
@@ -347,6 +369,59 @@ impl ModelAssetDef {
             self.scale * self.axis_scale[1],
             self.scale * self.axis_scale[2],
         ]
+    }
+
+    /// Resolves the authoritative visual source for this model.
+    ///
+    /// A non-empty `glb_path` (after trimming whitespace) always overrides
+    /// `procedural`.
+    #[must_use]
+    pub fn visual_source(&self) -> Option<ModelVisualSource<'_>> {
+        let trimmed = self.glb_path.trim();
+        if !trimmed.is_empty() {
+            Some(ModelVisualSource::Glb {
+                path: trimmed,
+                scene_index: self.scene_index,
+            })
+        } else {
+            self.procedural.as_ref().map(ModelVisualSource::Procedural)
+        }
+    }
+
+    /// Resolves effective equipment sockets for this model.
+    ///
+    /// When [`Self::visual_source`] is a procedural `Actor`, overlays any
+    /// explicit `Some(...)` fields from `self.sockets` onto
+    /// [`ProceduralModelSpec::default_sockets`]; otherwise returns a clone of
+    /// `self.sockets`.
+    #[must_use]
+    pub fn resolved_sockets(&self) -> ModelSockets {
+        if let Some(ModelVisualSource::Procedural(spec @ ProceduralModelSpec::Actor(_))) =
+            self.visual_source()
+        {
+            let mut merged = spec.default_sockets();
+            if let Some(ref b) = self.sockets.hand_r {
+                merged.hand_r = Some(b.clone());
+            }
+            if let Some(ref b) = self.sockets.hand_l {
+                merged.hand_l = Some(b.clone());
+            }
+            if let Some(ref b) = self.sockets.head {
+                merged.head = Some(b.clone());
+            }
+            if let Some(ref b) = self.sockets.back {
+                merged.back = Some(b.clone());
+            }
+            if let Some(ref b) = self.sockets.chest {
+                merged.chest = Some(b.clone());
+            }
+            for (k, v) in &self.sockets.extra {
+                merged.extra.insert(k.clone(), v.clone());
+            }
+            merged
+        } else {
+            self.sockets.clone()
+        }
     }
 
     /// Returns `true` if a child normalization node is required to isolate
@@ -423,16 +498,27 @@ impl ModelDatabase {
     /// Returns [`ModelDatabaseError::InvalidDefinition`] if `glb_path` does not
     /// end with `.glb`, or if scale, offset, or collider dimensions are invalid.
     pub fn validate_definition(def: &ModelAssetDef) -> Result<(), ModelDatabaseError> {
-        if def.glb_path.trim().is_empty() {
+        let has_glb = !def.glb_path.trim().is_empty();
+        if has_glb {
+            if !def.glb_path.trim().to_ascii_lowercase().ends_with(".glb") {
+                return Err(ModelDatabaseError::InvalidDefinition {
+                    id: def.id.clone(),
+                    reason: format!("glb_path '{}' must use the .glb extension", def.glb_path),
+                });
+            }
+        } else if def.procedural.is_none() {
             return Err(ModelDatabaseError::InvalidDefinition {
                 id: def.id.clone(),
-                reason: "glb_path must not be empty".to_string(),
+                reason: "model must specify either a non-empty glb_path or procedural spec"
+                    .to_string(),
             });
         }
-        if !def.glb_path.to_ascii_lowercase().ends_with(".glb") {
+        if let Some(ref spec) = def.procedural
+            && let Err(reason) = spec.validate()
+        {
             return Err(ModelDatabaseError::InvalidDefinition {
                 id: def.id.clone(),
-                reason: format!("glb_path '{}' must use the .glb extension", def.glb_path),
+                reason,
             });
         }
         if !def.scale.is_finite() || def.scale <= 0.0 {
@@ -641,5 +727,83 @@ mod tests {
             ModelDatabase::load_from_str(dup),
             Err(ModelDatabaseError::DuplicateId(_))
         ));
+    }
+
+    #[test]
+    fn test_model_database_validate_definition_modes_returns_expected() {
+        use crate::procedural::{ProceduralActorSpec, ProceduralTreeSpec};
+
+        let make_def = |glb_path: &str, procedural: Option<ProceduralModelSpec>| ModelAssetDef {
+            id: ContentId::new("m").unwrap_or_else(|_| unreachable!("valid slug")),
+            glb_path: glb_path.to_string(),
+            procedural,
+            scene_index: 0,
+            scale: 1.0,
+            axis_scale: [1.0, 1.0, 1.0],
+            y_offset: 0.0,
+            yaw_offset_deg: 0.0,
+            collider: ColliderSpec::None,
+            sockets: ModelSockets::default(),
+            animations: AnimationClips::default(),
+        };
+
+        let bad_tree = ProceduralTreeSpec {
+            height_m: 0.0,
+            ..ProceduralTreeSpec::default()
+        };
+
+        let cases = [
+            ("glb_only", make_def("a.glb", None), true, Some(true)),
+            (
+                "proc_only",
+                make_def(
+                    "",
+                    Some(ProceduralModelSpec::Tree(ProceduralTreeSpec::default())),
+                ),
+                true,
+                Some(false),
+            ),
+            (
+                "glb_overrides_proc",
+                make_def(
+                    "override.glb",
+                    Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
+                ),
+                true,
+                Some(true),
+            ),
+            ("neither", make_def("", None), false, None),
+            ("bad_ext", make_def("a.obj", None), false, None),
+            (
+                "invalid_proc_even_with_glb",
+                make_def("override.glb", Some(ProceduralModelSpec::Tree(bad_tree))),
+                false,
+                None,
+            ),
+        ];
+
+        for (label, def, expect_ok, expect_glb) in cases {
+            assert_eq!(
+                ModelDatabase::validate_definition(&def).is_ok(),
+                expect_ok,
+                "case {label}"
+            );
+            if let Some(is_glb) = expect_glb {
+                assert_eq!(
+                    matches!(def.visual_source(), Some(ModelVisualSource::Glb { .. })),
+                    is_glb,
+                    "visual source mismatch for {label}"
+                );
+            }
+        }
+
+        let mut actor_def = make_def(
+            "",
+            Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
+        );
+        actor_def.sockets.hand_r = Some("custom_r".to_string());
+        let sockets = actor_def.resolved_sockets();
+        assert_eq!(sockets.hand_r.as_deref(), Some("custom_r"));
+        assert_eq!(sockets.hand_l.as_deref(), Some("hand_l"));
     }
 }

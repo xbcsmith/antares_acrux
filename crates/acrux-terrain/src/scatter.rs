@@ -28,6 +28,8 @@ pub struct ScatterInstance {
     pub normal: [f32; 3],
     /// Uniform scale factor.
     pub scale: f32,
+    /// Deterministic per-instance seed for procedural variant selection and jitter.
+    pub variant_seed: u64,
 }
 
 /// Generates deterministic biome prop placements inside terrain chunk `coord`
@@ -42,7 +44,8 @@ pub struct ScatterInstance {
 ///
 /// ```
 /// use acrux_domain::areas::{
-///     GrassConfig, OutdoorGeneratorConfig, ScatterRule, SkyConfig, TerrainNoiseConfig,
+///     BuildingConfig, GrassConfig, OutdoorGeneratorConfig, ScatterRule, ScatterVariant,
+///     SkyConfig, TerrainNoiseConfig, TreeConfig, WindConfig,
 /// };
 /// use acrux_domain::types::ContentId;
 /// use acrux_terrain::heightmap::{ChunkCoord, TerrainSampler};
@@ -59,7 +62,7 @@ pub struct ScatterInstance {
 ///     biome_splat_layers: Vec::new(),
 ///     scatter_tables: vec![ScatterRule {
 ///         id: rule_id,
-///         model_id,
+///         variants: vec![ScatterVariant { model_id, weight: 1.0 }],
 ///         min_spacing_m: 6.0,
 ///         density: 1.0,
 ///         scale_range: (0.8, 1.2),
@@ -71,7 +74,10 @@ pub struct ScatterInstance {
 ///         seed_salt: 1,
 ///     }],
 ///     stamps: Vec::new(),
+///     wind: WindConfig::default(),
 ///     grass: GrassConfig::default(),
+///     trees: TreeConfig::default(),
+///     buildings: BuildingConfig::default(),
 ///     sky: SkyConfig::default(),
 /// };
 /// let Ok(sampler) = TerrainSampler::new(cfg) else { panic!("valid config"); };
@@ -95,6 +101,15 @@ pub fn generate_chunk_scatter(sampler: &TerrainSampler, coord: ChunkCoord) -> Ve
             || !rule.density.is_finite()
             || rule.density <= 0.0
         {
+            continue;
+        }
+        let total_weight: f32 = rule
+            .variants
+            .iter()
+            .filter(|v| v.weight.is_finite() && v.weight > 0.0)
+            .map(|v| v.weight)
+            .sum();
+        if !total_weight.is_finite() || total_weight <= 0.0 {
             continue;
         }
 
@@ -121,9 +136,28 @@ pub fn generate_chunk_scatter(sampler: &TerrainSampler, coord: ChunkCoord) -> Ve
             if !matches_rule_filters(rule, sample.height, sample.slope_deg, sample.moisture) {
                 continue;
             }
-            if stamps::is_excluded_from_scatter(wx, wz, sample.height, &config.stamps) {
+            if stamps::is_excluded_from_scatter(wx, wz, sample.height, &config.stamps)
+                || stamps::site_excludes_scatter(wx, wz, sampler.building_sites(), 1.5)
+            {
                 continue;
             }
+
+            let mut roll = rng.random::<f32>() * total_weight;
+            let mut selected_model = None;
+            for variant in &rule.variants {
+                if !variant.weight.is_finite() || variant.weight <= 0.0 {
+                    continue;
+                }
+                roll -= variant.weight;
+                selected_model = Some(&variant.model_id);
+                if roll <= 0.0 {
+                    break;
+                }
+            }
+            let Some(model_id) = selected_model else {
+                continue;
+            };
+            let variant_seed = rng.random::<u64>();
 
             let rotation_y = if rule.random_yaw {
                 rng.random::<f32>() * TAU
@@ -149,11 +183,12 @@ pub fn generate_chunk_scatter(sampler: &TerrainSampler, coord: ChunkCoord) -> Ve
             };
 
             instances.push(ScatterInstance {
-                model_id: rule.model_id.clone(),
+                model_id: model_id.clone(),
                 position: [wx, sample.height, wz],
                 rotation_y,
                 normal,
                 scale,
+                variant_seed,
             });
         }
     }
@@ -297,7 +332,8 @@ fn derive_scatter_seed(
 mod tests {
     use super::*;
     use acrux_domain::areas::{
-        GrassConfig, OutdoorGeneratorConfig, SkyConfig, TerrainNoiseConfig, TerrainStamp,
+        BuildingConfig, GrassConfig, OutdoorGeneratorConfig, ScatterVariant, SkyConfig,
+        TerrainNoiseConfig, TerrainStamp, TreeConfig, WindConfig,
     };
 
     fn make_rule(id: &str, model: &str, spacing: f32) -> ScatterRule {
@@ -309,7 +345,10 @@ mod tests {
         };
         ScatterRule {
             id: rule_id,
-            model_id,
+            variants: vec![ScatterVariant {
+                model_id,
+                weight: 1.0,
+            }],
             min_spacing_m: spacing,
             density: 1.0,
             scale_range: (0.85, 1.15),
@@ -336,7 +375,10 @@ mod tests {
             biome_splat_layers: Vec::new(),
             scatter_tables: rules,
             stamps,
+            wind: WindConfig::default(),
             grass: GrassConfig::default(),
+            trees: TreeConfig::default(),
+            buildings: BuildingConfig::default(),
             sky: SkyConfig::default(),
         }
     }
@@ -404,5 +446,105 @@ mod tests {
             assert!((x - 16.0).hypot(z - 16.0) > 8.0);
             assert!((z - 4.0).abs() > 3.5);
         }
+    }
+
+    #[test]
+    fn test_generate_chunk_scatter_weighted_variants_deterministic() {
+        let Ok(rule_id) = ContentId::new("mixed_trees") else {
+            panic!("valid rule id");
+        };
+        let Ok(id_a) = ContentId::new("oak_a") else {
+            panic!("valid model id");
+        };
+        let Ok(id_b) = ContentId::new("pine_b") else {
+            panic!("valid model id");
+        };
+        let Ok(id_zero) = ContentId::new("zero_w") else {
+            panic!("valid model id");
+        };
+        let Ok(id_neg) = ContentId::new("neg_w") else {
+            panic!("valid model id");
+        };
+        let Ok(skip_rule_id) = ContentId::new("skipped_rule") else {
+            panic!("valid rule id");
+        };
+
+        let weighted_rule = ScatterRule {
+            id: rule_id,
+            variants: vec![
+                ScatterVariant {
+                    model_id: id_a.clone(),
+                    weight: 3.0,
+                },
+                ScatterVariant {
+                    model_id: id_b.clone(),
+                    weight: 1.0,
+                },
+                ScatterVariant {
+                    model_id: id_zero.clone(),
+                    weight: 0.0,
+                },
+                ScatterVariant {
+                    model_id: id_neg.clone(),
+                    weight: -2.0,
+                },
+            ],
+            min_spacing_m: 1.8,
+            density: 1.0,
+            scale_range: (0.9, 1.1),
+            slope_range_deg: (0.0, 90.0),
+            elevation_range: (-100.0, 100.0),
+            moisture_range: (0.0, 1.0),
+            align_to_normal: false,
+            random_yaw: true,
+            seed_salt: 99,
+        };
+        let skipped_rule = ScatterRule {
+            id: skip_rule_id,
+            variants: vec![
+                ScatterVariant {
+                    model_id: id_zero.clone(),
+                    weight: 0.0,
+                },
+                ScatterVariant {
+                    model_id: id_neg.clone(),
+                    weight: f32::NAN,
+                },
+            ],
+            ..weighted_rule.clone()
+        };
+
+        let cfg = make_config(2026, vec![weighted_rule, skipped_rule], Vec::new());
+        let Ok(sampler) = TerrainSampler::new(cfg) else {
+            panic!("valid config");
+        };
+
+        let run_a = generate_chunk_scatter(&sampler, ChunkCoord::new(0, 0));
+        let run_b = generate_chunk_scatter(&sampler, ChunkCoord::new(0, 0));
+        assert_eq!(run_a, run_b);
+        assert!(run_a.len() >= 50);
+
+        let mut count_a = 0usize;
+        let mut count_b = 0usize;
+        let mut unique_seeds = std::collections::BTreeSet::new();
+        for inst in &run_a {
+            assert_ne!(inst.model_id, id_zero);
+            assert_ne!(inst.model_id, id_neg);
+            if inst.model_id == id_a {
+                count_a += 1;
+            } else if inst.model_id == id_b {
+                count_b += 1;
+            }
+            unique_seeds.insert(inst.variant_seed);
+        }
+        assert!(
+            count_a > count_b,
+            "expected oak_a ({count_a}) > pine_b ({count_b})"
+        );
+        assert!(count_b > 0, "expected pine_b to be selected at least once");
+        assert!(
+            unique_seeds.len() > 1,
+            "expected distinct variant_seed values"
+        );
     }
 }

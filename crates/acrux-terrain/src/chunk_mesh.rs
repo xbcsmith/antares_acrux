@@ -323,7 +323,8 @@ fn append_skirt_edge(
 mod tests {
     use super::*;
     use acrux_domain::areas::{
-        GrassConfig, OutdoorGeneratorConfig, SkyConfig, TerrainNoiseConfig, TerrainStamp,
+        BuildingConfig, GrassConfig, OutdoorGeneratorConfig, SkyConfig, TerrainNoiseConfig,
+        TerrainStamp, TreeConfig, WindConfig,
     };
 
     fn test_sampler() -> TerrainSampler {
@@ -341,7 +342,10 @@ mod tests {
                 shoulder_width: 1.5,
                 conform_terrain: false,
             }],
+            wind: WindConfig::default(),
             grass: GrassConfig::default(),
+            trees: TreeConfig::default(),
+            buildings: BuildingConfig::default(),
             sky: SkyConfig::default(),
         };
         let Ok(sampler) = TerrainSampler::new(cfg) else {

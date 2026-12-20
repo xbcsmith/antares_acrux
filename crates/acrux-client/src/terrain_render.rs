@@ -4,23 +4,29 @@
 //! Chunked procedural terrain streaming, `avian3d` collider attachment,
 //! biome `.glb` scatter spawning, and GPU grass batch generation.
 
-use crate::gltf_avatar::{
-    GlbHandleCache, ModelDatabaseResource, attach_glb_model, collider_from_spec, spec_half_extents,
-};
+use crate::building_material::BuildingMaterialPlugin;
+use crate::foliage_material::FoliageMaterialPlugin;
+use crate::gltf_avatar::{ModelDatabaseResource, collider_from_spec, spec_half_extents};
 use crate::grass::{
-    DEFAULT_GRASS_PATCH_RADIUS_M, GrassInstanceBatch, GrassInstanceGpu, GrassInstancingPlugin,
-    GrassWindSettings, build_grass_patch_mesh,
+    GrassInstanceBatch, GrassInstanceGpu, GrassInstancingPlugin, GrassWindSettings,
+    build_grass_patch_mesh,
 };
+use crate::procedural_models::{ModelVisualParams, ProceduralModelCache, attach_model_visual};
 use crate::session::Occluder;
 use crate::sky::SkyPlugin;
 use crate::terrain_material::{
     TerrainMaterialPlugin, TerrainSplatMaterial, build_terrain_splat_material,
+    srgb_array_to_linear_vec4,
 };
-use acrux_domain::areas::{GrassConfig, OutdoorGeneratorConfig};
+use crate::wind::WindPlugin;
+use acrux_domain::areas::{
+    BuildingConfig, GrassConfig, GrassLayerConfig, OutdoorGeneratorConfig, TreeConfig,
+};
 use acrux_domain::types::ContentId;
 use acrux_terrain::{
-    ChunkCache, ChunkCoord, ChunkMeshData, LodLevel, TerrainError, TerrainSampler,
-    generate_chunk_scatter, is_excluded_from_scatter,
+    BuildingSiteFootprint, ChunkCache, ChunkCoord, ChunkMeshData, LodLevel, ProcLod, TerrainError,
+    TerrainSample, TerrainSampler, generate_chunk_scatter, is_excluded_from_scatter,
+    site_grass_scale_multiplier,
 };
 use avian3d::prelude::{Collider, RigidBody};
 use bevy::asset::RenderAssetUsages;
@@ -77,10 +83,14 @@ pub struct ActiveTerrainState {
     pub active_chunks: HashMap<ChunkCoord, Entity>,
     /// Shared splatmap PBR material handle for the active outdoor area.
     pub chunk_material: Option<Handle<TerrainSplatMaterial>>,
-    /// Shared grass blade mesh handle for the active outdoor area.
-    pub grass_blade_mesh: Option<Handle<Mesh>>,
+    /// Per-layer grass patch mesh handles aligned with `grass_config.layers`.
+    pub grass_layer_meshes: Vec<Handle<Mesh>>,
     /// Active grass configuration copied from the area definition.
     pub grass_config: GrassConfig,
+    /// Active tree shading and LOD configuration copied from the area definition.
+    pub tree_config: TreeConfig,
+    /// Active building weathering, overgrowth, and LOD configuration copied from the area definition.
+    pub building_config: BuildingConfig,
     /// World-space XZ focus position used when no [`TerrainFocus`] entity is present.
     pub focus_position: Vec3,
 }
@@ -96,18 +106,23 @@ impl ActiveTerrainState {
         area_id: ContentId,
         config: OutdoorGeneratorConfig,
         stream_radius_override: Option<u32>,
+        building_sites: Vec<BuildingSiteFootprint>,
     ) -> Result<(), TerrainError> {
         let radius = stream_radius_override
             .unwrap_or(config.stream_radius_chunks)
             .clamp(1, 4);
         self.grass_config = config.grass.clone();
-        self.sampler = Some(Arc::new(TerrainSampler::new(config)?));
+        self.tree_config = config.trees.clone();
+        self.building_config = config.buildings.clone();
+        self.sampler = Some(Arc::new(
+            TerrainSampler::new(config)?.with_building_sites(building_sites),
+        ));
         self.area_id = Some(area_id);
         self.stream_radius = radius as i32;
         self.cache.clear();
         self.active_chunks.clear();
         self.chunk_material = None;
-        self.grass_blade_mesh = None;
+        self.grass_layer_meshes.clear();
         Ok(())
     }
 
@@ -118,7 +133,9 @@ impl ActiveTerrainState {
         self.cache.clear();
         self.active_chunks.clear();
         self.chunk_material = None;
-        self.grass_blade_mesh = None;
+        self.grass_layer_meshes.clear();
+        self.tree_config = TreeConfig::default();
+        self.building_config = BuildingConfig::default();
     }
 }
 
@@ -199,19 +216,47 @@ pub fn build_chunk_heightfield_collider(data: &ChunkMeshData) -> Collider {
     )
 }
 
-/// Deterministically generates a [`GrassInstanceBatch`] of dense grass patches for one chunk.
+/// Blends the linear terrain splat layer RGB colors at `sample` using the sampler's
+/// normalized splat weights.
+#[must_use]
+pub fn sample_ground_albedo(sampler: &TerrainSampler, sample: &TerrainSample) -> [f32; 3] {
+    const DEFAULTS: [[f32; 4]; 4] = [
+        [0.27, 0.45, 0.18, 1.0],
+        [0.52, 0.51, 0.48, 1.0],
+        [0.48, 0.37, 0.24, 1.0],
+        [0.74, 0.69, 0.56, 1.0],
+    ];
+    let weights = sampler.compute_splat_weights(sample);
+    let layers = &sampler.config().biome_splat_layers;
+    let mut rgb = [0.0_f32; 3];
+    for (idx, weight) in weights.iter().enumerate() {
+        let srgb = layers
+            .get(idx)
+            .map(|layer| layer.albedo_color)
+            .unwrap_or(DEFAULTS[idx]);
+        let lin = srgb_array_to_linear_vec4(srgb);
+        rgb[0] += lin.x * weight;
+        rgb[1] += lin.y * weight;
+        rgb[2] += lin.z * weight;
+    }
+    rgb
+}
+
+/// Deterministically generates a [`GrassInstanceBatch`] of dense grass patches for one
+/// groundcover layer within a chunk.
 ///
 /// Uses a jittered stratified grid scaled by `lod` (`Lod0 = 100%`, `Lod1 = 45%`, `Lod2 = 15%`)
-/// so walkable meadows get an even, continuous carpet while roads, pads, water, and steep
-/// slopes remain crisp and clear.
+/// filtered by elevation, slope, moisture, roads, and scatter exclusions, recording the
+/// underlying linear terrain splat RGB on each instance for seamless root blending.
 #[must_use]
 pub fn build_chunk_grass_batch(
     sampler: &TerrainSampler,
     coord: ChunkCoord,
-    grass: &GrassConfig,
+    layer: &GrassLayerConfig,
     lod: LodLevel,
+    foundation_overgrowth: f32,
 ) -> GrassInstanceBatch {
-    if !grass.enabled || grass.blades_per_chunk == 0 {
+    if layer.blades_per_chunk == 0 {
         return GrassInstanceBatch::default();
     }
 
@@ -220,7 +265,7 @@ pub fn build_chunk_grass_batch(
         LodLevel::Lod1 => 0.45_f32,
         LodLevel::Lod2 => 0.15_f32,
     };
-    let target = ((grass.blades_per_chunk as f32) * lod_factor)
+    let target = ((layer.blades_per_chunk as f32) * lod_factor)
         .round()
         .max(1.0) as usize;
 
@@ -229,12 +274,21 @@ pub fn build_chunk_grass_batch(
     let origin_x = coord.x as f32 * chunk_size;
     let origin_z = coord.z as f32 * chunk_size;
 
+    let layer_salt = layer
+        .id
+        .as_str()
+        .bytes()
+        .fold(0x517C_C1B7_2722_0A95_u64, |acc, b| {
+            acc.wrapping_mul(0x0100_0000_01B3)
+                .wrapping_add(u64::from(b))
+        });
     let seed = cfg
         .seed
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((coord.x as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
         .wrapping_add((coord.z as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
-        ^ 0x6772_6173_735F_7632;
+        ^ 0x6772_6173_735F_7632
+        ^ layer_salt;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
     let cells_per_axis = (target as f32).sqrt().ceil().max(1.0) as usize;
@@ -246,23 +300,35 @@ pub fn build_chunk_grass_batch(
             let wx = origin_x + (cx as f32 + rng.random_range(0.08_f32..0.92_f32)) * cell_size;
             let wz = origin_z + (cz as f32 + rng.random_range(0.08_f32..0.92_f32)) * cell_size;
             let sample = sampler.sample(wx, wz);
-            if sample.height < grass.min_elevation
-                || sample.height > grass.max_elevation
-                || sample.slope_deg > grass.max_slope_deg
+            if sample.height < layer.min_elevation
+                || sample.height > layer.max_elevation
+                || sample.slope_deg > layer.max_slope_deg
+                || sample.moisture < layer.moisture_range.0
+                || sample.moisture > layer.moisture_range.1
                 || sample.road_mask > 0.15
                 || is_excluded_from_scatter(wx, wz, sample.height, &cfg.stamps)
             {
                 continue;
             }
+            let Some(site_mult) = site_grass_scale_multiplier(
+                wx,
+                wz,
+                sampler.building_sites(),
+                foundation_overgrowth,
+            ) else {
+                continue;
+            };
             // Gently taper blade height near the cliff slope limit so the rock border reads cleanly.
             let slope_fade =
-                1.0 - ((sample.slope_deg - (grass.max_slope_deg - 6.0)) / 6.0).clamp(0.0, 0.45);
-            let scale = rng.random_range(0.78_f32..1.38_f32) * slope_fade;
+                1.0 - ((sample.slope_deg - (layer.max_slope_deg - 6.0)) / 6.0).clamp(0.0, 0.45);
+            let scale = rng.random_range(0.78_f32..1.38_f32) * slope_fade * site_mult;
+            let ground_color = sample_ground_albedo(sampler, &sample);
             instances.push(GrassInstanceGpu::new(
                 [wx, sample.height, wz],
                 sample.normal,
                 scale,
                 rng.random_range(0.0_f32..std::f32::consts::TAU),
+                ground_color,
             ));
         }
     }
@@ -271,17 +337,14 @@ pub fn build_chunk_grass_batch(
 }
 
 /// System streaming active terrain chunks (`3x3` / `5x5`) around [`TerrainFocus`],
-/// attaching `avian3d` colliders, splatmap PBR materials, GPU grass batches, and `.glb` scatter props.
-#[allow(clippy::too_many_arguments)]
+/// attaching `avian3d` colliders, splatmap PBR materials, GPU grass batches, and scatter props.
 pub fn stream_terrain_chunks(
     mut commands: Commands,
     mut terrain: ResMut<ActiveTerrainState>,
     focus_query: Query<&Transform, With<TerrainFocus>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut splat_materials: Option<ResMut<Assets<TerrainSplatMaterial>>>,
-    asset_server: Option<Res<AssetServer>>,
     model_db: Res<ModelDatabaseResource>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut visuals: ModelVisualParams,
 ) {
     if let Some(focus_tf) = focus_query.iter().next() {
         terrain.focus_position = focus_tf.translation;
@@ -298,19 +361,23 @@ pub fn stream_terrain_chunks(
     if terrain.chunk_material.is_none()
         && let Some(ref mut mats) = splat_materials
     {
-        let material = build_terrain_splat_material(&sampler.config().biome_splat_layers);
+        let material = build_terrain_splat_material(
+            &sampler.config().biome_splat_layers,
+            sampler.config().noise.cliff_slope_deg,
+        );
         terrain.chunk_material = Some(mats.add(material));
     }
-    if terrain.grass_blade_mesh.is_none()
+    if terrain.grass_layer_meshes.is_empty()
         && terrain.grass_config.enabled
-        && let Some(ref mut mesh_assets) = meshes
+        && !terrain.grass_config.layers.is_empty()
+        && let Some(ref mut mesh_assets) = visuals.meshes
     {
-        let patch = build_grass_patch_mesh(
-            terrain.grass_config.blade_width,
-            terrain.grass_config.blade_height,
-            DEFAULT_GRASS_PATCH_RADIUS_M,
-        );
-        terrain.grass_blade_mesh = Some(mesh_assets.add(patch));
+        terrain.grass_layer_meshes = terrain
+            .grass_config
+            .layers
+            .iter()
+            .map(|layer| mesh_assets.add(build_grass_patch_mesh(layer)))
+            .collect();
     }
 
     let mut desired = HashSet::new();
@@ -340,12 +407,19 @@ pub fn stream_terrain_chunks(
     to_spawn.sort();
 
     let grass_cfg = terrain.grass_config.clone();
+    let foundation_overgrowth = terrain.building_config.foundation_overgrowth;
+    let tree_lod1_dist = terrain.tree_config.lod1_distance_chunks as i32;
     let chunk_mat_handle = terrain.chunk_material.clone();
-    let blade_mesh_handle = terrain.grass_blade_mesh.clone();
+    let layer_mesh_handles = terrain.grass_layer_meshes.clone();
 
     for coord in to_spawn {
         let chebyshev = (coord.x - center.x).abs().max((coord.z - center.z).abs());
         let lod = lod_for_chunk_distance(chebyshev);
+        let proc_lod = if chebyshev >= tree_lod1_dist {
+            ProcLod::Lod1
+        } else {
+            ProcLod::Lod0
+        };
         let chunk_data = terrain.cache.get_or_generate(&sampler, coord, lod).clone();
         let origin = Vec3::from_array(chunk_data.world_origin);
 
@@ -358,7 +432,7 @@ pub fn stream_terrain_chunks(
         if let Some(collider) = build_chunk_trimesh_collider(&chunk_data) {
             chunk_cmd.insert(collider);
         }
-        if let Some(ref mut mesh_assets) = meshes {
+        if let Some(ref mut mesh_assets) = visuals.meshes {
             chunk_cmd.insert(Mesh3d(mesh_assets.add(build_bevy_chunk_mesh(&chunk_data))));
         }
         if let Some(ref mat_handle) = chunk_mat_handle {
@@ -367,18 +441,21 @@ pub fn stream_terrain_chunks(
         let chunk_entity = chunk_cmd.id();
 
         if grass_cfg.enabled {
-            let batch = build_chunk_grass_batch(&sampler, coord, &grass_cfg, lod);
-            if !batch.instances.is_empty() {
-                let mut grass_cmd = commands.spawn((
-                    TerrainGrassEntity { chunk: coord },
-                    batch,
-                    Transform::IDENTITY,
-                    Visibility::default(),
-                    NotShadowCaster,
-                    ChildOf(chunk_entity),
-                ));
-                if let Some(ref blade) = blade_mesh_handle {
-                    grass_cmd.insert(Mesh3d(blade.clone()));
+            for (layer_idx, layer) in grass_cfg.layers.iter().enumerate() {
+                let batch =
+                    build_chunk_grass_batch(&sampler, coord, layer, lod, foundation_overgrowth);
+                if !batch.instances.is_empty() {
+                    let mut grass_cmd = commands.spawn((
+                        TerrainGrassEntity { chunk: coord },
+                        batch,
+                        Transform::IDENTITY,
+                        Visibility::default(),
+                        NotShadowCaster,
+                        ChildOf(chunk_entity),
+                    ));
+                    if let Some(layer_mesh) = layer_mesh_handles.get(layer_idx) {
+                        grass_cmd.insert(Mesh3d(layer_mesh.clone()));
+                    }
                 }
             }
         }
@@ -413,11 +490,14 @@ pub fn stream_terrain_chunks(
                 prop_cmd.insert(Occluder { half_extents });
             }
             let prop_entity = prop_cmd.id();
-            if let Some(ref server) = asset_server {
-                let scene =
-                    glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
-                attach_glb_model(&mut commands, prop_entity, model_def, scene);
-            }
+            attach_model_visual(
+                &mut commands,
+                prop_entity,
+                model_def,
+                inst.variant_seed,
+                proc_lod,
+                &mut visuals,
+            );
         }
 
         terrain.active_chunks.insert(coord, chunk_entity);
@@ -432,6 +512,15 @@ pub struct TerrainRenderPlugin;
 
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<WindPlugin>() {
+            app.add_plugins(WindPlugin);
+        }
+        if !app.is_plugin_added::<FoliageMaterialPlugin>() {
+            app.add_plugins(FoliageMaterialPlugin);
+        }
+        if !app.is_plugin_added::<BuildingMaterialPlugin>() {
+            app.add_plugins(BuildingMaterialPlugin);
+        }
         if !app.is_plugin_added::<TerrainMaterialPlugin>() {
             app.add_plugins(TerrainMaterialPlugin);
         }
@@ -443,6 +532,7 @@ impl Plugin for TerrainRenderPlugin {
         }
         app.init_resource::<ActiveTerrainState>();
         app.init_resource::<GrassWindSettings>();
+        app.init_resource::<ProceduralModelCache>();
         app.add_systems(Update, stream_terrain_chunks);
     }
 }
@@ -450,7 +540,8 @@ impl Plugin for TerrainRenderPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use acrux_domain::areas::{TerrainNoiseConfig, TerrainStamp};
+    use crate::gltf_avatar::GlbHandleCache;
+    use acrux_domain::areas::{TerrainNoiseConfig, TerrainStamp, WindConfig};
 
     fn test_outdoor_config() -> OutdoorGeneratorConfig {
         OutdoorGeneratorConfig {
@@ -467,10 +558,16 @@ mod tests {
                 falloff: 2.0,
                 target_elevation: 3.0,
             }],
+            wind: WindConfig::default(),
             grass: GrassConfig {
-                blades_per_chunk: 64,
-                ..GrassConfig::default()
+                enabled: true,
+                layers: vec![GrassLayerConfig {
+                    blades_per_chunk: 64,
+                    ..GrassLayerConfig::default()
+                }],
             },
+            trees: TreeConfig::default(),
+            buildings: BuildingConfig::default(),
             sky: Default::default(),
         }
     }
@@ -502,7 +599,7 @@ mod tests {
         let configure_res = app
             .world_mut()
             .resource_mut::<ActiveTerrainState>()
-            .configure_outdoor(area_id, test_outdoor_config(), Some(1));
+            .configure_outdoor(area_id, test_outdoor_config(), Some(1), Vec::new());
         assert!(configure_res.is_ok());
 
         app.update();

@@ -516,7 +516,7 @@ fn test_dispatch_hook_reads_stronghold_tier_and_announces_a_siege() {
     let mut rules = fx.sim.rules().clone();
     rules.stronghold = Some(
         StrongholdDefinition::from_ron(
-            r#"(id: "keep", name: "Keep", hub_area: "hub",
+            r#"(id: "keep", name: "Keep", kind: "keep", hub_area: "hub",
             building_slots: [(id: "gate", name: "Gate", position: ((0.0, 0.0, 9.0)),
                 ruined_model_id: "ruin",
                 tiers: [(name: "Timber Gate", model_id: "t1", gold_cost: 100)])],

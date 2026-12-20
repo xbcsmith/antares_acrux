@@ -4,7 +4,7 @@
 //! Structured campaign validation findings and their severities.
 
 use acrux_domain::audio::AudioBus;
-use acrux_domain::models::AnimationAction;
+use acrux_domain::models::{AnimationAction, ColliderSpec};
 use acrux_domain::types::ContentId;
 use std::fmt;
 use thiserror::Error;
@@ -100,6 +100,52 @@ pub enum CampaignValidationError {
         action: AnimationAction,
         /// Expected GLTF animation clip name.
         clip_name: String,
+    },
+    /// A procedural model specification is missing or failed validation.
+    #[error("Model '{model_id}' has invalid procedural specification: {reason}")]
+    InvalidProceduralModel {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Validation failure reason.
+        reason: String,
+    },
+    /// A procedural model declares `.glb` animation clips or non-actor bone sockets.
+    #[error("Procedural model '{model_id}' cannot declare animation clips or non-actor sockets")]
+    ProceduralModelHasRigBindings {
+        /// Model identifier.
+        model_id: ContentId,
+    },
+    /// A procedural actor socket references a bone absent from its body plan skeleton.
+    #[error(
+        "Model '{model_id}' socket '{socket}' references missing procedural bone '{bone_name}'"
+    )]
+    MissingProceduralSocketBone {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Logical socket key (e.g. `hand_r`).
+        socket: String,
+        /// Expected procedural skeleton bone name.
+        bone_name: String,
+    },
+    /// A procedural model has `ColliderSpec::None` despite having a non-empty recommendation.
+    #[error("Procedural model '{model_id}' has no collider; recommended {recommended:?}")]
+    MissingProceduralCollider {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Recommended collider derived from the procedural spec.
+        recommended: ColliderSpec,
+    },
+    /// A procedural model's authored collider diverges significantly from its recommendation.
+    #[error(
+        "Procedural model '{model_id}' collider mismatch: {reason} (recommended {recommended:?})"
+    )]
+    ProceduralColliderMismatch {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Mismatch explanation.
+        reason: String,
+        /// Recommended collider derived from the procedural spec.
+        recommended: ColliderSpec,
     },
     /// An area referenced a `model_id` that is not registered in `models.ron`.
     #[error("Area '{area_id}' ({context}) references unknown model_id '{model_id}'")]
@@ -490,6 +536,8 @@ impl CampaignValidationError {
             | Self::StrongholdHubNotOutdoor { .. }
             | Self::UnobtainableStrongholdResource { .. }
             | Self::OverlappingBuildingPads { .. }
+            | Self::MissingProceduralCollider { .. }
+            | Self::ProceduralColliderMismatch { .. }
             | Self::UnreferencedScript { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
@@ -498,6 +546,9 @@ impl CampaignValidationError {
             | Self::InvalidGlbSceneIndex { .. }
             | Self::MissingGlbSocketBone { .. }
             | Self::MissingGlbAnimationClip { .. }
+            | Self::InvalidProceduralModel { .. }
+            | Self::ProceduralModelHasRigBindings { .. }
+            | Self::MissingProceduralSocketBone { .. }
             | Self::UnknownModelReference { .. }
             | Self::InvalidAreaParameter { .. }
             | Self::InvalidWfcPinnedCell { .. }

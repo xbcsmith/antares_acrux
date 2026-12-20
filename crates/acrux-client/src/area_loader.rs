@@ -5,23 +5,29 @@
 //! static structures, lights, triggers, waypoints, and animated `.glb` actors.
 
 use crate::gltf_avatar::{
-    AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
-    attach_glb_model, collider_from_spec, spec_half_extents,
+    AvatarAnimationState, AvatarEquipment, ModelDatabaseResource, collider_from_spec,
+    spec_half_extents,
 };
 use crate::grass::GrassWindSettings;
+use crate::procedural_models::{
+    ModelVisualParams, attach_actor_visual, attach_model_visual, stable_variant_seed,
+};
 use crate::session::{Occluder, WorldLayer};
 use crate::sky::SkyClock;
 use crate::terrain_render::{ActiveTerrainState, TerrainChunkEntity};
+use crate::wind::WindSettings;
 use acrux_domain::areas::{
     AreaActorSpawn, AreaDefinition, AreaGenerator, AreaLightDef, AreaLightKind, AreaTriggerDef,
     AreaWaypointDef, PlacedStructure, TerrainStamp, TriggerShape,
 };
 use acrux_domain::interaction::{InteractableDef, PropKind};
-use acrux_domain::models::EquipmentSocket;
+use acrux_domain::models::{ColliderSpec, EquipmentSocket, ModelAssetDef};
+use acrux_domain::procedural::ProceduralModelSpec;
 use acrux_domain::scripting::ScriptBindings;
+use acrux_domain::stronghold::StrongholdDefinition;
 use acrux_domain::types::{ContentId, GameTime};
 use acrux_sdk::ContentDatabase;
-use acrux_terrain::{TerrainError, WfcError, generate_wfc_dungeon};
+use acrux_terrain::{BuildingSiteFootprint, ProcLod, TerrainError, WfcError, generate_wfc_dungeon};
 use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -169,8 +175,7 @@ fn spawn_placed_structure(
     structure: &PlacedStructure,
     terrain: &ActiveTerrainState,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) {
     let mut pos = Vec3::from_array(structure.position.to_array());
     if structure.snap_to_terrain
@@ -206,10 +211,15 @@ fn spawn_placed_structure(
         entity_cmd.insert(Occluder { half_extents });
     }
     let root = entity_cmd.id();
-    if let Some(server) = asset_server {
-        let scene = glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
-        attach_glb_model(commands, root, model_def, scene);
-    }
+    let variant_seed = stable_variant_seed(structure.id.as_str(), 0);
+    attach_model_visual(
+        commands,
+        root,
+        model_def,
+        variant_seed,
+        ProcLod::Lod0,
+        visuals,
+    );
 }
 
 fn spawn_area_light(commands: &mut Commands, area_id: &ContentId, light: &AreaLightDef) {
@@ -289,8 +299,7 @@ pub(crate) fn spawn_area_actor(
     actor: &AreaActorSpawn,
     terrain: &ActiveTerrainState,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) -> Entity {
     let mut pos = Vec3::from_array(actor.position.to_array());
     if actor.snap_to_terrain
@@ -337,19 +346,15 @@ pub(crate) fn spawn_area_actor(
         cmd.insert((col, CollisionLayers::new(WorldLayer::Actor, LayerMask::ALL)));
     }
     let root = cmd.id();
-
-    if let Some(server) = asset_server {
-        let scene = glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
-        let gltf_handle = glb_cache.load_gltf(server, &model_def.glb_path);
-        commands
-            .entity(root)
-            .insert(AvatarRig::from_def(model_def, gltf_handle));
-        attach_glb_model(commands, root, model_def, scene);
-    } else {
-        commands
-            .entity(root)
-            .insert(AvatarRig::from_def(model_def, Handle::default()));
-    }
+    let variant_seed = stable_variant_seed(actor.id.as_str(), 0);
+    attach_actor_visual(
+        commands,
+        root,
+        model_def,
+        variant_seed,
+        ProcLod::Lod0,
+        visuals,
+    );
     root
 }
 
@@ -359,8 +364,7 @@ fn spawn_area_interactable(
     def: &InteractableDef,
     terrain: &ActiveTerrainState,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) {
     let mut pos = Vec3::from_array(def.position.to_array());
     if def.snap_to_terrain
@@ -396,10 +400,15 @@ fn spawn_area_interactable(
         cmd.insert(Occluder { half_extents });
     }
     let root = cmd.id();
-    if let Some(server) = asset_server {
-        let scene = glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
-        attach_glb_model(commands, root, model_def, scene);
-    }
+    let variant_seed = stable_variant_seed(def.id.as_str(), 0);
+    attach_model_visual(
+        commands,
+        root,
+        model_def,
+        variant_seed,
+        ProcLod::Lod0,
+        visuals,
+    );
 }
 
 fn spawn_water_planes(
@@ -451,6 +460,59 @@ fn spawn_water_planes(
     }
 }
 
+fn building_footprint_for_model(def: &ModelAssetDef, scale: [f32; 3]) -> Option<[f32; 2]> {
+    let eff = def.effective_scale();
+    let (hx, hz) = if let ColliderSpec::Cuboid { half_extents } = def.collider {
+        if !def.collider.has_valid_dimensions() {
+            return None;
+        }
+        (half_extents[0], half_extents[2])
+    } else if let Some(ProceduralModelSpec::Building(ref b)) = def.procedural {
+        (b.footprint_m[0] * 0.5, b.footprint_m[1] * 0.5)
+    } else {
+        return None;
+    };
+    Some([
+        (hx * eff[0] * scale[0]).abs(),
+        (hz * eff[2] * scale[2]).abs(),
+    ])
+}
+
+fn collect_building_sites(
+    area: &AreaDefinition,
+    model_db: &ModelDatabaseResource,
+    stronghold: Option<&StrongholdDefinition>,
+) -> Vec<BuildingSiteFootprint> {
+    let mut sites = Vec::new();
+    for structure in &area.placed_structures {
+        if let Some(def) = model_db.0.get(&structure.model_id)
+            && let Some(half_extents) = building_footprint_for_model(def, structure.scale)
+        {
+            sites.push(BuildingSiteFootprint {
+                center: [structure.position.x(), structure.position.z()],
+                half_extents,
+                yaw_deg: structure.yaw_deg,
+            });
+        }
+    }
+    if let Some(sh) = stronghold
+        && sh.hub_area == area.id
+    {
+        for slot in &sh.building_slots {
+            if let Some(def) = model_db.0.get(slot.model_at(0))
+                && let Some(half_extents) = building_footprint_for_model(def, [1.0, 1.0, 1.0])
+            {
+                sites.push(BuildingSiteFootprint {
+                    center: [slot.position.x(), slot.position.z()],
+                    half_extents,
+                    yaw_deg: slot.yaw_deg,
+                });
+            }
+        }
+    }
+    sites
+}
+
 /// System that detects active area changes in [`ActiveCampaign`] and materializes the
 /// complete outdoor or WFC dungeon area in the Bevy ECS world.
 #[allow(clippy::too_many_arguments)]
@@ -462,11 +524,9 @@ pub fn sync_active_area(
     mut terrain: ResMut<ActiveTerrainState>,
     mut model_db: ResMut<ModelDatabaseResource>,
     mut sky_clock: ResMut<SkyClock>,
+    mut wind: ResMut<WindSettings>,
     mut grass_wind: ResMut<GrassWindSettings>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut visuals: ModelVisualParams,
 ) {
     let Some(ref mut active_campaign) = campaign else {
         return;
@@ -489,6 +549,7 @@ pub fn sync_active_area(
         commands.entity(chunk_entity).despawn();
     }
     terrain.clear();
+    visuals.proc_cache.clear_area_materials();
 
     model_db.0 = active_campaign.database.models.clone();
     sky_clock.is_outdoor = area.is_outdoor;
@@ -506,14 +567,27 @@ pub fn sync_active_area(
     match &area.generator {
         AreaGenerator::Outdoor(outdoor_cfg) => {
             sky_clock.config = outdoor_cfg.sky.clone();
+            wind.apply_wind_config(&outdoor_cfg.wind);
             grass_wind.apply_grass_config(&outdoor_cfg.grass);
+            visuals.tree_settings.apply_tree_config(&outdoor_cfg.trees);
+            visuals
+                .building_settings
+                .apply_building_config(&outdoor_cfg.buildings);
             if !active_campaign.database.config.enable_grass_instancing {
                 grass_wind.enabled = false;
             }
 
-            if let Err(err) =
-                terrain.configure_outdoor(area.id.clone(), outdoor_cfg.clone(), stream_override)
-            {
+            let building_sites = collect_building_sites(
+                &area,
+                &model_db,
+                active_campaign.database.rules.stronghold.as_ref(),
+            );
+            if let Err(err) = terrain.configure_outdoor(
+                area.id.clone(),
+                outdoor_cfg.clone(),
+                stream_override,
+                building_sites,
+            ) {
                 tracing::error!("Failed to configure outdoor terrain '{}': {err}", area.id);
                 return;
             }
@@ -525,12 +599,15 @@ pub fn sync_active_area(
                 &mut commands,
                 &area.id,
                 &outdoor_cfg.stamps,
-                meshes.as_deref_mut(),
-                materials.as_deref_mut(),
+                visuals.meshes.as_deref_mut(),
+                visuals.standard_materials.as_deref_mut(),
             );
         }
         AreaGenerator::DungeonWfc(wfc_cfg) => {
+            wind.disable();
             grass_wind.enabled = false;
+            visuals.tree_settings.disable();
+            visuals.building_settings.disable();
             let layout = match generate_wfc_dungeon(wfc_cfg) {
                 Ok(l) => l,
                 Err(err) => {
@@ -567,27 +644,24 @@ pub fn sync_active_area(
                         cmd.insert(Occluder { half_extents });
                     }
                     let root = cmd.id();
-                    if let Some(ref server) = asset_server {
-                        let scene = glb_cache.load_scene(
-                            server,
-                            &model_def.glb_path,
-                            model_def.scene_index,
-                        );
-                        attach_glb_model(&mut commands, root, model_def, scene);
-                    }
+                    let grid_salt = (u64::from(piece.grid_pos[0]) << 42)
+                        ^ (u64::from(piece.grid_pos[1]) << 21)
+                        ^ u64::from(piece.grid_pos[2]);
+                    let variant_seed = stable_variant_seed(piece.piece_id.as_str(), grid_salt);
+                    attach_model_visual(
+                        &mut commands,
+                        root,
+                        model_def,
+                        variant_seed,
+                        ProcLod::Lod0,
+                        &mut visuals,
+                    );
                 }
             }
         }
     }
 
-    spawn_common_area_content(
-        &mut commands,
-        &area,
-        &terrain,
-        &model_db,
-        asset_server.as_deref(),
-        &mut glb_cache,
-    );
+    spawn_common_area_content(&mut commands, &area, &terrain, &model_db, &mut visuals);
 
     active_campaign.loaded_area_id = Some(target_id);
 }
@@ -597,19 +671,10 @@ fn spawn_common_area_content(
     area: &AreaDefinition,
     terrain: &ActiveTerrainState,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) {
     for structure in &area.placed_structures {
-        spawn_placed_structure(
-            commands,
-            &area.id,
-            structure,
-            terrain,
-            model_db,
-            asset_server,
-            glb_cache,
-        );
+        spawn_placed_structure(commands, &area.id, structure, terrain, model_db, visuals);
     }
     for light in &area.lights {
         spawn_area_light(commands, &area.id, light);
@@ -621,26 +686,10 @@ fn spawn_common_area_content(
         spawn_area_waypoint(commands, &area.id, waypoint);
     }
     for interactable in &area.interactables {
-        spawn_area_interactable(
-            commands,
-            &area.id,
-            interactable,
-            terrain,
-            model_db,
-            asset_server,
-            glb_cache,
-        );
+        spawn_area_interactable(commands, &area.id, interactable, terrain, model_db, visuals);
     }
     for actor in &area.actors {
-        spawn_area_actor(
-            commands,
-            &area.id,
-            actor,
-            terrain,
-            model_db,
-            asset_server,
-            glb_cache,
-        );
+        spawn_area_actor(commands, &area.id, actor, terrain, model_db, visuals);
     }
 }
 

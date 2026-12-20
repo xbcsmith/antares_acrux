@@ -162,33 +162,40 @@ fn test_validate_party_rejects_empty_roster() {
 
 #[test]
 fn test_validate_party_warns_when_model_lacks_locomotion_clips() {
-    let mut db = database();
-    without_party_content(&mut db);
-    let Some(party) = db.party.as_mut() else {
-        panic!("test campaign has a party");
-    };
-    // A static mesh maps no clips and no sockets.
-    party.members.truncate(1);
-    party.members[0].model_id = id("iron_chest");
-    party.members[0].equipment.clear();
+    let cases: [(&str, &[AnimationAction]); 2] = [
+        (
+            "iron_chest",
+            &[
+                AnimationAction::Idle,
+                AnimationAction::Walk,
+                AnimationAction::Run,
+            ],
+        ),
+        // Procedural actor models animate via actor_pose and require no GLB clips.
+        ("hero_ranger", &[]),
+    ];
 
-    let found = findings(&db);
-    let actions: Vec<AnimationAction> = found
-        .iter()
-        .filter_map(|f| match f {
-            Finding::MissingPartyLocomotionClip { action, .. } => Some(*action),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        actions,
-        [
-            AnimationAction::Idle,
-            AnimationAction::Walk,
-            AnimationAction::Run
-        ]
-    );
-    assert!(!Validator::has_errors(&found));
+    for (model_id, expected_actions) in cases {
+        let mut db = database();
+        without_party_content(&mut db);
+        let Some(party) = db.party.as_mut() else {
+            panic!("test campaign has a party");
+        };
+        party.members.truncate(1);
+        party.members[0].model_id = id(model_id);
+        party.members[0].equipment.clear();
+
+        let found = findings(&db);
+        let actions: Vec<AnimationAction> = found
+            .iter()
+            .filter_map(|f| match f {
+                Finding::MissingPartyLocomotionClip { action, .. } => Some(*action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions, expected_actions, "model '{model_id}': {found:?}");
+        assert!(!Validator::has_errors(&found), "model '{model_id}'");
+    }
 }
 
 #[test]

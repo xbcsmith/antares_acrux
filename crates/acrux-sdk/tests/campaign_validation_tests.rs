@@ -3,11 +3,18 @@
 
 //! Integration tests for campaign loading and cross-reference validation.
 
-use acrux_domain::models::AnimationAction;
+use acrux_domain::areas::AreaGenerator;
+use acrux_domain::models::{
+    AnimationAction, AnimationClips, ColliderSpec, ModelAssetDef, ModelDatabase, ModelSockets,
+};
+use acrux_domain::procedural::{
+    ProceduralActorSpec, ProceduralBoulderSpec, ProceduralBuildingSpec, ProceduralModelSpec,
+    ProceduralShrubSpec, ProceduralTreeSpec,
+};
 use acrux_domain::types::ContentId;
 use acrux_sdk::{
-    CampaignValidationError, ContentDatabase, DatabaseError, Validator, build_rigged_avatar_glb,
-    build_static_mesh_glb,
+    CampaignValidationError, ContentDatabase, DatabaseError, Severity, Validator,
+    build_rigged_avatar_glb, build_static_mesh_glb,
 };
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -72,7 +79,89 @@ fn build_minimal_valid_campaign(root: &Path) {
             id: "start_area",
             name: "Start",
             is_outdoor: true,
-            generator: Outdoor((seed: 42)),
+            generator: Outdoor((
+                seed: 42,
+                noise: (
+                    octaves: 5,
+                    frequency: 0.015,
+                    lacunarity: 2.0,
+                    persistence: 0.5,
+                    amplitude: 14.0,
+                    base_elevation: 2.0,
+                    moisture_frequency: 0.008,
+                    temperature_frequency: 0.006,
+                    domain_warp_strength: 4.0,
+                    terrace_steps: 0.0,
+                    cliff_slope_deg: 36.0,
+                ),
+                wind: (
+                    enabled: true,
+                    direction: (0.80, 0.60),
+                    strength: 0.18,
+                    speed: 1.80,
+                    gust_strength: 0.35,
+                    gust_frequency: 0.24,
+                    turbulence: 0.30,
+                ),
+                grass: (
+                    enabled: true,
+                    layers: [
+                        (
+                            id: "meadow_turf",
+                            shape: CurvedBlade,
+                            blades_per_chunk: 2400,
+                            blades_per_patch: 15,
+                            patch_radius_m: 0.34,
+                            blade_height: 0.38,
+                            blade_width: 0.045,
+                            blade_arch: 0.30,
+                            tip_taper: 0.12,
+                            tint_color: (0.27, 0.48, 0.18, 1.0),
+                            root_color: (0.10, 0.20, 0.08, 1.0),
+                            tip_color: (0.42, 0.64, 0.24, 1.0),
+                            emissive_color: (0.0, 0.0, 0.0, 0.0),
+                            ground_color_blend: 0.75,
+                            wind_stiffness: 1.0,
+                            min_elevation: 0.7,
+                            max_elevation: 18.0,
+                            max_slope_deg: 34.0,
+                            moisture_range: (0.0, 1.0),
+                        ),
+                    ],
+                ),
+                trees: (
+                    enabled: true,
+                    trunk_sway_scale: 1.0,
+                    leaf_flutter_scale: 1.0,
+                    canopy_tint: (1.0, 1.0, 1.0, 1.0),
+                    sun_translucency: 0.35,
+                    crown_ao_strength: 0.65,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                    alpha_cutoff: 0.45,
+                ),
+                buildings: (
+                    enabled: true,
+                    wall_tint: (1.0, 1.0, 1.0, 1.0),
+                    roof_tint: (1.0, 1.0, 1.0, 1.0),
+                    weathering: 0.25,
+                    ground_weathering_color: (0.22, 0.36, 0.16, 1.0),
+                    ground_weathering_height_m: 0.85,
+                    snow_coverage: 0.0,
+                    foundation_overgrowth: 1.0,
+                    window_glow_intensity: 1.5,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                ),
+                sky: (
+                    day_sky_color: (0.42, 0.68, 0.94, 1.0),
+                    dusk_dawn_sky_color: (0.85, 0.46, 0.30, 1.0),
+                    night_sky_color: (0.03, 0.05, 0.12, 1.0),
+                    sun_count: 1,
+                    star_density: 0.7,
+                    cloud_coverage: 0.4,
+                ),
+            )),
         )"#,
     );
 }
@@ -85,7 +174,7 @@ fn test_validate_real_test_campaign_passes_with_zero_errors() {
     };
 
     assert_eq!(db.metadata.id.as_str(), "test_campaign");
-    assert_eq!(db.models.len(), 33);
+    assert_eq!(db.models.len(), 39);
     assert_eq!(db.audio.clips.len(), 14);
     assert_eq!(db.party.as_ref().map(|p| p.members.len()), Some(6));
     assert_eq!(db.areas.len(), 2);
@@ -126,7 +215,89 @@ fn test_load_campaign_defaults_config_and_rejects_duplicate_area_ids() {
             id: "start_area",
             name: "Duplicate",
             is_outdoor: true,
-            generator: Outdoor((seed: 1)),
+            generator: Outdoor((
+                seed: 1,
+                noise: (
+                    octaves: 5,
+                    frequency: 0.015,
+                    lacunarity: 2.0,
+                    persistence: 0.5,
+                    amplitude: 14.0,
+                    base_elevation: 2.0,
+                    moisture_frequency: 0.008,
+                    temperature_frequency: 0.006,
+                    domain_warp_strength: 4.0,
+                    terrace_steps: 0.0,
+                    cliff_slope_deg: 36.0,
+                ),
+                wind: (
+                    enabled: true,
+                    direction: (0.80, 0.60),
+                    strength: 0.18,
+                    speed: 1.80,
+                    gust_strength: 0.35,
+                    gust_frequency: 0.24,
+                    turbulence: 0.30,
+                ),
+                grass: (
+                    enabled: true,
+                    layers: [
+                        (
+                            id: "meadow_turf",
+                            shape: CurvedBlade,
+                            blades_per_chunk: 2400,
+                            blades_per_patch: 15,
+                            patch_radius_m: 0.34,
+                            blade_height: 0.38,
+                            blade_width: 0.045,
+                            blade_arch: 0.30,
+                            tip_taper: 0.12,
+                            tint_color: (0.27, 0.48, 0.18, 1.0),
+                            root_color: (0.10, 0.20, 0.08, 1.0),
+                            tip_color: (0.42, 0.64, 0.24, 1.0),
+                            emissive_color: (0.0, 0.0, 0.0, 0.0),
+                            ground_color_blend: 0.75,
+                            wind_stiffness: 1.0,
+                            min_elevation: 0.7,
+                            max_elevation: 18.0,
+                            max_slope_deg: 34.0,
+                            moisture_range: (0.0, 1.0),
+                        ),
+                    ],
+                ),
+                trees: (
+                    enabled: true,
+                    trunk_sway_scale: 1.0,
+                    leaf_flutter_scale: 1.0,
+                    canopy_tint: (1.0, 1.0, 1.0, 1.0),
+                    sun_translucency: 0.35,
+                    crown_ao_strength: 0.65,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                    alpha_cutoff: 0.45,
+                ),
+                buildings: (
+                    enabled: true,
+                    wall_tint: (1.0, 1.0, 1.0, 1.0),
+                    roof_tint: (1.0, 1.0, 1.0, 1.0),
+                    weathering: 0.25,
+                    ground_weathering_color: (0.22, 0.36, 0.16, 1.0),
+                    ground_weathering_height_m: 0.85,
+                    snow_coverage: 0.0,
+                    foundation_overgrowth: 1.0,
+                    window_glow_intensity: 1.5,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                ),
+                sky: (
+                    day_sky_color: (0.42, 0.68, 0.94, 1.0),
+                    dusk_dawn_sky_color: (0.85, 0.46, 0.30, 1.0),
+                    night_sky_color: (0.03, 0.05, 0.12, 1.0),
+                    sun_count: 1,
+                    star_density: 0.7,
+                    cloud_coverage: 0.4,
+                ),
+            )),
         )"#,
     );
     let dup = ContentDatabase::load_campaign(tmp.path());
@@ -258,6 +429,19 @@ fn test_validator_detects_unknown_models_and_bad_area_configs() {
             is_outdoor: true,
             generator: Outdoor((
                 seed: 7,
+                noise: (
+                    octaves: 5,
+                    frequency: 0.015,
+                    lacunarity: 2.0,
+                    persistence: 0.5,
+                    amplitude: 14.0,
+                    base_elevation: 2.0,
+                    moisture_frequency: 0.008,
+                    temperature_frequency: 0.006,
+                    domain_warp_strength: 4.0,
+                    terrace_steps: 0.0,
+                    cliff_slope_deg: 36.0,
+                ),
                 biome_splat_layers: [
                     (
                         id: "bad_layer",
@@ -276,7 +460,7 @@ fn test_validator_detects_unknown_models_and_bad_area_configs() {
                 scatter_tables: [
                     (
                         id: "bad_scatter",
-                        model_id: "ghost_tree",
+                        variants: [(model_id: "ghost_tree", weight: 1.0)],
                         min_spacing_m: 4.0,
                         scale_range: (0.8, 1.2),
                         slope_range_deg: (0.0, 30.0),
@@ -284,6 +468,73 @@ fn test_validator_detects_unknown_models_and_bad_area_configs() {
                         moisture_range: (0.0, 1.0),
                     ),
                 ],
+                wind: (
+                    enabled: true,
+                    direction: (0.80, 0.60),
+                    strength: 0.18,
+                    speed: 1.80,
+                    gust_strength: 0.35,
+                    gust_frequency: 0.24,
+                    turbulence: 0.30,
+                ),
+                grass: (
+                    enabled: true,
+                    layers: [
+                        (
+                            id: "meadow_turf",
+                            shape: CurvedBlade,
+                            blades_per_chunk: 2400,
+                            blades_per_patch: 15,
+                            patch_radius_m: 0.34,
+                            blade_height: 0.38,
+                            blade_width: 0.045,
+                            blade_arch: 0.30,
+                            tip_taper: 0.12,
+                            tint_color: (0.27, 0.48, 0.18, 1.0),
+                            root_color: (0.10, 0.20, 0.08, 1.0),
+                            tip_color: (0.42, 0.64, 0.24, 1.0),
+                            emissive_color: (0.0, 0.0, 0.0, 0.0),
+                            ground_color_blend: 0.75,
+                            wind_stiffness: 1.0,
+                            min_elevation: 0.7,
+                            max_elevation: 18.0,
+                            max_slope_deg: 34.0,
+                            moisture_range: (0.0, 1.0),
+                        ),
+                    ],
+                ),
+                trees: (
+                    enabled: true,
+                    trunk_sway_scale: 1.0,
+                    leaf_flutter_scale: 1.0,
+                    canopy_tint: (1.0, 1.0, 1.0, 1.0),
+                    sun_translucency: 0.35,
+                    crown_ao_strength: 0.65,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                    alpha_cutoff: 0.45,
+                ),
+                buildings: (
+                    enabled: true,
+                    wall_tint: (1.0, 1.0, 1.0, 1.0),
+                    roof_tint: (1.0, 1.0, 1.0, 1.0),
+                    weathering: 0.25,
+                    ground_weathering_color: (0.22, 0.36, 0.16, 1.0),
+                    ground_weathering_height_m: 0.85,
+                    snow_coverage: 0.0,
+                    foundation_overgrowth: 1.0,
+                    window_glow_intensity: 1.5,
+                    lod1_distance_chunks: 2,
+                    cast_shadows: true,
+                ),
+                sky: (
+                    day_sky_color: (0.42, 0.68, 0.94, 1.0),
+                    dusk_dawn_sky_color: (0.85, 0.46, 0.30, 1.0),
+                    night_sky_color: (0.03, 0.05, 0.12, 1.0),
+                    sun_count: 1,
+                    star_density: 0.7,
+                    cloud_coverage: 0.4,
+                ),
             )),
             placed_structures: [
                 (
@@ -369,4 +620,238 @@ fn test_validator_detects_unknown_models_and_bad_area_configs() {
         .filter(|f| matches!(f, CampaignValidationError::InvalidWfcPinnedCell { .. }))
         .count();
     assert_eq!(pinned_errors, 3);
+}
+
+fn make_model_def(
+    id: &str,
+    glb_path: &str,
+    procedural: Option<ProceduralModelSpec>,
+    collider: ColliderSpec,
+) -> ModelAssetDef {
+    let Ok(id) = ContentId::new(id) else {
+        panic!("valid model id '{id}'");
+    };
+    ModelAssetDef {
+        id,
+        glb_path: glb_path.to_string(),
+        procedural,
+        scene_index: 0,
+        scale: 1.0,
+        axis_scale: [1.0, 1.0, 1.0],
+        y_offset: 0.0,
+        yaw_offset_deg: 0.0,
+        collider,
+        sockets: ModelSockets::default(),
+        animations: AnimationClips::default(),
+    }
+}
+
+fn db_with_single_model(root: &Path, def: ModelAssetDef) -> ContentDatabase {
+    let Ok(mut db) = ContentDatabase::load_campaign(root) else {
+        panic!("minimal campaign should load");
+    };
+    let mut map = std::collections::BTreeMap::new();
+    map.insert(def.id.clone(), def);
+    let Ok(serialized) = serde_json::to_value(serde_json::json!({ "models": map })) else {
+        panic!("serialize model map");
+    };
+    let Ok(models_db) = serde_json::from_value::<ModelDatabase>(serialized) else {
+        panic!("deserialize model database");
+    };
+    db.models = models_db;
+    db
+}
+
+#[test]
+fn test_validate_models_procedural_and_glb_override_matrix() {
+    let Ok(tmp) = TempDir::new() else {
+        panic!("failed to create temp dir");
+    };
+    build_minimal_valid_campaign(tmp.path());
+
+    let actor_spec = ProceduralModelSpec::Actor(ProceduralActorSpec::default());
+    let actor_rec = actor_spec.recommended_collider();
+    let tree_spec = ProceduralModelSpec::Tree(ProceduralTreeSpec::default());
+    let tree_rec = tree_spec.recommended_collider();
+    let boulder_spec = ProceduralModelSpec::Boulder(ProceduralBoulderSpec::default());
+    let building_spec = ProceduralModelSpec::Building(ProceduralBuildingSpec::default());
+    let shrub_spec = ProceduralModelSpec::Shrub(ProceduralShrubSpec::default());
+    let bad_tree = ProceduralModelSpec::Tree(ProceduralTreeSpec {
+        height_m: 0.0,
+        ..ProceduralTreeSpec::default()
+    });
+
+    let mut actor_with_anims =
+        make_model_def("proc_anim", "", Some(actor_spec.clone()), actor_rec.clone());
+    actor_with_anims.animations.idle = Some("idle".to_string());
+
+    let mut tree_with_sockets =
+        make_model_def("proc_sock", "", Some(tree_spec.clone()), tree_rec.clone());
+    tree_with_sockets.sockets.hand_r = Some("hand_r".to_string());
+
+    let mut actor_bad_bone =
+        make_model_def("proc_bone", "", Some(actor_spec.clone()), actor_rec.clone());
+    actor_bad_bone.sockets.hand_r = Some("missing_bone".to_string());
+
+    let mut actor_good_sockets = make_model_def(
+        "proc_actor",
+        "",
+        Some(actor_spec.clone()),
+        actor_rec.clone(),
+    );
+    actor_good_sockets.sockets = actor_spec.default_sockets();
+
+    type ModelCase = (&'static str, ModelAssetDef, Vec<(&'static str, Severity)>);
+    let cases: Vec<ModelCase> = vec![
+        ("valid_actor", actor_good_sockets, vec![]),
+        (
+            "valid_shrub_no_collider",
+            make_model_def("proc_shrub", "", Some(shrub_spec), ColliderSpec::None),
+            vec![],
+        ),
+        (
+            "missing_procedural_spec",
+            make_model_def("proc_none", "", None, ColliderSpec::None),
+            vec![("invalid_proc", Severity::Error)],
+        ),
+        (
+            "invalid_procedural_spec",
+            make_model_def("proc_bad", "", Some(bad_tree), tree_rec.clone()),
+            vec![("invalid_proc", Severity::Error)],
+        ),
+        (
+            "actor_with_animations",
+            actor_with_anims,
+            vec![("rig_bindings", Severity::Error)],
+        ),
+        (
+            "tree_with_sockets",
+            tree_with_sockets,
+            vec![("rig_bindings", Severity::Error)],
+        ),
+        (
+            "actor_missing_socket_bone",
+            actor_bad_bone,
+            vec![("missing_bone", Severity::Error)],
+        ),
+        (
+            "tree_missing_collider",
+            make_model_def("tree_nocol", "", Some(tree_spec), ColliderSpec::None),
+            vec![("missing_collider", Severity::Warning)],
+        ),
+        (
+            "boulder_missing_collider",
+            make_model_def("boulder_nocol", "", Some(boulder_spec), ColliderSpec::None),
+            vec![("missing_collider", Severity::Warning)],
+        ),
+        (
+            "building_missing_collider",
+            make_model_def(
+                "building_nocol",
+                "",
+                Some(building_spec),
+                ColliderSpec::None,
+            ),
+            vec![("missing_collider", Severity::Warning)],
+        ),
+        (
+            "actor_missing_collider",
+            make_model_def(
+                "actor_nocol",
+                "",
+                Some(actor_spec.clone()),
+                ColliderSpec::None,
+            ),
+            vec![("missing_collider", Severity::Warning)],
+        ),
+        (
+            "actor_height_drift",
+            make_model_def(
+                "actor_tall",
+                "",
+                Some(actor_spec.clone()),
+                ColliderSpec::Capsule {
+                    radius: 0.35,
+                    height: 2.5,
+                },
+            ),
+            vec![("collider_mismatch", Severity::Warning)],
+        ),
+        (
+            "actor_radius_drift",
+            make_model_def(
+                "actor_wide",
+                "",
+                Some(actor_spec.clone()),
+                ColliderSpec::Capsule {
+                    radius: 0.70,
+                    height: 0.40,
+                },
+            ),
+            vec![("collider_mismatch", Severity::Warning)],
+        ),
+        (
+            "missing_glb_override",
+            make_model_def(
+                "actor_override_missing",
+                "assets/models/absent_override.glb",
+                Some(actor_spec),
+                actor_rec,
+            ),
+            vec![("missing_glb", Severity::Error)],
+        ),
+    ];
+
+    for (label, def, expected) in cases {
+        let db = db_with_single_model(tmp.path(), def);
+        let found = Validator::new(&db).validate_models();
+        let actual: Vec<(&str, Severity)> = found
+            .iter()
+            .map(|f| {
+                let tag = match f {
+                    CampaignValidationError::InvalidProceduralModel { .. } => "invalid_proc",
+                    CampaignValidationError::ProceduralModelHasRigBindings { .. } => "rig_bindings",
+                    CampaignValidationError::MissingProceduralSocketBone { .. } => "missing_bone",
+                    CampaignValidationError::MissingProceduralCollider { .. } => "missing_collider",
+                    CampaignValidationError::ProceduralColliderMismatch { .. } => {
+                        "collider_mismatch"
+                    }
+                    CampaignValidationError::MissingGlbFile { .. } => "missing_glb",
+                    other => panic!("unexpected finding for {label}: {other:?}"),
+                };
+                (tag, f.severity())
+            })
+            .collect();
+        assert_eq!(actual, expected, "case '{label}' produced {found:?}");
+    }
+
+    let Ok(mut db) = ContentDatabase::load_campaign(tmp.path()) else {
+        panic!("minimal campaign should load");
+    };
+    let Ok(area_id) = ContentId::new("start_area") else {
+        panic!("valid area id");
+    };
+    if let Some(area) = db.areas.get_mut(&area_id)
+        && let AreaGenerator::Outdoor(cfg) = &mut area.generator
+    {
+        cfg.wind.strength = 5.0;
+        cfg.trees.alpha_cutoff = 0.0;
+    } else {
+        panic!("expected outdoor start_area");
+    }
+    let area_findings = Validator::new(&db).validate_areas();
+    let invalid_params: Vec<&str> = area_findings
+        .iter()
+        .filter_map(|f| match f {
+            CampaignValidationError::InvalidAreaParameter { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invalid_params.len(), 2, "{area_findings:?}");
+    assert!(invalid_params.iter().any(|r| r.contains("wind.strength")));
+    assert!(
+        invalid_params
+            .iter()
+            .any(|r| r.contains("trees.alpha_cutoff"))
+    );
 }

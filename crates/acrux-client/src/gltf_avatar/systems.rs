@@ -4,14 +4,14 @@
 //! ECS systems driving GLTF skeletal animation graphs and bone-socket equipment attachments.
 
 use super::{
-    AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
-    SocketAttachment, attach_glb_model,
+    AvatarAnimationState, AvatarEquipment, AvatarRig, ModelDatabaseResource, SocketAttachment,
 };
+use crate::procedural_models::{ModelVisualParams, attach_model_visual, stable_variant_seed};
 use acrux_domain::models::{AnimationAction, EquipmentSocket};
 use acrux_domain::types::ContentId;
+use acrux_terrain::ProcLod;
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldAsset;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -162,13 +162,12 @@ pub fn drive_avatar_animation_transitions(
     }
 }
 
-/// Spawns and parents equipped `.glb` item models onto matching named skeleton bone entities.
+/// Spawns and parents equipped `.glb` or procedural item models onto matching named skeleton bone entities.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_avatar_equipment_sockets(
     mut commands: Commands,
     model_db: Res<ModelDatabaseResource>,
-    mut cache: ResMut<GlbHandleCache>,
-    asset_server: Option<Res<AssetServer>>,
+    mut visuals: ModelVisualParams,
     children_q: Query<&Children>,
     names_q: Query<&Name>,
     attachments_q: Query<&SocketAttachment>,
@@ -219,28 +218,27 @@ pub fn sync_avatar_equipment_sockets(
                 continue;
             };
 
-            let cache_key =
-                GlbHandleCache::scene_cache_key(&item_def.glb_path, item_def.scene_index);
-            let scene_handle = if let Some(cached) = cache.scenes.get(&cache_key) {
-                cached.clone()
-            } else if let Some(ref server) = asset_server {
-                cache.load_scene(server, &item_def.glb_path, item_def.scene_index)
-            } else {
-                Handle::<WorldAsset>::default()
-            };
-
             let attachment_entity = commands
                 .spawn((
                     SocketAttachment {
                         socket: socket.clone(),
-                        model_id: item_model_id,
+                        model_id: item_model_id.clone(),
                     },
                     Transform::IDENTITY,
+                    Visibility::default(),
                     ChildOf(bone_entity),
                 ))
                 .id();
 
-            attach_glb_model(&mut commands, attachment_entity, item_def, scene_handle);
+            let variant_seed = stable_variant_seed(item_model_id.as_str(), 0);
+            attach_model_visual(
+                &mut commands,
+                attachment_entity,
+                item_def,
+                variant_seed,
+                ProcLod::Lod0,
+                &mut visuals,
+            );
             equipment
                 .attached_entities
                 .insert(socket, attachment_entity);

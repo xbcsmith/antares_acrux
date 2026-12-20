@@ -194,7 +194,7 @@ fn test_load_campaign_with_stronghold_override_returns_expected() -> Result<(), 
     copy_dir(&campaign_dir(), tmp.path())?;
     fs::write(
         tmp.path().join("data/bastion.ron"),
-        r#"(id: "bastion", name: "Bastion", hub_area: "outdoor_meadow")"#,
+        r#"(id: "bastion", name: "Bastion", kind: "bastion", hub_area: "outdoor_meadow")"#,
     )?;
     let metadata = fs::read_to_string(tmp.path().join("campaign.ron"))?;
     let end = metadata.rfind(')').ok_or("bad campaign.ron")?;

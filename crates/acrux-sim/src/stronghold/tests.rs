@@ -16,7 +16,7 @@ use std::path::Path;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const KEEP: &str = r#"(
-    id: "keep", name: "Keep", hub_area: "hub",
+    id: "keep", name: "Keep", kind: "keep", hub_area: "hub",
     starting_treasury: 500,
     starting_resources: {"timber": 20},
     base_stats: (research: 1),

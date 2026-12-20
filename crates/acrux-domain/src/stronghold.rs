@@ -32,18 +32,6 @@ fn default_one_u32() -> u32 {
     1
 }
 
-/// What sort of holding the campaign offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum StrongholdKind {
-    /// A walled keep.
-    #[default]
-    Keep,
-    /// A city guildhall.
-    Guildhall,
-    /// A frontier bastion.
-    Bastion,
-}
-
 /// An advisor or staff post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StaffRole {
@@ -400,9 +388,8 @@ pub struct StrongholdDefinition {
     pub id: ContentId,
     /// Display name.
     pub name: String,
-    /// Keep, guildhall, or bastion.
-    #[serde(default)]
-    pub kind: StrongholdKind,
+    /// Campaign-authored holding kind slug (for example `"keep"`, `"sietch"`, or `"ranch"`).
+    pub kind: ContentId,
     /// Area the buildings stand in.
     pub hub_area: ContentId,
     /// Treasury gold at founding.
@@ -517,7 +504,7 @@ impl StrongholdDefinition {
     /// use acrux_domain::stronghold::StrongholdDefinition;
     ///
     /// let keep = StrongholdDefinition::from_ron(
-    ///     r#"(id: "keep", name: "Keep", hub_area: "meadow")"#,
+    ///     r#"(id: "keep", name: "Keep", kind: "keep", hub_area: "meadow")"#,
     /// )
     /// .expect("valid RON");
     /// assert!(keep.building_slots.is_empty());
@@ -661,12 +648,25 @@ mod tests {
             ),
         ];
         for (body, expect_ok) in cases {
-            let text = format!(r#"(id: "k", name: "K", hub_area: "a", {body})"#);
+            let text = format!(r#"(id: "k", name: "K", kind: "keep", hub_area: "a", {body})"#);
             assert_eq!(
                 StrongholdDefinition::from_ron(&text).is_ok(),
                 expect_ok,
                 "{text}"
             );
         }
+
+        for slug in ["keep", "sietch", "ranch"] {
+            let text = format!(r#"(id: "k", name: "K", kind: "{slug}", hub_area: "a")"#);
+            let parsed = StrongholdDefinition::from_ron(&text);
+            assert!(parsed.is_ok(), "kind slug '{slug}' must parse: {parsed:?}");
+            if let Ok(def) = parsed {
+                assert_eq!(def.kind.as_str(), slug);
+            }
+        }
+        assert!(
+            StrongholdDefinition::from_ron(r#"(id: "k", name: "K", hub_area: "a")"#).is_err(),
+            "missing kind must be rejected"
+        );
     }
 }

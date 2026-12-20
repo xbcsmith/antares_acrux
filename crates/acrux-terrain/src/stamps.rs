@@ -6,6 +6,95 @@
 
 use acrux_domain::areas::TerrainStamp;
 
+/// Horizontal oriented footprint of a placed building site for splat blending,
+/// scatter clearing, and foundation grass control.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BuildingSiteFootprint {
+    /// Horizontal world center `[x, z]` in meters.
+    pub center: [f32; 2],
+    /// Local half-extents `[hx, hz]` in meters prior to yaw rotation.
+    pub half_extents: [f32; 2],
+    /// Orientation around `+Y` in degrees.
+    pub yaw_deg: f32,
+}
+
+/// Computes the combined building foundation pad blend mask in `[0.0, 1.0]` at
+/// world `(x, z)`, falling off smoothly over `falloff` meters outside each site.
+#[must_use]
+pub fn site_pad_mask(x: f32, z: f32, sites: &[BuildingSiteFootprint], falloff: f32) -> f32 {
+    let mut mask = 0.0_f32;
+    let clamped_falloff = falloff.max(0.0);
+    for site in sites {
+        let dist = rect_outside_distance(x, z, site.center, site.half_extents, site.yaw_deg);
+        mask = mask.max(falloff_weight(dist, 0.0, clamped_falloff));
+    }
+    mask.clamp(0.0, 1.0)
+}
+
+/// Returns `true` if a scatter candidate at `(x, z)` lies within any building
+/// site's expanded clearing margin or its `+Z` doorway approach band.
+///
+/// The doorway approach band extends `2.2 m` past `+hz` in local space with
+/// width `max(1.6, min(hx, 1.6) * 2.0)`.
+#[must_use]
+pub fn site_excludes_scatter(
+    x: f32,
+    z: f32,
+    sites: &[BuildingSiteFootprint],
+    clearing_margin_m: f32,
+) -> bool {
+    let margin = clearing_margin_m.max(0.0);
+    for site in sites {
+        let hx = site.half_extents[0].max(0.0);
+        let hz = site.half_extents[1].max(0.0);
+        let (lx, lz) = to_rect_local(x, z, site.center, site.yaw_deg);
+
+        if lx.abs() <= hx + margin && lz.abs() <= hz + margin {
+            return true;
+        }
+
+        let door_half_w = 1.6_f32.max(hx.min(1.6) * 2.0) * 0.5;
+        if lx.abs() <= door_half_w && lz > hz && lz <= hz + 2.2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns the grass blade scale multiplier around building foundations, or
+/// `None` when grass is suppressed inside a footprint or doorway threshold.
+///
+/// Suppresses grass when outside distance `dist <= 0.15 m` or inside the `+Z`
+/// doorway threshold (`|lx| <= 1.1 && hz < lz <= hz + 1.8`). In the apron
+/// `0.15 < dist <= 1.35`, boosts scale by up to `0.35 * foundation_overgrowth`.
+#[must_use]
+pub fn site_grass_scale_multiplier(
+    x: f32,
+    z: f32,
+    sites: &[BuildingSiteFootprint],
+    foundation_overgrowth: f32,
+) -> Option<f32> {
+    let overgrowth = foundation_overgrowth.max(0.0);
+    let mut best_scale = 1.0_f32;
+
+    for site in sites {
+        let hx = site.half_extents[0].max(0.0);
+        let hz = site.half_extents[1].max(0.0);
+        let (lx, lz) = to_rect_local(x, z, site.center, site.yaw_deg);
+        let dist = (lx.abs() - hx).max(0.0).hypot((lz.abs() - hz).max(0.0));
+
+        if dist <= 0.15 || (lx.abs() <= 1.1 && lz > hz && lz <= hz + 1.8) {
+            return None;
+        }
+        if dist <= 1.35 {
+            let boost = 1.0 + 0.35 * overgrowth * (1.0 - (dist - 0.15) / 1.20);
+            best_scale = best_scale.max(boost);
+        }
+    }
+
+    Some(best_scale)
+}
+
 /// Number of Catmull-Rom curve subdivisions per control segment for 3+ point roads.
 const ROAD_SPLINE_SUBSTEPS: usize = 8;
 
@@ -472,5 +561,53 @@ mod tests {
         assert!(is_excluded_from_scatter(0.0, 0.0, 2.0, &stamps));
         assert!(!is_excluded_from_scatter(0.0, 0.0, 2.5, &stamps));
         assert!(!is_excluded_from_scatter(10.0, 0.0, 0.0, &stamps));
+    }
+
+    #[test]
+    fn test_building_site_footprint_excludes_interior_and_boosts_edge_overgrowth() {
+        let sites = [BuildingSiteFootprint {
+            center: [0.0, 0.0],
+            half_extents: [2.0, 1.5],
+            yaw_deg: 0.0,
+        }];
+        let grass_cases = [
+            // Interior and foundation lip excluded.
+            (0.0, 0.0, 1.0_f32, None),
+            (2.14, 0.0, 1.0_f32, None),
+            // +Z doorway threshold excluded; -Z rear perimeter boosted instead.
+            (0.5, 2.5, 1.0_f32, None),
+            (0.0, -2.25, 1.0_f32, Some(1.175_f32)),
+            // 0.15..=1.35 m perimeter grass boost scaled by foundation_overgrowth.
+            (2.75, 0.0, 0.0_f32, Some(1.0_f32)),
+            (2.75, 0.0, 1.0_f32, Some(1.175_f32)),
+            (2.75, 0.0, 2.0_f32, Some(1.35_f32)),
+            (3.35, 0.0, 2.0_f32, Some(1.0_f32)),
+            (5.0, 0.0, 2.0_f32, Some(1.0_f32)),
+        ];
+        for (x, z, overgrowth, expected) in grass_cases {
+            let actual = site_grass_scale_multiplier(x, z, &sites, overgrowth);
+            match (actual, expected) {
+                (None, None) => {}
+                (Some(a), Some(e)) => {
+                    assert!(
+                        (a - e).abs() < 1e-5,
+                        "at ({x}, {z}) overgrowth={overgrowth}: {a} != {e}"
+                    );
+                }
+                _ => {
+                    panic!(
+                        "at ({x}, {z}) overgrowth={overgrowth}: got {actual:?}, expected {expected:?}"
+                    );
+                }
+            }
+        }
+        assert!((site_pad_mask(0.0, 0.0, &sites, 1.0) - 1.0).abs() < 1e-6);
+        assert!((site_pad_mask(2.5, 0.0, &sites, 1.0) - 0.5).abs() < 1e-5);
+        assert_eq!(site_pad_mask(5.0, 0.0, &sites, 1.0), 0.0);
+        // Interior + +Z doorway exclusion vs -Z clear.
+        assert!(site_excludes_scatter(0.0, 0.0, &sites, 0.0));
+        assert!(site_excludes_scatter(0.0, 3.6, &sites, 0.5));
+        assert!(!site_excludes_scatter(0.0, 3.8, &sites, 0.5));
+        assert!(!site_excludes_scatter(0.0, -3.6, &sites, 0.5));
     }
 }

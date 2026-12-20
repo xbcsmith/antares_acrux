@@ -1,7 +1,7 @@
 (
     id: "ravenwatch_keep",
     name: "Ravenwatch Keep",
-    kind: Keep,
+    kind: "keep",
     hub_area: "outdoor_meadow",
     starting_treasury: 300,
     starting_resources: { "timber": 30, "stone": 20 },

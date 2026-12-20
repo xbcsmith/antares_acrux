@@ -23,7 +23,21 @@ fn test_new_campaign_edited_in_builder_packages_installs_and_loads() -> TestResu
         name: "Saga".to_string(),
         author: "Tester".to_string(),
     };
-    init_campaign(&root, &spec)?;
+    let written = init_campaign(&root, &spec)?;
+    assert!(
+        written
+            .iter()
+            .all(|path| path.extension().and_then(|ext| ext.to_str()) != Some("glb")),
+        "starter campaign must emit zero .glb files, got: {written:?}"
+    );
+    let models_dir = root.join("assets/models");
+    if models_dir.is_dir() {
+        let glb_count = std::fs::read_dir(&models_dir)?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("glb"))
+            .count();
+        assert_eq!(glb_count, 0, "expected zero .glb files in assets/models");
+    }
 
     let mut project = EditorProject::open(&root)?;
     let key = DocKey::Area("start".to_string());

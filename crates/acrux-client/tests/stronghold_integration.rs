@@ -13,6 +13,8 @@ use acrux_client::headless::{BAKE_TIMEOUT, headless_app, wait_for_navigation};
 use acrux_client::screens::SaveDirectory;
 use acrux_client::session::{GameSession, PartyAvatar, SimCommand, SimEvent};
 use acrux_client::stronghold::{SiegeAttackerVisual, StrongholdBuilding};
+use acrux_domain::models::{AnimationClips, ColliderSpec, ModelAssetDef, ModelSockets};
+use acrux_domain::procedural::{ProceduralBuildingSpec, ProceduralModelSpec};
 use acrux_domain::types::ContentId;
 use acrux_nav::NavTiles;
 use acrux_protocol::GameCommand;
@@ -20,7 +22,7 @@ use acrux_protocol::GameEvent;
 use acrux_protocol::save::SaveCommand;
 use acrux_protocol::stronghold::{SiegeOutcome, StrongholdCommand, StrongholdEvent};
 use acrux_sdk::ContentDatabase;
-use avian3d::prelude::Collider;
+use avian3d::prelude::{Collider, SimpleCollider};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -258,4 +260,131 @@ fn test_siege_attackers_appear_and_leave_with_the_siege() {
         )));
     settle(&mut app);
     assert_eq!(attacker_count(&mut app), 0);
+}
+
+fn building_collider_extent(app: &mut App, slot: &str) -> (u32, ContentId, Vec3) {
+    let mut query = app.world_mut().query::<(&StrongholdBuilding, &Collider)>();
+    let found: Vec<(u32, ContentId, Vec3)> = query
+        .iter(app.world())
+        .filter(|(b, _)| b.slot_id.as_str() == slot)
+        .map(|(b, c)| {
+            let aabb = c.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
+            (b.tier, b.model_id.clone(), aabb.max - aabb.min)
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one '{slot}' building: {found:?}");
+    found[0].clone()
+}
+
+#[test]
+fn test_procedural_stronghold_upgrades_swaps_collider_rebakes_and_accepts_non_fantasy_kinds() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+    let base_db = ContentDatabase::load_campaign(&root).expect("data/test_campaign loads");
+
+    for kind_slug in ["sietch", "citadel"] {
+        let mut db = base_db.clone();
+        let ruined_id = id("proc_gate_ruined");
+        let tier1_id = id("proc_gate_tier1");
+        let ruined_ext = [1.2_f32, 0.5, 1.1];
+        let tier1_ext = [2.6_f32, 2.2, 1.8];
+
+        db.models
+            .insert(ModelAssetDef {
+                id: ruined_id.clone(),
+                glb_path: String::new(),
+                procedural: Some(ProceduralModelSpec::Building(ProceduralBuildingSpec {
+                    footprint_m: [ruined_ext[0] * 2.0, ruined_ext[2] * 2.0],
+                    ruin_factor: 0.75,
+                    ..ProceduralBuildingSpec::default()
+                })),
+                scene_index: 0,
+                scale: 1.0,
+                axis_scale: [1.0, 1.0, 1.0],
+                y_offset: 0.0,
+                yaw_offset_deg: 0.0,
+                collider: ColliderSpec::Cuboid {
+                    half_extents: ruined_ext,
+                },
+                sockets: ModelSockets::default(),
+                animations: AnimationClips::default(),
+            })
+            .expect("insert ruined procedural building");
+        db.models
+            .insert(ModelAssetDef {
+                id: tier1_id.clone(),
+                glb_path: String::new(),
+                procedural: Some(ProceduralModelSpec::Building(ProceduralBuildingSpec {
+                    footprint_m: [tier1_ext[0] * 2.0, tier1_ext[2] * 2.0],
+                    ruin_factor: 0.0,
+                    window_glow: true,
+                    ..ProceduralBuildingSpec::default()
+                })),
+                scene_index: 0,
+                scale: 1.0,
+                axis_scale: [1.0, 1.0, 1.0],
+                y_offset: 0.0,
+                yaw_offset_deg: 0.0,
+                collider: ColliderSpec::Cuboid {
+                    half_extents: tier1_ext,
+                },
+                sockets: ModelSockets::default(),
+                animations: AnimationClips::default(),
+            })
+            .expect("insert tier 1 procedural building");
+
+        let sh = db.rules.stronghold.as_mut().expect("stronghold rules");
+        sh.kind = id(kind_slug);
+        let gatehouse = sh
+            .building_slots
+            .iter_mut()
+            .find(|s| s.id.as_str() == "gatehouse")
+            .expect("gatehouse slot");
+        gatehouse.ruined_model_id = ruined_id.clone();
+        gatehouse.tiers[0].model_id = tier1_id.clone();
+
+        let campaign =
+            ActiveCampaign::new(db, Some(id("outdoor_meadow")), Some(1)).expect("meadow exists");
+        let mut app = headless_app(campaign);
+        assert!(
+            wait_for_navigation(&mut app, BAKE_TIMEOUT),
+            "NavMesh never settled for kind '{kind_slug}'"
+        );
+        assert_eq!(
+            session(&app)
+                .stronghold_definition()
+                .expect("stronghold definition")
+                .kind
+                .as_str(),
+            kind_slug
+        );
+
+        let (tier0, model0, ext0) = building_collider_extent(&mut app, "gatehouse");
+        assert_eq!(tier0, 0);
+        assert_eq!(model0, ruined_id);
+        let expected0 = Vec3::from_array(ruined_ext) * 2.0;
+        assert!(
+            ext0.abs_diff_eq(expected0, 1e-3),
+            "tier 0 extent mismatch for '{kind_slug}': {ext0:?} vs {expected0:?}"
+        );
+
+        keep(
+            &mut app,
+            StrongholdCommand::StartUpgrade {
+                slot_id: id("gatehouse"),
+            },
+        );
+        let bakes = bake_count(&app);
+        pass_days(&mut app, 2);
+
+        let (tier1, model1, ext1) = building_collider_extent(&mut app, "gatehouse");
+        assert_eq!(tier1, 1);
+        assert_eq!(model1, tier1_id);
+        let expected1 = Vec3::from_array(tier1_ext) * 2.0;
+        assert!(
+            ext1.abs_diff_eq(expected1, 1e-3),
+            "tier 1 extent mismatch for '{kind_slug}': {ext1:?} vs {expected1:?}"
+        );
+        assert_ne!(ext0, ext1);
+        wait_for_rebake(&mut app, bakes);
+    }
 }

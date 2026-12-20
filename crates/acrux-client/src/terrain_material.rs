@@ -28,8 +28,11 @@ pub const TERRAIN_SPLAT_SHADER_SOURCE: &str = include_str!("../assets/shaders/te
 /// Default triplanar blend sharpness exponent.
 pub const DEFAULT_TRIPLANAR_SHARPNESS: f32 = 4.0;
 
+/// Default cliff slope transition angle in degrees (`10.0..=85.0`).
+pub const DEFAULT_CLIFF_SLOPE_DEG: f32 = 36.0;
+
 /// Default cosine threshold below which steep faces begin blending toward cliff rock (~36 deg).
-pub const DEFAULT_CLIFF_SLOPE_COS: f32 = 0.809;
+pub const DEFAULT_CLIFF_SLOPE_COS: f32 = 0.809_017;
 
 /// Default procedural micro-detail contrast multiplier.
 pub const DEFAULT_DETAIL_CONTRAST: f32 = 0.24;
@@ -128,21 +131,24 @@ impl Default for TerrainSplatUniform {
 }
 
 impl TerrainSplatUniform {
-    /// Builds a [`TerrainSplatUniform`] from up to four authored [`BiomeSplatLayer`] entries.
+    /// Builds a [`TerrainSplatUniform`] from up to four authored [`BiomeSplatLayer`] entries
+    /// and the slope angle in degrees where cliff/rock blending begins.
     ///
     /// Converts authored sRGB colors to linear space, resolves the cliff rock layer
-    /// index by ID, and clamps roughness and UV scale into safe GPU rendering ranges.
+    /// index by ID, clamps `cliff_slope_deg` to `[10.0, 85.0]`, and clamps roughness
+    /// and UV scale into safe GPU rendering ranges.
     ///
     /// # Examples
     ///
     /// ```
     /// use acrux_client::terrain_material::TerrainSplatUniform;
     ///
-    /// let uniform = TerrainSplatUniform::from_layers(&[]);
+    /// let uniform = TerrainSplatUniform::from_layers(&[], 36.0);
     /// assert!(uniform.triplanar_params.x >= 1.0);
+    /// assert!((uniform.triplanar_params.y - 36.0_f32.to_radians().cos()).abs() < 1e-6);
     /// ```
     #[must_use]
-    pub fn from_layers(layers: &[BiomeSplatLayer]) -> Self {
+    pub fn from_layers(layers: &[BiomeSplatLayer], cliff_slope_deg: f32) -> Self {
         let mut uniform = Self::default();
 
         if let Some(l0) = layers.first() {
@@ -166,6 +172,7 @@ impl TerrainSplatUniform {
             uniform.layer_uv_scale.w = l3.uv_scale.max(0.01);
         }
 
+        uniform.triplanar_params.y = cliff_slope_deg.clamp(10.0, 85.0).to_radians().cos();
         uniform.extra_params.x = select_cliff_layer_index(layers) as f32;
         uniform
     }
@@ -180,11 +187,12 @@ pub struct TerrainSplatExtension {
 }
 
 impl TerrainSplatExtension {
-    /// Creates a new [`TerrainSplatExtension`] from authored biome splat layers.
+    /// Creates a new [`TerrainSplatExtension`] from authored biome splat layers
+    /// and the cliff slope transition angle in degrees.
     #[must_use]
-    pub fn from_layers(layers: &[BiomeSplatLayer]) -> Self {
+    pub fn from_layers(layers: &[BiomeSplatLayer], cliff_slope_deg: f32) -> Self {
         Self {
-            params: TerrainSplatUniform::from_layers(layers),
+            params: TerrainSplatUniform::from_layers(layers, cliff_slope_deg),
         }
     }
 }
@@ -201,7 +209,10 @@ impl MaterialExtension for TerrainSplatExtension {
 
 /// Constructs a complete [`TerrainSplatMaterial`] configured for opaque terrain meshes.
 #[must_use]
-pub fn build_terrain_splat_material(layers: &[BiomeSplatLayer]) -> TerrainSplatMaterial {
+pub fn build_terrain_splat_material(
+    layers: &[BiomeSplatLayer],
+    cliff_slope_deg: f32,
+) -> TerrainSplatMaterial {
     ExtendedMaterial {
         base: StandardMaterial {
             base_color: Color::WHITE,
@@ -210,7 +221,7 @@ pub fn build_terrain_splat_material(layers: &[BiomeSplatLayer]) -> TerrainSplatM
             reflectance: 0.2,
             ..default()
         },
-        extension: TerrainSplatExtension::from_layers(layers),
+        extension: TerrainSplatExtension::from_layers(layers, cliff_slope_deg),
     }
 }
 
@@ -268,10 +279,14 @@ mod tests {
 
     #[test]
     fn test_terrain_splat_uniform_from_empty_layers_uses_defaults() {
-        let u = TerrainSplatUniform::from_layers(&[]);
+        let u = TerrainSplatUniform::from_layers(&[], DEFAULT_CLIFF_SLOPE_DEG);
         assert_eq!(u, TerrainSplatUniform::default());
         assert!(u.triplanar_params.x >= 1.0);
         assert!(u.triplanar_params.y > 0.0 && u.triplanar_params.y < 1.0);
+        let low = TerrainSplatUniform::from_layers(&[], 0.0);
+        let high = TerrainSplatUniform::from_layers(&[], 120.0);
+        assert!((low.triplanar_params.y - 10.0_f32.to_radians().cos()).abs() < 1e-6);
+        assert!((high.triplanar_params.y - 85.0_f32.to_radians().cos()).abs() < 1e-6);
     }
 
     #[test]
@@ -283,7 +298,7 @@ mod tests {
             sample_layer("snow", [0.9, 0.95, 1.0, 1.0], 0.55, 1.2),
         ];
 
-        let u = TerrainSplatUniform::from_layers(&layers);
+        let u = TerrainSplatUniform::from_layers(&layers, 42.0);
         assert_eq!(
             u.layer0_color,
             srgb_array_to_linear_vec4([0.1, 0.5, 0.2, 1.0])
@@ -304,6 +319,7 @@ mod tests {
         assert!((u.layer_roughness.z - 1.0).abs() < 1e-6);
         assert!((u.layer_uv_scale.x - 0.01).abs() < 1e-6);
         assert!((u.layer_uv_scale.w - 1.2).abs() < 1e-6);
+        assert!((u.triplanar_params.y - 42.0_f32.to_radians().cos()).abs() < 1e-6);
         // Rock is at index 2 in this ordering (matching outdoor_meadow.ron).
         assert!((u.extra_params.x - 2.0).abs() < 1e-6);
     }
@@ -336,11 +352,14 @@ mod tests {
     #[test]
     fn test_build_terrain_splat_material_preserves_layer_params() {
         let layers = vec![sample_layer("meadow", [0.2, 0.6, 0.25, 1.0], 0.8, 0.5)];
-        let mat = build_terrain_splat_material(&layers);
+        let mat = build_terrain_splat_material(&layers, 30.0);
         assert_eq!(
             mat.extension.params.layer0_color,
             srgb_array_to_linear_vec4([0.2, 0.6, 0.25, 1.0])
         );
         assert!((mat.extension.params.layer_roughness.x - 0.8).abs() < 1e-6);
+        assert!(
+            (mat.extension.params.triplanar_params.y - 30.0_f32.to_radians().cos()).abs() < 1e-6
+        );
     }
 }

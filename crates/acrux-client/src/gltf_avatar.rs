@@ -11,6 +11,9 @@ pub use systems::{
     sync_avatar_equipment_sockets,
 };
 
+use crate::foliage_material::TreeSettings;
+use crate::procedural_models::ProceduralModelCache;
+use crate::wind::BuildingSettings;
 use acrux_domain::models::{
     AnimationAction, AnimationClips, ColliderSpec, EquipmentSocket, ModelAssetDef, ModelDatabase,
     ModelSockets,
@@ -199,6 +202,20 @@ impl AvatarRig {
             node_indices: HashMap::new(),
         }
     }
+
+    /// Creates an [`AvatarRig`] for a procedural actor skeleton whose bones are
+    /// spawned locally and driven by [`crate::actor_animator::BoundActorSkeleton`].
+    #[must_use]
+    pub fn from_procedural(def: &ModelAssetDef, sockets: ModelSockets) -> Self {
+        Self {
+            model_id: def.id.clone(),
+            gltf_handle: Handle::default(),
+            clips: AnimationClips::default(),
+            sockets,
+            graph_built: true,
+            node_indices: HashMap::new(),
+        }
+    }
 }
 
 /// Runtime skeletal animation playback request and state for an avatar entity.
@@ -276,6 +293,9 @@ impl Plugin for GltfAvatarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ModelDatabaseResource>();
         app.init_resource::<GlbHandleCache>();
+        app.init_resource::<ProceduralModelCache>();
+        app.init_resource::<TreeSettings>();
+        app.init_resource::<BuildingSettings>();
         app.add_systems(
             Update,
             (
@@ -300,6 +320,7 @@ mod tests {
         ModelAssetDef {
             id,
             glb_path: format!("assets/models/{slug}.glb"),
+            procedural: None,
             scene_index: 0,
             scale,
             axis_scale: [1.0, 1.0, 1.0],

@@ -16,10 +16,11 @@ use crate::combat_anim::{CombatPose, expire_combat_poses, lay_down_bodies, start
 use crate::doors::{DoorPanel, apply_door_events, set_door_open};
 use crate::event_log::log_event;
 use crate::gltf_avatar::{
-    AvatarAnimationState, AvatarEquipment, AvatarRig, GlbHandleCache, ModelDatabaseResource,
-    attach_glb_model, collider_from_spec, spec_half_extents,
+    AvatarAnimationState, AvatarEquipment, ModelDatabaseResource, collider_from_spec,
+    spec_half_extents,
 };
 use crate::navigation::HostWorld;
+use crate::procedural_models::{ModelVisualParams, attach_actor_visual, stable_variant_seed};
 use crate::session::{
     AcruxSet, CameraState, ClientSettings, GameLog, GameSession, InteractableEntity, PartyAvatar,
     SimCommand, SimEvent, WorldLayer, ensure_session,
@@ -36,7 +37,7 @@ use acrux_protocol::{GameCommand, GameEvent};
 use acrux_sim::{
     ActorSpawn, DoorState, ScriptSubject, SimInteractable, SimTrigger, SimWaypoint, Simulation,
 };
-use acrux_terrain::TerrainSampler;
+use acrux_terrain::{ProcLod, TerrainSampler};
 use avian3d::prelude::{CollisionLayers, LayerMask};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -111,8 +112,7 @@ pub(crate) fn spawn_avatar(
     slot: usize,
     member: &Character,
     model_db: &ModelDatabaseResource,
-    asset_server: Option<&AssetServer>,
-    glb_cache: &mut GlbHandleCache,
+    visuals: &mut ModelVisualParams<'_>,
 ) {
     let equipped: BTreeMap<EquipmentSocket, ContentId> = member
         .equipment
@@ -154,16 +154,15 @@ pub(crate) fn spawn_avatar(
             CollisionLayers::new(WorldLayer::Actor, LayerMask::ALL),
         ));
     }
-    let gltf = asset_server
-        .map(|server| glb_cache.load_gltf(server, &model_def.glb_path))
-        .unwrap_or_default();
-    commands
-        .entity(root)
-        .insert(AvatarRig::from_def(model_def, gltf));
-    if let Some(server) = asset_server {
-        let scene = glb_cache.load_scene(server, &model_def.glb_path, model_def.scene_index);
-        attach_glb_model(commands, root, model_def, scene);
-    }
+    let variant_seed = stable_variant_seed(member.id.as_str(), slot as u64);
+    attach_actor_visual(
+        commands,
+        root,
+        model_def,
+        variant_seed,
+        ProcLod::Lod0,
+        visuals,
+    );
 }
 
 /// Hands the area's waypoints and triggers to the simulation, with outdoor
@@ -213,8 +212,7 @@ fn setup_area_session(
     mut camera: ResMut<CameraState>,
     host: HostWorld,
     model_db: Res<ModelDatabaseResource>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut visuals: ModelVisualParams,
     waypoints: Query<(&AreaWaypointEntity, &Transform)>,
     actors: Query<(Entity, &AreaActorEntity, &Transform)>,
     props: Query<(Entity, &AreaInteractableEntity, &Transform)>,
@@ -272,8 +270,7 @@ fn setup_area_session(
                         slot,
                         member,
                         &model_db,
-                        asset_server.as_deref(),
-                        &mut glb_cache,
+                        &mut visuals,
                     );
                 }
             }
@@ -292,8 +289,7 @@ fn setup_area_session(
                         slot,
                         member,
                         &model_db,
-                        asset_server.as_deref(),
-                        &mut glb_cache,
+                        &mut visuals,
                     );
                 }
             }
@@ -555,8 +551,7 @@ fn apply_script_notices(
     mut state: ResMut<PartySpawnState>,
     terrain: Res<ActiveTerrainState>,
     model_db: Res<ModelDatabaseResource>,
-    asset_server: Option<Res<AssetServer>>,
-    mut glb_cache: ResMut<GlbHandleCache>,
+    mut model_visuals: ModelVisualParams,
     visuals: Query<(Entity, &InteractableEntity), With<AreaActorEntity>>,
 ) {
     let Some(campaign) = campaign.as_deref_mut() else {
@@ -618,8 +613,7 @@ fn apply_script_notices(
                     &spawn,
                     &terrain,
                     &model_db,
-                    asset_server.as_deref(),
-                    &mut glb_cache,
+                    &mut model_visuals,
                 );
                 let half_extents = model_db
                     .0

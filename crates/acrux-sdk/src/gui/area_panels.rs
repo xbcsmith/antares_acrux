@@ -9,6 +9,7 @@ use super::form::{self, Refs, combo, slugify};
 use crate::editor::EditorProject;
 use crate::editor::area::{self, is_outdoor_generator};
 use crate::editor::document::{DocKey, Table, record_id};
+use crate::editor::schema::procedural::GRASS_LAYER;
 use crate::editor::schema::world::AREA_RECORD;
 use crate::editor::schema::{RefKind, Shape, UNSET_ID};
 use serde_json::{Value, json};
@@ -27,6 +28,10 @@ fn new_area(id: &str, dungeon: bool) -> Value {
         value["is_outdoor"] = json!(false);
         let generator = dungeon_default();
         value["generator"] = json!({ "DungeonWfc": generator });
+    } else {
+        let mut layer = GRASS_LAYER.default_value();
+        layer["id"] = json!("meadow_turf");
+        value["generator"]["Outdoor"]["grass"]["layers"] = json!([layer]);
     }
     value
 }
@@ -129,7 +134,7 @@ pub fn left(
     ui.separator();
     tool_options(ui, project, state);
     ui.separator();
-    ui.strong("Assets (.glb)");
+    ui.strong("Models");
     ui.weak("Drag into the view.");
     for (index, id) in project.ids(RefKind::Model).into_iter().enumerate() {
         ui.push_id(index, |ui| {
@@ -262,6 +267,8 @@ fn terrain_sliders(ui: &mut egui::Ui, area: &mut Value) -> bool {
         ("amplitude", 0.0..=60.0),
         ("base_elevation", -10.0..=30.0),
         ("domain_warp_strength", 0.0..=20.0),
+        ("terrace_steps", 0.0..=24.0),
+        ("cliff_slope_deg", 10.0..=85.0),
         ("moisture_frequency", 0.001..=0.05),
         ("temperature_frequency", 0.001..=0.05),
     ] {

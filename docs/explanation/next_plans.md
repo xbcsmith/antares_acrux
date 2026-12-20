@@ -197,32 +197,32 @@ optional `.glb` overrides per model entry, zero new rendering dependencies, and
 `data/test_campaign` remaining the single example campaign so repo size stays
 small and we avoid duplicate campaign maintenance):
 
-- **Generalized procedural specs + `.glb` overrides.** Extend `ModelAssetDef` in
-  `models.ron` with `procedural: Option<ProceduralModelSpec>` using
-  setting-neutral geometric traits (so campaigns can author Tolkien fantasy,
-  Herbert/Dune, Sci-Fi, Wild West, or Modern Earth without hardcoded genre
-  enums), while non-empty `glb_path` always overrides `procedural`. Replace
-  `StrongholdKind` with a campaign-authored `ContentId` (deferring stronghold
-  `StaffRole` customization as a follow-up). Build a shared Bevy-free procedural
-  mesh builder (multi-material geometry, UVs, normals, vertex AO, and cached
-  seed-variant pools + LODs) that `acrux-client` renders natively while
-  `headless_app` keeps identical deterministic `ColliderSpec` and `Occluder`
-  components.
-- **Weighted scatter variants.** Replace `ScatterRule::model_id` in
+- **Generalized procedural specs + `.glb` overrides (done).** Extend
+  `ModelAssetDef` in `models.ron` with `procedural: Option<ProceduralModelSpec>`
+  using setting-neutral geometric traits (so campaigns can author Tolkien
+  fantasy, Herbert/Dune, Sci-Fi, Wild West, or Modern Earth without hardcoded
+  genre enums), while non-empty `glb_path` always overrides `procedural`.
+  Replace `StrongholdKind` with a campaign-authored `ContentId` (deferring
+  stronghold `StaffRole` customization as a follow-up). Build a shared
+  Bevy-free procedural mesh builder (multi-material geometry, UVs, normals,
+  vertex AO, and cached seed-variant pools + LODs) that `acrux-client` renders
+  natively while `headless_app` keeps identical deterministic `ColliderSpec` and
+  `Occluder` components.
+- **Weighted scatter variants (done).** Replace `ScatterRule::model_id` in
   `acrux-domain` and `acrux-terrain` with required `variants`
   (`Vec<ScatterVariant>`) plus deterministic per-instance variant indices,
   enabling mixed trees, shrubs, and boulders (procedural or `.glb`) per biome
   rule.
-- **High-craft procedural trees, flora, and grass.** Avoid Antares's primitive
-  cone/sphere silhouettes by generating organic tapered spline trunks with root
-  flare, multi-level branching (fork radius conservation), gnarled bare skeletal
-  dead trees, dense clustered leaf cards with radial normal smoothing and
-  interior crown ambient occlusion, procedural bark/leaf shading, and a native
-  Bevy 0.20 WESL foliage wind shader driven by dedicated required `WindConfig`,
-  `GrassConfig` (with selectable `GroundcoverShape` traits), and `TreeConfig`
-  sections sharing `wind_common.wesl` (used by grass, trees, and future
-  flags/cloaks). Convert `test_campaign`'s outdoor meadow scatter props to
-  procedural oak, pine, birch, dead tree, shrub, and boulder models (keeping
+- **High-craft procedural trees, flora, and grass (done).** Avoid Antares's
+  primitive cone/sphere silhouettes by generating organic tapered spline trunks
+  with root flare, multi-level branching (fork radius conservation), gnarled
+  bare skeletal dead trees, dense clustered leaf cards with radial normal
+  smoothing and interior crown ambient occlusion, procedural bark/leaf shading,
+  and a native Bevy 0.20 WESL foliage wind shader driven by dedicated required
+  `WindConfig`, `GrassConfig` (with selectable `GroundcoverShape` traits), and
+  `TreeConfig` sections sharing `wind_common.wesl` (used by grass, trees, and
+  future flags/cloaks). Convert `test_campaign`'s outdoor meadow scatter props
+  to procedural oak, pine, birch, dead tree, shrub, and boulder models (keeping
   only minimal `.glb` test fixtures).
 
 ## Buildings
@@ -231,14 +231,14 @@ Outdoor buildings will share the same **Pattern A** genre-agnostic procedural
 object codebase and `ModelAssetDef` pipeline as trees, with optional `.glb`
 overrides whenever custom architectural models are preferred:
 
-- **Generalized building traits and `BuildingConfig`.** Add required
+- **Generalized building traits and `BuildingConfig` (done).** Add required
   `BuildingConfig` on `OutdoorGeneratorConfig` (mirroring `GrassConfig` and
   `TreeConfig`) plus `ProceduralModelSpec::Building` in `models.ron` built from
   setting-neutral architectural traits (`massing`, `roof_style`, `wall_trim`,
   surface palettes, roughness/metallic, window emissive) using the same
   multi-material mesh builder, deterministic `ColliderSpec`/`Occluder`
   derivation, and `acrux-sdk` authoring/validation as trees.
-- **Seamless campaign overrides.** Placed structures and stronghold tiers
+- **Seamless campaign overrides (done).** Placed structures and stronghold tiers
   continue referencing `model_id` in `models.ron`, so any outdoor building can
   start procedural to keep campaigns compact and be swapped for a custom `.glb`
   without changing area layouts.
