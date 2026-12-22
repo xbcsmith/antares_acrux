@@ -372,7 +372,10 @@ pub fn draw_title(ctx: &egui::Context, draw: &DrawCtx<'_>, campaign_name: &str) 
             egui::Frame::new()
                 .fill(egui::Color32::from_rgb(20, 20, 24))
                 .show(ui, |ui| {
+                    // An Area offers unbounded width, which would put the
+                    // centered column far off to the right. Pin it to the window.
                     ui.set_min_size(screen.size());
+                    ui.set_max_size(screen.size());
                     title_contents(ui, draw, campaign_name);
                 });
         });

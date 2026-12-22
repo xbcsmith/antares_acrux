@@ -1,10 +1,10 @@
 # Procedural Objects and Wind RON Reference
 
 Authoritative schema and shader reference for Acrux's genre-agnostic procedural
-3D objects (`data/models.ron`), outdoor area configuration
-(`data/areas/*.ron`), stronghold kind slug (`data/stronghold.ron`), and shared
-WESL wind and material pipelines. All field names, enum variants, ranges,
-defaults, shader handles, and byte sizes match the compiled workspace code.
+3D objects (`data/models.ron`), outdoor area configuration (`data/areas/*.ron`),
+stronghold kind slug (`data/stronghold.ron`), and shared WESL wind and material
+pipelines. All field names, enum variants, ranges, defaults, shader handles, and
+byte sizes match the compiled workspace code.
 
 ## Model Manifest and Visual Resolution
 
@@ -15,8 +15,9 @@ Defined in `crates/acrux-domain/src/models.rs`.
 | Field            | Type                          | Default           | Notes                                                                                  |
 | ---------------- | ----------------------------- | ----------------- | -------------------------------------------------------------------------------------- |
 | `id`             | `ContentId`                   | required          | Unique model slug in `models.ron`.                                                     |
-| `glb_path`       | `String`                      | `""`              | Campaign-relative `.glb` path. Non-empty (trimmed) overrides `procedural`.             |
-| `procedural`     | `Option<ProceduralModelSpec>` | `None`            | Procedural geometry/material spec used when `glb_path` is empty.                       |
+| `glb_path`       | `String`                      | `""`              | Campaign-relative `.glb` path. Non-empty (trimmed) overrides `ahmt_path`/`procedural`. |
+| `ahmt_path`      | `String`                      | `""`              | Campaign-relative `.ahmt` path for skinned gear/models when `glb_path` is empty.       |
+| `procedural`     | `Option<ProceduralModelSpec>` | `None`            | Procedural geometry/material spec used when `glb_path` and `ahmt_path` are empty.      |
 | `scene_index`    | `usize`                       | `0`               | GLTF scene index to instantiate.                                                       |
 | `scale`          | `f32`                         | `1.0`             | Finite, `> 0.0`.                                                                       |
 | `axis_scale`     | `[f32; 3]`                    | `(1.0, 1.0, 1.0)` | Each component finite and `> 0.0`.                                                     |
@@ -32,15 +33,19 @@ Defined in `crates/acrux-domain/src/models.rs`.
 
 - `ModelVisualSource::Glb { path, scene_index }` when `glb_path.trim()` is
   non-empty.
-- `ModelVisualSource::Procedural(spec)` when `glb_path.trim()` is empty and
-  `procedural` is `Some(spec)`.
+- `ModelVisualSource::Ahmt { path }` when `glb_path.trim()` is empty and
+  `ahmt_path.trim()` is non-empty.
+- `ModelVisualSource::Procedural(spec)` when `glb_path.trim()` and
+  `ahmt_path.trim()` are empty and `procedural` is `Some(spec)`.
 - `None` otherwise (rejected by `ModelDatabase::validate_definition`).
 
-When `glb_path` is non-empty, it must end with `.glb` (case-insensitive). If
-`procedural` is `Some(spec)`, `spec.validate()` runs even when `glb_path`
-overrides it. For procedural `Actor` models, `ModelAssetDef::resolved_sockets`
-merges explicit `Some(...)` entries from `self.sockets` (and all `extra` keys)
-on top of `ProceduralModelSpec::default_sockets`.
+When `glb_path` is non-empty, it must end with `.glb` (case-insensitive). When
+`ahmt_path` is non-empty, it must end with `.ahmt` (case-insensitive). If
+`procedural` is `Some(spec)`, `spec.validate()` runs even when `glb_path` or
+`ahmt_path` overrides it. For procedural `Actor` models,
+`ModelAssetDef::resolved_sockets` merges explicit `Some(...)` entries from
+`self.sockets` (and all `extra` keys) on top of
+`ProceduralModelSpec::default_sockets`.
 
 ## Procedural Model Specifications
 
@@ -70,71 +75,73 @@ Top-level enum stored in `ModelAssetDef::procedural`:
 | `QuadrupedGait`         | `Trot`, `Gallop`, `TripodInsect`, `WaveArachnid`                                                                                            | `Trot`              |
 | `SerpentineLocomotion`  | `LateralUndulation`, `Sidewind`, `CoiledHover`                                                                                              | `LateralUndulation` |
 | `HeadgearStyle`         | `Helmet`, `Hood`, `PointedHat`, `WideBrim`, `Crown`, `Visor`                                                                                | `Helmet`            |
+| `HumanoidTemplate`      | `ProceduralLoft`, `FemaleRegular`, `FemaleThin`, `FemaleBrute`, `FemaleShort`, `MaleRegular`, `MaleThin`, `MaleBrute`, `MaleShort`          | `ProceduralLoft`    |
 | `MaterialSlot`          | `Primary`, `Secondary`, `Trim`                                                                                                              | `Primary`           |
 
 Color validation rules:
 
-- Standard RGBA fields require every channel to be finite and within `0.0..=1.0`.
+- Standard RGBA fields require every channel to be finite and within
+  `0.0..=1.0`.
 - Emissive RGBA fields require every channel to be finite and `>= 0.0` (HDR
   values above `1.0` are allowed).
 
 ### `ProceduralTreeSpec`
 
-| Field                | Type              | Valid Range  | Default                   |
-| -------------------- | ----------------- | ------------ | ------------------------- |
-| `branching`          | `BranchingStyle`  | enum         | `Spreading`               |
-| `leaf_pattern`       | `LeafCardPattern` | enum         | `BroadCluster`            |
-| `seed`               | `u64`             | any          | `1`                       |
-| `variant_count`      | `u8`              | `1..=16`     | `4`                       |
-| `height_m`           | `f32`             | `1.0..=30.0` | `7.5`                     |
-| `trunk_radius_m`     | `f32`             | `0.05..=3.0` | `0.38`                    |
-| `crown_radius_m`     | `f32`             | `0.4..=15.0` | `3.2`                     |
-| `branch_start_ratio` | `f32`             | `0.15..=0.85`| `0.38`                    |
-| `branch_angle_deg`   | `f32`             | `10.0..=85.0`| `42.0`                    |
-| `branch_levels`      | `u8`              | `1..=4`      | `3`                       |
-| `trunk_twist`        | `f32`             | `0.0..=1.0`  | `0.20`                    |
-| `root_flare`         | `f32`             | `0.0..=1.0`  | `0.45`                    |
-| `phototropism`       | `f32`             | `-0.5..=1.0` | `0.22`                    |
-| `gravity_droop`      | `f32`             | `0.0..=1.0`  | `0.18`                    |
-| `foliage_density`    | `f32`             | `0.0..=2.0`  | `1.0`                     |
-| `body_color`         | `[f32; 4]`        | `0.0..=1.0`  | `(0.34, 0.25, 0.17, 1.0)` |
-| `body_accent_color`  | `[f32; 4]`        | `0.0..=1.0`  | `(0.24, 0.18, 0.13, 1.0)` |
-| `foliage_color`      | `[f32; 4]`        | `0.0..=1.0`  | `(0.20, 0.44, 0.16, 1.0)` |
-| `foliage_tip_color`  | `[f32; 4]`        | `0.0..=1.0`  | `(0.34, 0.58, 0.22, 1.0)` |
-| `foliage_emissive`   | `[f32; 4]`        | `>= 0.0`     | `(0.0, 0.0, 0.0, 0.0)`    |
-| `body_roughness`     | `f32`             | `0.04..=1.0` | `0.90`                    |
-| `body_metallic`      | `f32`             | `0.0..=1.0`  | `0.0`                     |
+| Field                | Type              | Valid Range   | Default                   |
+| -------------------- | ----------------- | ------------- | ------------------------- |
+| `branching`          | `BranchingStyle`  | enum          | `Spreading`               |
+| `leaf_pattern`       | `LeafCardPattern` | enum          | `BroadCluster`            |
+| `seed`               | `u64`             | any           | `1`                       |
+| `variant_count`      | `u8`              | `1..=16`      | `4`                       |
+| `height_m`           | `f32`             | `1.0..=30.0`  | `7.5`                     |
+| `trunk_radius_m`     | `f32`             | `0.05..=3.0`  | `0.38`                    |
+| `crown_radius_m`     | `f32`             | `0.4..=15.0`  | `3.2`                     |
+| `branch_start_ratio` | `f32`             | `0.15..=0.85` | `0.38`                    |
+| `branch_angle_deg`   | `f32`             | `10.0..=85.0` | `42.0`                    |
+| `branch_levels`      | `u8`              | `1..=4`       | `3`                       |
+| `trunk_twist`        | `f32`             | `0.0..=1.0`   | `0.20`                    |
+| `root_flare`         | `f32`             | `0.0..=1.0`   | `0.45`                    |
+| `phototropism`       | `f32`             | `-0.5..=1.0`  | `0.22`                    |
+| `gravity_droop`      | `f32`             | `0.0..=1.0`   | `0.18`                    |
+| `foliage_density`    | `f32`             | `0.0..=2.0`   | `1.0`                     |
+| `body_color`         | `[f32; 4]`        | `0.0..=1.0`   | `(0.34, 0.25, 0.17, 1.0)` |
+| `body_accent_color`  | `[f32; 4]`        | `0.0..=1.0`   | `(0.24, 0.18, 0.13, 1.0)` |
+| `foliage_color`      | `[f32; 4]`        | `0.0..=1.0`   | `(0.20, 0.44, 0.16, 1.0)` |
+| `foliage_tip_color`  | `[f32; 4]`        | `0.0..=1.0`   | `(0.34, 0.58, 0.22, 1.0)` |
+| `foliage_emissive`   | `[f32; 4]`        | `>= 0.0`      | `(0.0, 0.0, 0.0, 0.0)`    |
+| `body_roughness`     | `f32`             | `0.04..=1.0`  | `0.90`                    |
+| `body_metallic`      | `f32`             | `0.0..=1.0`   | `0.0`                     |
 
 ### `ProceduralShrubSpec`
 
-| Field            | Type              | Valid Range        | Default                   |
-| ---------------- | ----------------- | ------------------ | ------------------------- |
-| `leaf_pattern`   | `LeafCardPattern` | not `None`         | `BroadCluster`            |
-| `seed`           | `u64`             | any                | `1`                       |
-| `variant_count`  | `u8`              | `1..=16`           | `4`                       |
-| `radius_m`       | `f32`             | `0.2..=4.0`        | `0.75`                    |
-| `height_m`       | `f32`             | `0.2..=4.0`        | `0.85`                    |
-| `stem_count`     | `u8`              | `1..=12`           | `5`                       |
-| `foliage_color`  | `[f32; 4]`        | `0.0..=1.0`        | `(0.22, 0.48, 0.18, 1.0)` |
-| `stem_color`     | `[f32; 4]`        | `0.0..=1.0`        | `(0.30, 0.22, 0.15, 1.0)` |
-| `emissive_color` | `[f32; 4]`        | `>= 0.0`           | `(0.0, 0.0, 0.0, 0.0)`    |
+| Field            | Type              | Valid Range | Default                   |
+| ---------------- | ----------------- | ----------- | ------------------------- |
+| `leaf_pattern`   | `LeafCardPattern` | not `None`  | `BroadCluster`            |
+| `seed`           | `u64`             | any         | `1`                       |
+| `variant_count`  | `u8`              | `1..=16`    | `4`                       |
+| `radius_m`       | `f32`             | `0.2..=4.0` | `0.75`                    |
+| `height_m`       | `f32`             | `0.2..=4.0` | `0.85`                    |
+| `stem_count`     | `u8`              | `1..=12`    | `5`                       |
+| `foliage_color`  | `[f32; 4]`        | `0.0..=1.0` | `(0.22, 0.48, 0.18, 1.0)` |
+| `stem_color`     | `[f32; 4]`        | `0.0..=1.0` | `(0.30, 0.22, 0.15, 1.0)` |
+| `emissive_color` | `[f32; 4]`        | `>= 0.0`    | `(0.0, 0.0, 0.0, 0.0)`    |
 
 ### `ProceduralBoulderSpec`
 
-| Field                 | Type       | Valid Range  | Default                   |
-| --------------------- | ---------- | ------------ | ------------------------- |
-| `seed`                | `u64`      | any          | `1`                       |
-| `variant_count`       | `u8`       | `1..=16`     | `4`                       |
-| `radius_m`            | `f32`      | `0.15..=12.0`| `0.85`                    |
-| `vertical_squash`     | `f32`      | `0.25..=2.5` | `0.72`                    |
-| `jaggedness`          | `f32`      | `0.0..=0.65` | `0.22`                    |
-| `facet_sharpness`     | `f32`      | `0.0..=1.0`  | `0.45`                    |
-| `base_color`          | `[f32; 4]` | `0.0..=1.0`  | `(0.46, 0.45, 0.43, 1.0)` |
-| `top_accent_color`    | `[f32; 4]` | `0.0..=1.0`  | `(0.28, 0.44, 0.22, 1.0)` |
-| `top_accent_coverage` | `f32`      | `0.0..=1.0`  | `0.35`                    |
-| `roughness`           | `f32`      | `0.04..=1.0` | `0.88`                    |
-| `metallic`            | `f32`      | `0.0..=1.0`  | `0.0`                     |
-| `emissive_color`      | `[f32; 4]` | `>= 0.0`     | `(0.0, 0.0, 0.0, 0.0)`    |
+| Field                 | Type       | Valid Range   | Default                   |
+| --------------------- | ---------- | ------------- | ------------------------- |
+| `seed`                | `u64`      | any           | `1`                       |
+| `variant_count`       | `u8`       | `1..=16`      | `4`                       |
+| `radius_m`            | `f32`      | `0.15..=12.0` | `0.85`                    |
+| `vertical_squash`     | `f32`      | `0.25..=2.5`  | `0.72`                    |
+| `jaggedness`          | `f32`      | `0.0..=0.65`  | `0.22`                    |
+| `facet_sharpness`     | `f32`      | `0.0..=1.0`   | `0.45`                    |
+| `base_color`          | `[f32; 4]` | `0.0..=1.0`   | `(0.46, 0.45, 0.43, 1.0)` |
+| `top_accent_color`    | `[f32; 4]` | `0.0..=1.0`   | `(0.28, 0.44, 0.22, 1.0)` |
+| `top_accent_coverage` | `f32`      | `0.0..=1.0`   | `0.35`                    |
+| `roughness`           | `f32`      | `0.04..=1.0`  | `0.88`                    |
+| `metallic`            | `f32`      | `0.0..=1.0`   | `0.0`                     |
+| `emissive_color`      | `[f32; 4]` | `>= 0.0`      | `(0.0, 0.0, 0.0, 0.0)`    |
 
 ### `ProceduralBuildingSpec`
 
@@ -180,33 +187,35 @@ Color validation rules:
 
 `ProceduralActorSpec` fields:
 
-| Field               | Type                   | Valid Range | Default                                                       |
-| ------------------- | ---------------------- | ----------- | ------------------------------------------------------------- |
-| `body_plan`         | `BodyPlan`             | enum        | `Biped(BipedSpec::default())`                                 |
-| `seed`              | `u64`                  | any         | `1`                                                           |
-| `variant_count`     | `u8`                   | `1..=16`    | `4`                                                           |
-| `primary`           | `ActorMaterialSpec`    | valid slot  | color `(0.68, 0.56, 0.46, 1.0)`, rough `0.78`, metal `0.0`    |
-| `secondary`         | `ActorMaterialSpec`    | valid slot  | color `(0.32, 0.38, 0.46, 1.0)`, rough `0.85`, metal `0.0`    |
-| `trim`              | `ActorMaterialSpec`    | valid slot  | color `(0.58, 0.48, 0.30, 1.0)`, rough `0.45`, metal `0.35`   |
-| `attachments`       | `Vec<ActorAttachment>` | len `<= 8`  | `[]`                                                          |
-| `ground_weathering` | `f32`                  | `0.0..=1.0` | `0.25`                                                        |
+| Field               | Type                   | Valid Range | Default                                                     |
+| ------------------- | ---------------------- | ----------- | ----------------------------------------------------------- |
+| `body_plan`         | `BodyPlan`             | enum        | `Biped(BipedSpec::default())`                               |
+| `seed`              | `u64`                  | any         | `1`                                                         |
+| `variant_count`     | `u8`                   | `1..=16`    | `4`                                                         |
+| `primary`           | `ActorMaterialSpec`    | valid slot  | color `(0.68, 0.56, 0.46, 1.0)`, rough `0.78`, metal `0.0`  |
+| `secondary`         | `ActorMaterialSpec`    | valid slot  | color `(0.32, 0.38, 0.46, 1.0)`, rough `0.85`, metal `0.0`  |
+| `trim`              | `ActorMaterialSpec`    | valid slot  | color `(0.58, 0.48, 0.30, 1.0)`, rough `0.45`, metal `0.35` |
+| `attachments`       | `Vec<ActorAttachment>` | len `<= 8`  | `[]`                                                        |
+| `ground_weathering` | `f32`                  | `0.0..=1.0` | `0.25`                                                      |
 
 ### `BodyPlan` Variants
 
 #### `Biped(BipedSpec)`
 
-| Field                  | Type  | Valid Range   | Default |
-| ---------------------- | ----- | ------------- | ------- |
-| `height_m`             | `f32` | `0.40..=4.50` | `1.80`  |
-| `head_ratio`           | `f32` | `0.08..=0.25` | `0.13`  |
-| `torso_ratio`          | `f32` | `0.22..=0.45` | `0.32`  |
-| `leg_ratio`            | `f32` | `0.30..=0.58` | `0.48`  |
-| `shoulder_width_ratio` | `f32` | `0.14..=0.45` | `0.25`  |
-| `hip_width_ratio`      | `f32` | `0.10..=0.35` | `0.17`  |
-| `arm_length_ratio`     | `f32` | `0.25..=0.55` | `0.42`  |
-| `build_bulk`           | `f32` | `0.50..=2.20` | `1.0`   |
-| `posture_hunch_deg`    | `f32` | `-15.0..=45.0`| `0.0`   |
-| `tail_length_ratio`    | `f32` | `0.0..=1.20`  | `0.0`   |
+| Field                  | Type               | Valid Range    | Default          |
+| ---------------------- | ------------------ | -------------- | ---------------- |
+| `template`             | `HumanoidTemplate` | enum           | `ProceduralLoft` |
+| `template_path`        | `Option<String>`   | `.ahmt` path   | `None`           |
+| `height_m`             | `f32`              | `0.40..=4.50`  | `1.80`           |
+| `head_ratio`           | `f32`              | `0.08..=0.25`  | `0.13`           |
+| `torso_ratio`          | `f32`              | `0.22..=0.45`  | `0.32`           |
+| `leg_ratio`            | `f32`              | `0.30..=0.58`  | `0.48`           |
+| `shoulder_width_ratio` | `f32`              | `0.14..=0.45`  | `0.25`           |
+| `hip_width_ratio`      | `f32`              | `0.10..=0.35`  | `0.17`           |
+| `arm_length_ratio`     | `f32`              | `0.25..=0.55`  | `0.42`           |
+| `build_bulk`           | `f32`              | `0.50..=2.20`  | `1.0`            |
+| `posture_hunch_deg`    | `f32`              | `-15.0..=45.0` | `0.0`            |
+| `tail_length_ratio`    | `f32`              | `0.0..=1.20`   | `0.0`            |
 
 Invariant: `head_ratio + torso_ratio + leg_ratio <= 1.15`.
 
@@ -225,14 +234,14 @@ Invariant: `head_ratio + torso_ratio + leg_ratio <= 1.15`.
 
 #### `Serpentine(SerpentineSpec)`
 
-| Field           | Type                   | Valid Range   | Default             |
-| --------------- | ---------------------- | ------------- | ------------------- |
-| `total_length_m`| `f32`                  | `0.60..=14.0` | `3.60`              |
-| `body_radius_m` | `f32`                  | `0.05..=1.20` | `0.22`              |
-| `taper_power`   | `f32`                  | `0.30..=2.50` | `1.10`              |
-| `segment_count` | `u8`                   | `12..=24`     | `16`                |
-| `head_scale`    | `f32`                  | `0.60..=2.50` | `1.25`              |
-| `locomotion`    | `SerpentineLocomotion` | enum          | `LateralUndulation` |
+| Field            | Type                   | Valid Range   | Default             |
+| ---------------- | ---------------------- | ------------- | ------------------- |
+| `total_length_m` | `f32`                  | `0.60..=14.0` | `3.60`              |
+| `body_radius_m`  | `f32`                  | `0.05..=1.20` | `0.22`              |
+| `taper_power`    | `f32`                  | `0.30..=2.50` | `1.10`              |
+| `segment_count`  | `u8`                   | `12..=24`     | `16`                |
+| `head_scale`     | `f32`                  | `0.60..=2.50` | `1.25`              |
+| `locomotion`     | `SerpentineLocomotion` | enum          | `LateralUndulation` |
 
 #### `Amorphous(AmorphousSpec)`
 
@@ -247,8 +256,8 @@ Invariant: `head_ratio + torso_ratio + leg_ratio <= 1.15`.
 
 ### `ActorAttachment`
 
-Up to `8` attachments per `ProceduralActorSpec`. Every variant takes `material:
-MaterialSlot`.
+Up to `8` attachments per `ProceduralActorSpec`. Every variant takes
+`material: MaterialSlot`.
 
 | Variant        | Fields and Valid Ranges                                                                                          | Mount Bone |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- | ---------- |
@@ -298,21 +307,21 @@ Defined in `crates/acrux-domain/src/areas.rs`.
 `buildings`, and `sky` sections in RON (none of those five carry
 `#[serde(default)]`).
 
-| Field                  | Type                     | Default     | Notes                                     |
-| ---------------------- | ------------------------ | ----------- | ----------------------------------------- |
-| `seed`                 | `u64`                    | required    | Deterministic 64-bit world seed.          |
-| `chunk_size_m`         | `f32`                    | `32.0`      | Square chunk edge length in meters.       |
-| `vertex_resolution`    | `u32`                    | `33`        | Vertices per chunk edge (`32x32` quads).  |
-| `stream_radius_chunks` | `u32`                    | `1`         | Active radius (`1` = `3x3`, `2` = `5x5`). |
-| `noise`                | `TerrainNoiseConfig`     | default     | `#[serde(default)]`.                      |
-| `biome_splat_layers`   | `Vec<BiomeSplatLayer>`   | `[]`        | `#[serde(default)]`, up to 4 layers.      |
-| `scatter_tables`       | `Vec<ScatterRule>`       | `[]`        | `#[serde(default)]`.                      |
-| `stamps`               | `Vec<TerrainStamp>`      | `[]`        | `#[serde(default)]`.                      |
-| `wind`                 | `WindConfig`             | required    | Shared wind field for all wind shaders.   |
-| `grass`                | `GrassConfig`            | required    | Multi-layer GPU-instanced groundcover.    |
-| `trees`                | `TreeConfig`             | required    | Procedural tree/shrub shading and LOD.    |
-| `buildings`            | `BuildingConfig`         | required    | Procedural building weathering and LOD.   |
-| `sky`                  | `SkyConfig`              | required    | Day/night sky and celestial bodies.       |
+| Field                  | Type                   | Default  | Notes                                     |
+| ---------------------- | ---------------------- | -------- | ----------------------------------------- |
+| `seed`                 | `u64`                  | required | Deterministic 64-bit world seed.          |
+| `chunk_size_m`         | `f32`                  | `32.0`   | Square chunk edge length in meters.       |
+| `vertex_resolution`    | `u32`                  | `33`     | Vertices per chunk edge (`32x32` quads).  |
+| `stream_radius_chunks` | `u32`                  | `1`      | Active radius (`1` = `3x3`, `2` = `5x5`). |
+| `noise`                | `TerrainNoiseConfig`   | default  | `#[serde(default)]`.                      |
+| `biome_splat_layers`   | `Vec<BiomeSplatLayer>` | `[]`     | `#[serde(default)]`, up to 4 layers.      |
+| `scatter_tables`       | `Vec<ScatterRule>`     | `[]`     | `#[serde(default)]`.                      |
+| `stamps`               | `Vec<TerrainStamp>`    | `[]`     | `#[serde(default)]`.                      |
+| `wind`                 | `WindConfig`           | required | Shared wind field for all wind shaders.   |
+| `grass`                | `GrassConfig`          | required | Multi-layer GPU-instanced groundcover.    |
+| `trees`                | `TreeConfig`           | required | Procedural tree/shrub shading and LOD.    |
+| `buildings`            | `BuildingConfig`       | required | Procedural building weathering and LOD.   |
+| `sky`                  | `SkyConfig`            | required | Day/night sky and celestial bodies.       |
 
 ### `TerrainNoiseConfig`
 
@@ -353,15 +362,15 @@ weight).
 
 ### `WindConfig`
 
-| Field            | Type       | Valid Range    | Default        |
-| ---------------- | ---------- | -------------- | -------------- |
-| `enabled`        | `bool`     | bool           | `true`         |
-| `direction`      | `[f32; 2]` | non-zero XZ    | `(0.80, 0.60)` |
-| `strength`       | `f32`      | `0.0..=2.0`    | `0.18`         |
-| `speed`          | `f32`      | `0.0..=10.0`   | `1.80`         |
-| `gust_strength`  | `f32`      | `0.0..=2.0`    | `0.35`         |
-| `gust_frequency` | `f32`      | `0.01..=5.0`   | `0.24`         |
-| `turbulence`     | `f32`      | `0.0..=2.0`    | `0.30`         |
+| Field            | Type       | Valid Range  | Default        |
+| ---------------- | ---------- | ------------ | -------------- |
+| `enabled`        | `bool`     | bool         | `true`         |
+| `direction`      | `[f32; 2]` | non-zero XZ  | `(0.80, 0.60)` |
+| `strength`       | `f32`      | `0.0..=2.0`  | `0.18`         |
+| `speed`          | `f32`      | `0.0..=10.0` | `1.80`         |
+| `gust_strength`  | `f32`      | `0.0..=2.0`  | `0.35`         |
+| `gust_frequency` | `f32`      | `0.01..=5.0` | `0.24`         |
+| `turbulence`     | `f32`      | `0.0..=2.0`  | `0.30`         |
 
 ### `GrassConfig` and `GrassLayerConfig`
 
@@ -395,17 +404,17 @@ enabled).
 
 ### `TreeConfig`
 
-| Field                  | Type       | Valid Range  | Default                   |
-| ---------------------- | ---------- | ------------ | ------------------------- |
-| `enabled`              | `bool`     | bool         | `true`                    |
-| `trunk_sway_scale`     | `f32`      | `0.0..=3.0`  | `1.0`                     |
-| `leaf_flutter_scale`   | `f32`      | `0.0..=3.0`  | `1.0`                     |
-| `canopy_tint`          | `[f32; 4]` | `0.0..=1.0`  | `(1.0, 1.0, 1.0, 1.0)`    |
-| `sun_translucency`     | `f32`      | `0.0..=1.0`  | `0.35`                    |
-| `crown_ao_strength`    | `f32`      | `0.0..=1.0`  | `0.65`                    |
-| `lod1_distance_chunks` | `u32`      | `1..=8`      | `2`                       |
-| `cast_shadows`         | `bool`     | bool         | `true`                    |
-| `alpha_cutoff`         | `f32`      | `0.05..=0.95`| `0.45`                    |
+| Field                  | Type       | Valid Range   | Default                |
+| ---------------------- | ---------- | ------------- | ---------------------- |
+| `enabled`              | `bool`     | bool          | `true`                 |
+| `trunk_sway_scale`     | `f32`      | `0.0..=3.0`   | `1.0`                  |
+| `leaf_flutter_scale`   | `f32`      | `0.0..=3.0`   | `1.0`                  |
+| `canopy_tint`          | `[f32; 4]` | `0.0..=1.0`   | `(1.0, 1.0, 1.0, 1.0)` |
+| `sun_translucency`     | `f32`      | `0.0..=1.0`   | `0.35`                 |
+| `crown_ao_strength`    | `f32`      | `0.0..=1.0`   | `0.65`                 |
+| `lod1_distance_chunks` | `u32`      | `1..=8`       | `2`                    |
+| `cast_shadows`         | `bool`     | bool          | `true`                 |
+| `alpha_cutoff`         | `f32`      | `0.05..=0.95` | `0.45`                 |
 
 ### `BuildingConfig`
 
@@ -435,29 +444,30 @@ customization.
 
 ## Embedded WESL Shaders and GPU Uniforms
 
-Defined in `crates/acrux-client/src/{wind,foliage_material,building_material,actor_material,grass}.rs`.
+Defined in
+`crates/acrux-client/src/{wind,foliage_material,building_material,actor_material,grass}.rs`.
 
 ### Shader Handles and Embedded Paths
 
-| Shader                    | Handle Constant                     | UUID                                   | Embedded Path                                     | Import / Hooks                                                                |
-| ------------------------- | ----------------------------------- | -------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `wind_common.wesl`        | `WIND_COMMON_SHADER_HANDLE`         | `7c81e3a4-52b9-4e18-9d04-6a17c92f5b10` | `embedded://acrux_client/wind_common.wesl`        | Imported as `acrux_client::wind_common`.                                      |
-| `foliage_wind.wesl`       | `FOLIAGE_WIND_SHADER_HANDLE`        | `b39e41d2-68c0-4a57-8e23-1d9054f7a8c1` | `embedded://acrux_client/foliage_wind.wesl`       | Imports `wind_common`; vertex, fragment, prepass vertex, deferred fragment.   |
-| `building_weathering.wesl`| `BUILDING_WEATHERING_SHADER_HANDLE` | `e15c82b4-7a3d-4c91-8f20-3b64e9a15d72` | `embedded://acrux_client/building_weathering.wesl`| Imports `wind_common`; fragment, deferred fragment.                           |
-| `actor_surface.wesl`      | `ACTOR_SURFACE_SHADER_HANDLE`       | `c4a7f18e-91b2-4d63-8c15-2e7094a63f48` | `embedded://acrux_client/actor_surface.wesl`      | Imports `wind_common`; vertex, fragment, prepass vertex, deferred fragment.   |
-| `grass_instanced.wgsl`    | `GRASS_INSTANCED_SHADER_HANDLE`     | `4a27d8e1-9c3b-4d62-b15a-8e09142c7f33` | `embedded://acrux_client/grass_instanced.wesl`    | Imports `wind_common`; custom instanced `Opaque3d` render pipeline.           |
+| Shader                     | Handle Constant                     | UUID                                   | Embedded Path                                      | Import / Hooks                                                              |
+| -------------------------- | ----------------------------------- | -------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------- |
+| `wind_common.wesl`         | `WIND_COMMON_SHADER_HANDLE`         | `7c81e3a4-52b9-4e18-9d04-6a17c92f5b10` | `embedded://acrux_client/wind_common.wesl`         | Imported as `acrux_client::wind_common`.                                    |
+| `foliage_wind.wesl`        | `FOLIAGE_WIND_SHADER_HANDLE`        | `b39e41d2-68c0-4a57-8e23-1d9054f7a8c1` | `embedded://acrux_client/foliage_wind.wesl`        | Imports `wind_common`; vertex, fragment, prepass vertex, deferred fragment. |
+| `building_weathering.wesl` | `BUILDING_WEATHERING_SHADER_HANDLE` | `e15c82b4-7a3d-4c91-8f20-3b64e9a15d72` | `embedded://acrux_client/building_weathering.wesl` | Imports `wind_common`; fragment, deferred fragment.                         |
+| `actor_surface.wesl`       | `ACTOR_SURFACE_SHADER_HANDLE`       | `c4a7f18e-91b2-4d63-8c15-2e7094a63f48` | `embedded://acrux_client/actor_surface.wesl`       | Imports `wind_common`; vertex, fragment, prepass vertex, deferred fragment. |
+| `grass_instanced.wgsl`     | `GRASS_INSTANCED_SHADER_HANDLE`     | `4a27d8e1-9c3b-4d62-b15a-8e09142c7f33` | `embedded://acrux_client/grass_instanced.wesl`     | Imports `wind_common`; custom instanced `Opaque3d` render pipeline.         |
 
 ### Uniform Layouts and Sizes
 
-| Uniform Struct              | Size    | Binding                                                | Layout                                                                                                                                                                                                                                            |
-| --------------------------- | ------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WindFieldUniform`          | `32` B  | nested                                                 | `direction: [f32; 2]`, `speed`, `strength`, `gust_strength`, `gust_frequency`, `turbulence`, `elapsed_time` (fallback direction `[1.0, 0.0]`; `strength = 0.0` when disabled).                                                                    |
-| `WindFieldShaderUniform`    | `32` B  | nested                                                 | `encase` mirror with `direction: Vec2` and identical scalar order.                                                                                                                                                                                |
-| `FoliageWindUniform`        | `80` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `wind` (`0..32`), `foliage_params: (trunk_sway_scale, leaf_flutter_scale, sun_translucency, crown_ao_strength)` (`32..48`), `canopy_tint` (`48..64`), `emissive_tint` (`64..80`).                                                                 |
-| `BuildingWeatheringUniform` | `48` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `ground_weathering_color` (`0..16`), `weather_params: (weathering, ground_weathering_height_m, snow_coverage, 0.0)` (`16..32`), `surface_tint` (`32..48`).                                                                                        |
-| `ActorSurfaceUniform`       | `64` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `wind` (`0..32`), `ground_weathering_color` (`32..48`), `surface_params: (ground_weathering_strength, ground_weathering_height_m, snow_coverage, 0.0)` (`48..64`).                                                                                |
-| `GrassWindUniform`          | `176` B | `@group(3) @binding(0)`                                | `wind` (`0..32`), `tint_color` (`32..48`), `emissive_color` (`48..64`), `fade_params: (fade_start_m, fade_end_m, interactor_count, bend_radius_m)` (`64..80`), `interactors: [[f32; 4]; 6]` (`80..176`).                                          |
-| `GrassInstanceGpu`          | `48` B  | vertex buffer slot 1, `@location(8..=13)`              | `position: [f32; 3]` (`@location(8)`), `phase: f32` (`@location(9)`), `normal: [f32; 3]` (`@location(10)`), `scale: f32` (`@location(11)`), `rotation_y: f32` (`@location(12)`), `ground_color: [f32; 3]` (`@location(13)`, offset `36`).         |
+| Uniform Struct              | Size    | Binding                                                | Layout                                                                                                                                                                                                                                    |
+| --------------------------- | ------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WindFieldUniform`          | `32` B  | nested                                                 | `direction: [f32; 2]`, `speed`, `strength`, `gust_strength`, `gust_frequency`, `turbulence`, `elapsed_time` (fallback direction `[1.0, 0.0]`; `strength = 0.0` when disabled).                                                            |
+| `WindFieldShaderUniform`    | `32` B  | nested                                                 | `encase` mirror with `direction: Vec2` and identical scalar order.                                                                                                                                                                        |
+| `FoliageWindUniform`        | `80` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `wind` (`0..32`), `foliage_params: (trunk_sway_scale, leaf_flutter_scale, sun_translucency, crown_ao_strength)` (`32..48`), `canopy_tint` (`48..64`), `emissive_tint` (`64..80`).                                                         |
+| `BuildingWeatheringUniform` | `48` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `ground_weathering_color` (`0..16`), `weather_params: (weathering, ground_weathering_height_m, snow_coverage, 0.0)` (`16..32`), `surface_tint` (`32..48`).                                                                                |
+| `ActorSurfaceUniform`       | `64` B  | `@group(constants::MATERIAL_BIND_GROUP) @binding(100)` | `wind` (`0..32`), `ground_weathering_color` (`32..48`), `surface_params: (ground_weathering_strength, ground_weathering_height_m, snow_coverage, 0.0)` (`48..64`).                                                                        |
+| `GrassWindUniform`          | `176` B | `@group(3) @binding(0)`                                | `wind` (`0..32`), `tint_color` (`32..48`), `emissive_color` (`48..64`), `fade_params: (fade_start_m, fade_end_m, interactor_count, bend_radius_m)` (`64..80`), `interactors: [[f32; 4]; 6]` (`80..176`).                                  |
+| `GrassInstanceGpu`          | `48` B  | vertex buffer slot 1, `@location(8..=13)`              | `position: [f32; 3]` (`@location(8)`), `phase: f32` (`@location(9)`), `normal: [f32; 3]` (`@location(10)`), `scale: f32` (`@location(11)`), `rotation_y: f32` (`@location(12)`), `ground_color: [f32; 3]` (`@location(13)`, offset `36`). |
 
 `advance_wind_clock` increments `WindSettings::elapsed_time` only while
 `wind.enabled` is `true` and `ScreenState::time_frozen()` is `false`.
@@ -467,15 +477,15 @@ snow coverage into every `ActorSurfaceMaterial` while preserving per-material
 
 ### `UV_1` (`uv_b`) Channel Contracts
 
-- `foliage_wind.wesl`: `uv_b.x` = trunk/limb sway weight, `uv_b.y` = leaf flutter
-  weight (and backlit translucency / canopy tint mask).
+- `foliage_wind.wesl`: `uv_b.x` = trunk/limb sway weight, `uv_b.y` = leaf
+  flutter weight (and backlit translucency / canopy tint mask).
 - `building_weathering.wesl`: `uv_b.x` = height above ground for lower-wall
   moss/grime blend (`world_pos.y` fallback when `VERTEX_UVS_B` is absent).
 - `actor_surface.wesl`: `uv_b.x` = `rest_root_y` for boot/hem weathering,
   `uv_b.y` = `cloth_wind_weight` (also disables back-face normal flipping for
   open cloth sheets).
-- `grass_instanced.wgsl`: `uv_b.x` = `1.0 / wind_stiffness.max(0.1)`,
-  `uv_b.y` = emissive boost (`t` when layer emissive RGB > 0, else `0.0`).
+- `grass_instanced.wgsl`: `uv_b.x` = `1.0 / wind_stiffness.max(0.1)`, `uv_b.y` =
+  emissive boost (`t` when layer emissive RGB > 0, else `0.0`).
 
 ### Leaf Atlas and Groundcover Geometry
 
@@ -495,9 +505,10 @@ snow coverage into every `ActorSurfaceMaterial` while preserving per-material
 All five alpha-cutout cells run BFS nearest-opaque RGB dilation while keeping
 `alpha == 0` so mipmaps avoid dark fringes.
 
-Per-blade patch geometry in `build_grass_patch_mesh` (`MAX_GRASS_INTERACTORS =
-6`, `DEFAULT_GRASS_PATCH_RADIUS_M = 0.34`, `DEFAULT_GRASS_FADE_START_M = 42.0`,
-`DEFAULT_GRASS_FADE_END_M = 60.0`, `DEFAULT_GRASS_BEND_RADIUS_M = 1.05`):
+Per-blade patch geometry in `build_grass_patch_mesh`
+(`MAX_GRASS_INTERACTORS = 6`, `DEFAULT_GRASS_PATCH_RADIUS_M = 0.34`,
+`DEFAULT_GRASS_FADE_START_M = 42.0`, `DEFAULT_GRASS_FADE_END_M = 60.0`,
+`DEFAULT_GRASS_BEND_RADIUS_M = 1.05`):
 
 | `GroundcoverShape` | Vertices / Blade | Indices / Blade |
 | ------------------ | ---------------- | --------------- |

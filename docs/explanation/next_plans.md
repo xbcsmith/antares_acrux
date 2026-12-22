@@ -257,3 +257,11 @@ overrides whenever custom architectural models are preferred:
 - (done) Heal spell does not let you select a character in combat and only lets
   you select a monster. A player should be able to cast heal in combat and
   select someone in the party to heal.
+
+- **Linker warning `__eh_frame section too large` on `acrux-client` (done).**
+  Apple `ld` warns when the Bevy client binary exceeds 16MB of unwind data. It
+  only affects exception-handling performance, which Rust code does not rely on,
+  so `linker_messages = "allow"` was added to `[workspace.lints.rust]`.
+
+- Starting a freash acrux-client at the opening screen Title and New Game are not centered in the window they are cut off
+- Grass disappears as characters step on it.

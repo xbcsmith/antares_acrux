@@ -373,6 +373,7 @@ static CLIPS: Shape = Shape::Struct(&[
 pub static MODEL_RECORD: Shape = Shape::Struct(&[
     ("id", &ID),
     ("glb_path", &GLB_PATH),
+    ("ahmt_path", &TEXT),
     ("procedural", &super::procedural::OPT_PROCEDURAL_MODEL_SPEC),
     ("scene_index", &U32),
     ("scale", &ONE),

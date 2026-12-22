@@ -274,8 +274,11 @@ impl SdkApp {
 
     fn central(&mut self, ui: &mut egui::Ui) {
         let Some(project) = &mut self.project else {
-            ui.heading("Acrux Campaign Builder");
-            ui.label("Create a new campaign or open a campaign folder.");
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() / 3.0);
+                ui.heading("Acrux Campaign Builder");
+                ui.label("Create a new campaign or open a campaign folder.");
+            });
             return;
         };
         // Edits made while one widget stays focused or dragged undo together.

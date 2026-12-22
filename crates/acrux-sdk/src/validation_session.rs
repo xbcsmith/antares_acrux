@@ -126,8 +126,19 @@ fn validate_member(
         findings.push(unknown_model("model_id".to_string(), &member.model_id));
         return;
     };
+    let is_procedural_actor = matches!(
+        model.visual_source(),
+        Some(ModelVisualSource::Procedural(ProceduralModelSpec::Actor(_)))
+    );
     let resolved_sockets = model.resolved_sockets();
-    for socket in member.equipment.keys() {
+    for (socket, equip_id) in &member.equipment {
+        let is_skinned_ahmt = db
+            .models
+            .get(equip_id)
+            .is_some_and(|m| matches!(m.visual_source(), Some(ModelVisualSource::Ahmt { .. })));
+        if is_procedural_actor && is_skinned_ahmt {
+            continue;
+        }
         let key = EquipmentSocket::from_key(socket);
         if resolved_sockets.bone_name(&key).is_none() {
             findings.push(CampaignValidationError::UnknownPartyEquipmentSocket {
@@ -137,10 +148,6 @@ fn validate_member(
             });
         }
     }
-    let is_procedural_actor = matches!(
-        model.visual_source(),
-        Some(ModelVisualSource::Procedural(ProceduralModelSpec::Actor(_)))
-    );
     if !is_procedural_actor {
         for action in LOCOMOTION {
             if model.animations.clip_name(action).is_none() {

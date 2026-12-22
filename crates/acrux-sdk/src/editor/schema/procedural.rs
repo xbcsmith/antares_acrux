@@ -154,6 +154,18 @@ static HEADGEAR_STYLE: Shape =
 
 static MATERIAL_SLOT: Shape = Shape::Choice(&["Primary", "Secondary", "Trim"]);
 
+static HUMANOID_TEMPLATE: Shape = Shape::Choice(&[
+    "ProceduralLoft",
+    "FemaleRegular",
+    "FemaleThin",
+    "FemaleBrute",
+    "FemaleShort",
+    "MaleRegular",
+    "MaleThin",
+    "MaleBrute",
+    "MaleShort",
+]);
+
 static TREE_SPEC: Shape = Shape::Struct(&[
     ("branching", &BRANCHING_STYLE),
     ("leaf_pattern", &LEAF_CARD_PATTERN),
@@ -245,6 +257,8 @@ static ACTOR_MATERIAL: Shape = Shape::Struct(&[
 ]);
 
 static BIPED_SPEC: Shape = Shape::Struct(&[
+    ("template", &HUMANOID_TEMPLATE),
+    ("template_path", &super::content::OPT_TEXT),
     ("height_m", &F_1_80),
     ("head_ratio", &F_0_13),
     ("torso_ratio", &F_0_32),

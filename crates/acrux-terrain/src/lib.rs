@@ -30,9 +30,11 @@ pub use heightmap::{
     ChunkCache, ChunkCoord, ChunkMeshData, LodLevel, TerrainError, TerrainSample, TerrainSampler,
 };
 pub use procgen::{
-    BoneNodeSpec, BonePoseDelta, GeneratedActorRig, LoftStation, MeshBuilder, ProcLod,
-    ProcObjectMesh, ProcSubMesh, build_actor_rig, evaluate_actor_pose, flatten_actor_rig,
-    generate_procedural_object,
+    BoneNodeSpec, BonePoseDelta, GeneratedActorRig, HumanoidTemplateData, HumanoidTemplateError,
+    LoftStation, MeshBuilder, ProcLod, ProcObjectMesh, ProcSubMesh, build_actor_rig,
+    build_actor_rig_with_template, build_skinned_gear_mesh, build_static_ahmt_mesh,
+    evaluate_actor_pose, flatten_actor_rig, generate_procedural_object, load_builtin_template,
+    parse_humanoid_template, pose_actor_rig,
 };
 pub use scatter::{ScatterInstance, generate_chunk_scatter};
 pub use stamps::{

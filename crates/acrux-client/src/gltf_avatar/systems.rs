@@ -6,8 +6,11 @@
 use super::{
     AvatarAnimationState, AvatarEquipment, AvatarRig, ModelDatabaseResource, SocketAttachment,
 };
-use crate::procedural_models::{ModelVisualParams, attach_model_visual, stable_variant_seed};
-use acrux_domain::models::{AnimationAction, EquipmentSocket};
+use crate::actor_animator::BoundActorSkeleton;
+use crate::procedural_models::{
+    ModelVisualParams, attach_model_visual, attach_skinned_ahmt_gear, stable_variant_seed,
+};
+use acrux_domain::models::{AnimationAction, EquipmentSocket, ModelVisualSource};
 use acrux_domain::types::ContentId;
 use acrux_terrain::ProcLod;
 use bevy::gltf::Gltf;
@@ -162,7 +165,7 @@ pub fn drive_avatar_animation_transitions(
     }
 }
 
-/// Spawns and parents equipped `.glb` or procedural item models onto matching named skeleton bone entities.
+/// Spawns and parents equipped `.glb`, skinned `.ahmt`, or procedural item models onto matching skeleton bones.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_avatar_equipment_sockets(
     mut commands: Commands,
@@ -171,9 +174,14 @@ pub fn sync_avatar_equipment_sockets(
     children_q: Query<&Children>,
     names_q: Query<&Name>,
     attachments_q: Query<&SocketAttachment>,
-    mut avatars: Query<(Entity, &AvatarRig, &mut AvatarEquipment)>,
+    mut avatars: Query<(
+        Entity,
+        &AvatarRig,
+        Option<&BoundActorSkeleton>,
+        &mut AvatarEquipment,
+    )>,
 ) {
-    for (avatar_entity, rig, mut equipment) in &mut avatars {
+    for (avatar_entity, rig, bound_skel, mut equipment) in &mut avatars {
         let sockets_to_remove: Vec<EquipmentSocket> = equipment
             .attached_entities
             .iter()
@@ -206,10 +214,27 @@ pub fn sync_avatar_equipment_sockets(
             .collect();
 
         for (socket, item_model_id) in desired_items {
-            let Some(bone_name) = rig.sockets.bone_name(&socket) else {
+            let Some(item_def) = model_db.0.get(&item_model_id) else {
                 continue;
             };
-            let Some(item_def) = model_db.0.get(&item_model_id) else {
+            if let Some(ModelVisualSource::Ahmt { path }) = item_def.visual_source()
+                && let Some(skel) = bound_skel
+            {
+                if let Some(attachment_entity) = attach_skinned_ahmt_gear(
+                    &mut commands,
+                    skel,
+                    item_def,
+                    path,
+                    socket.clone(),
+                    &mut visuals,
+                ) {
+                    equipment
+                        .attached_entities
+                        .insert(socket, attachment_entity);
+                }
+                continue;
+            }
+            let Some(bone_name) = rig.sockets.bone_name(&socket) else {
                 continue;
             };
             let Some(bone_entity) = find_descendant(avatar_entity, &children_q, |e| {

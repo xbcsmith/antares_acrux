@@ -9,7 +9,8 @@ use crate::validation_navmesh::validate_area_navmesh;
 use crate::validation_session::{validate_audio_manifest, validate_config, validate_party};
 use acrux_domain::models::ColliderSpec;
 use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::procedural::ProceduralModelSpec;
+use acrux_domain::procedural::{BodyPlan, ProceduralModelSpec};
+use acrux_terrain::parse_humanoid_template;
 use std::collections::BTreeSet;
 
 pub use crate::validation_error::{CampaignValidationError, Severity};
@@ -202,19 +203,81 @@ impl<'a> Validator<'a> {
         validate_audio_manifest(self.db)
     }
 
+    fn validate_ahmt_file(
+        &self,
+        model_id: &acrux_domain::types::ContentId,
+        rel_path: &str,
+        findings: &mut Vec<CampaignValidationError>,
+    ) {
+        let resolved = match validate_campaign_relative_path(&self.db.campaign_root, rel_path) {
+            Ok(p) => p,
+            Err(err) => {
+                findings.push(CampaignValidationError::UnsafeModelPath {
+                    model_id: model_id.clone(),
+                    path: rel_path.to_string(),
+                    reason: err.to_string(),
+                });
+                return;
+            }
+        };
+        if !resolved.is_file() {
+            findings.push(CampaignValidationError::MissingAhmtFile {
+                model_id: model_id.clone(),
+                path: rel_path.to_string(),
+            });
+            return;
+        }
+        match std::fs::read(&resolved) {
+            Ok(bytes) => {
+                if let Err(err) = parse_humanoid_template(&bytes) {
+                    findings.push(CampaignValidationError::InvalidAhmtFile {
+                        model_id: model_id.clone(),
+                        path: rel_path.to_string(),
+                        reason: err.to_string(),
+                    });
+                }
+            }
+            Err(err) => {
+                findings.push(CampaignValidationError::InvalidAhmtFile {
+                    model_id: model_id.clone(),
+                    path: rel_path.to_string(),
+                    reason: err.to_string(),
+                });
+            }
+        }
+    }
+
     /// Validates all entries in `models.ron`, verifying procedural specifications,
-    /// rig bindings, socket bones, collider recommendations, and (when `glb_path` is
-    /// non-empty) `.glb` path safety, file existence, GLTF 2.0 parsing, scene index
-    /// bounds, socket bone nodes, and animation clips.
+    /// campaign `.ahmt` templates, rig bindings, socket bones, collider recommendations,
+    /// and (when `glb_path` is non-empty) `.glb` path safety, file existence, GLTF 2.0
+    /// parsing, scene index bounds, socket bone nodes, and animation clips.
     #[must_use]
     pub fn validate_models(&self) -> Vec<CampaignValidationError> {
         let mut findings = Vec::new();
         for (model_id, def) in self.db.models.iter() {
-            if def.glb_path.trim().is_empty() {
+            let has_glb = !def.glb_path.trim().is_empty();
+            let has_ahmt = !def.ahmt_path.trim().is_empty();
+
+            if has_ahmt {
+                self.validate_ahmt_file(model_id, def.ahmt_path.trim(), &mut findings);
+            }
+
+            if let Some(ProceduralModelSpec::Actor(ref actor)) = def.procedural
+                && let BodyPlan::Biped(ref biped) = actor.body_plan
+                && let Some(ref tmpl_path) = biped.template_path
+                && !tmpl_path.trim().is_empty()
+            {
+                self.validate_ahmt_file(model_id, tmpl_path.trim(), &mut findings);
+            }
+
+            if !has_glb {
+                if has_ahmt && def.procedural.is_none() {
+                    continue;
+                }
                 let Some(ref spec) = def.procedural else {
                     findings.push(CampaignValidationError::InvalidProceduralModel {
                         model_id: model_id.clone(),
-                        reason: "model must specify either a non-empty glb_path or procedural spec"
+                        reason: "model must specify glb_path, ahmt_path, or procedural spec"
                             .to_string(),
                     });
                     continue;

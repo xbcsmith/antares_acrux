@@ -550,6 +550,7 @@ pub fn sync_active_area(
     }
     terrain.clear();
     visuals.proc_cache.clear_area_materials();
+    visuals.proc_cache.campaign_root = Some(active_campaign.database.campaign_root.clone());
 
     model_db.0 = active_campaign.database.models.clone();
     sky_clock.is_outdoor = area.is_outdoor;

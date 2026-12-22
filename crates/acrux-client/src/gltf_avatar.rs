@@ -320,6 +320,7 @@ mod tests {
         ModelAssetDef {
             id,
             glb_path: format!("assets/models/{slug}.glb"),
+            ahmt_path: String::new(),
             procedural: None,
             scene_index: 0,
             scale,

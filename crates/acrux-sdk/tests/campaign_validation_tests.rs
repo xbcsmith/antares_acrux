@@ -634,6 +634,7 @@ fn make_model_def(
     ModelAssetDef {
         id,
         glb_path: glb_path.to_string(),
+        ahmt_path: String::new(),
         procedural,
         scene_index: 0,
         scale: 1.0,
@@ -795,14 +796,102 @@ fn test_validate_models_procedural_and_glb_override_matrix() {
             make_model_def(
                 "actor_override_missing",
                 "assets/models/absent_override.glb",
-                Some(actor_spec),
-                actor_rec,
+                Some(actor_spec.clone()),
+                actor_rec.clone(),
             ),
             vec![("missing_glb", Severity::Error)],
         ),
     ];
 
-    for (label, def, expected) in cases {
+    let sample_ahmt_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("acrux-terrain")
+        .join("assets")
+        .join("humanoid_templates")
+        .join("female_regular.ahmt");
+    let Ok(sample_ahmt_bytes) = std::fs::read(&sample_ahmt_path) else {
+        panic!("missing sample ahmt at {}", sample_ahmt_path.display());
+    };
+    write_file(
+        &tmp.path().join("assets/models/valid_gear.ahmt"),
+        &sample_ahmt_bytes,
+    );
+    write_file(
+        &tmp.path().join("assets/models/corrupt_gear.ahmt"),
+        b"NOT_AHMT",
+    );
+
+    let mut valid_ahmt_def = make_model_def("gear_ok", "", None, ColliderSpec::None);
+    valid_ahmt_def.ahmt_path = "assets/models/valid_gear.ahmt".to_string();
+    let mut missing_ahmt_def = make_model_def("gear_missing", "", None, ColliderSpec::None);
+    missing_ahmt_def.ahmt_path = "assets/models/absent_gear.ahmt".to_string();
+    let mut corrupt_ahmt_def = make_model_def("gear_corrupt", "", None, ColliderSpec::None);
+    corrupt_ahmt_def.ahmt_path = "assets/models/corrupt_gear.ahmt".to_string();
+
+    let mut body_with_valid_template = ProceduralActorSpec::default();
+    if let acrux_domain::procedural::BodyPlan::Biped(ref mut biped) =
+        body_with_valid_template.body_plan
+    {
+        biped.template_path = Some("assets/models/valid_gear.ahmt".to_string());
+    }
+    let mut body_with_missing_template = ProceduralActorSpec::default();
+    if let acrux_domain::procedural::BodyPlan::Biped(ref mut biped) =
+        body_with_missing_template.body_plan
+    {
+        biped.template_path = Some("assets/models/no_such_body.ahmt".to_string());
+    }
+    let mut body_with_corrupt_template = ProceduralActorSpec::default();
+    if let acrux_domain::procedural::BodyPlan::Biped(ref mut biped) =
+        body_with_corrupt_template.body_plan
+    {
+        biped.template_path = Some("assets/models/corrupt_gear.ahmt".to_string());
+    }
+
+    let ahmt_cases = vec![
+        ("valid_ahmt_gear", valid_ahmt_def, vec![]),
+        (
+            "missing_ahmt_gear",
+            missing_ahmt_def,
+            vec![("missing_ahmt", Severity::Error)],
+        ),
+        (
+            "corrupt_ahmt_gear",
+            corrupt_ahmt_def,
+            vec![("invalid_ahmt", Severity::Error)],
+        ),
+        (
+            "valid_biped_template_path",
+            make_model_def(
+                "actor_custom_body",
+                "",
+                Some(ProceduralModelSpec::Actor(body_with_valid_template)),
+                actor_rec.clone(),
+            ),
+            vec![],
+        ),
+        (
+            "missing_biped_template_path",
+            make_model_def(
+                "actor_missing_body",
+                "",
+                Some(ProceduralModelSpec::Actor(body_with_missing_template)),
+                actor_rec.clone(),
+            ),
+            vec![("missing_ahmt", Severity::Error)],
+        ),
+        (
+            "corrupt_biped_template_path",
+            make_model_def(
+                "actor_corrupt_body",
+                "",
+                Some(ProceduralModelSpec::Actor(body_with_corrupt_template)),
+                actor_rec,
+            ),
+            vec![("invalid_ahmt", Severity::Error)],
+        ),
+    ];
+
+    for (label, def, expected) in cases.into_iter().chain(ahmt_cases) {
         let db = db_with_single_model(tmp.path(), def);
         let found = Validator::new(&db).validate_models();
         let actual: Vec<(&str, Severity)> = found
@@ -817,6 +906,8 @@ fn test_validate_models_procedural_and_glb_override_matrix() {
                         "collider_mismatch"
                     }
                     CampaignValidationError::MissingGlbFile { .. } => "missing_glb",
+                    CampaignValidationError::MissingAhmtFile { .. } => "missing_ahmt",
+                    CampaignValidationError::InvalidAhmtFile { .. } => "invalid_ahmt",
                     other => panic!("unexpected finding for {label}: {other:?}"),
                 };
                 (tag, f.severity())

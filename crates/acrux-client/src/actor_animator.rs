@@ -6,8 +6,9 @@
 use crate::gltf_avatar::AvatarAnimationState;
 use crate::screens::ScreenState;
 use acrux_domain::models::AnimationAction;
-use acrux_domain::procedural::BodyPlan;
+use acrux_domain::procedural::{ActorMaterialSpec, BodyPlan};
 use acrux_terrain::procgen::evaluate_actor_pose;
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
@@ -27,6 +28,20 @@ pub struct BoundActorSkeleton {
     pub body_plan: BodyPlan,
     /// Map from canonical lowercase bone name to `(bone_entity, rest_local_transform)`.
     pub bones: BTreeMap<String, (Entity, Transform)>,
+    /// Parent entity owning the spawned bone hierarchy and skinned body meshes.
+    pub hierarchy_parent: Entity,
+    /// Ordered bone entities aligned 1:1 with `joint_names` and `inverse_bind_poses`.
+    pub joint_entities: Vec<Entity>,
+    /// Ordered canonical bone names aligned 1:1 with `joint_entities`.
+    pub joint_names: Vec<String>,
+    /// Inverse bind poses handle shared by the body mesh and any equipped skinned `.ahmt` gear.
+    pub inverse_bind_poses: Option<Handle<SkinnedMeshInverseBindposes>>,
+    /// Deterministic variant seed used to deform body and fitted `.ahmt` gear identically.
+    pub variant_seed: u64,
+    /// Ground weathering blend strength mirrored onto equipped `.ahmt` gear.
+    pub ground_weathering: f32,
+    /// Fallback trim PBR material applied to equipped `.ahmt` gear.
+    pub trim_material: ActorMaterialSpec,
     /// Normalized phase in `[0.0, 1.0)` for looping actions or `[0.0, 1.0]` for one-shots.
     pub phase: f32,
     /// Most recently evaluated action, used to reset phase on transitions.
@@ -194,6 +209,7 @@ mod tests {
         ModelAssetDef {
             id,
             glb_path: glb_path.to_string(),
+            ahmt_path: String::new(),
             procedural: Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
             scene_index: 0,
             scale: 1.0,
@@ -258,6 +274,7 @@ mod tests {
         let sword_def = ModelAssetDef {
             id: sword_id.clone(),
             glb_path: "assets/models/iron_sword.glb".to_string(),
+            ahmt_path: String::new(),
             procedural: None,
             scene_index: 0,
             scale: 1.0,

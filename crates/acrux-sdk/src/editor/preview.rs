@@ -19,7 +19,8 @@ use acrux_domain::types::ContentId;
 use acrux_nav::{NavConfig, bake};
 use acrux_terrain::{
     ChunkCoord, GeneratedActorRig, LodLevel, ProcLod, ProcObjectMesh, TerrainSampler,
-    evaluate_actor_pose, generate_chunk_scatter, generate_procedural_object, generate_wfc_dungeon,
+    build_actor_rig_with_template, build_static_ahmt_mesh, generate_chunk_scatter,
+    generate_procedural_object, generate_wfc_dungeon, parse_humanoid_template, pose_actor_rig,
 };
 use std::collections::BTreeMap;
 
@@ -101,8 +102,9 @@ impl PreviewMesh {
         out
     }
 
-    /// Evaluates `action` at normalized `phase` on an articulated actor rig and
-    /// merges every bone mesh transformed into root space.
+    /// Evaluates `action` at normalized `phase` on an articulated actor rig (including
+    /// GPU-skinned body meshes and rigid bone attachments) and merges every mesh into
+    /// root space.
     #[must_use]
     pub fn from_actor_rig(
         rig: &GeneratedActorRig,
@@ -110,56 +112,8 @@ impl PreviewMesh {
         action: AnimationAction,
         phase: f32,
     ) -> Self {
-        let pose = evaluate_actor_pose(plan, action, phase, 1.0);
-        let mut world: Vec<([f32; 3], [f32; 4], [f32; 3])> = Vec::with_capacity(rig.bones.len());
-        let mut out = Self::default();
-
-        for (i, bone) in rig.bones.iter().enumerate() {
-            let delta = pose.get(&bone.name).copied().unwrap_or_default();
-            let local_t = [
-                bone.rest_translation.x + delta.translation_offset.x,
-                bone.rest_translation.y + delta.translation_offset.y,
-                bone.rest_translation.z + delta.translation_offset.z,
-            ];
-            let local_r = quat_normalize(quat_mul(
-                bone.rest_rotation.to_array(),
-                delta.rotation_offset.to_array(),
-            ));
-            let local_s = delta.scale_multiplier.to_array();
-
-            let (wt, wr, ws) = if let Some(parent) = bone.parent
-                && parent < i
-                && let Some(&(pt, pr, ps)) = world.get(parent)
-            {
-                let rotated = quat_rotate(
-                    pr,
-                    [ps[0] * local_t[0], ps[1] * local_t[1], ps[2] * local_t[2]],
-                );
-                (
-                    [pt[0] + rotated[0], pt[1] + rotated[1], pt[2] + rotated[2]],
-                    quat_normalize(quat_mul(pr, local_r)),
-                    [ps[0] * local_s[0], ps[1] * local_s[1], ps[2] * local_s[2]],
-                )
-            } else {
-                (local_t, local_r, local_s)
-            };
-            world.push((wt, wr, ws));
-
-            let part = Self::from_proc_object(&bone.mesh);
-            if part.triangles.is_empty() {
-                continue;
-            }
-            let first = out.positions.len() as u32;
-            out.positions.extend(part.positions.iter().map(|p| {
-                let rotated = quat_rotate(wr, [ws[0] * p[0], ws[1] * p[1], ws[2] * p[2]]);
-                [wt[0] + rotated[0], wt[1] + rotated[1], wt[2] + rotated[2]]
-            }));
-            out.colors.extend_from_slice(&part.colors);
-            out.triangles
-                .extend(part.triangles.iter().map(|t| t.map(|idx| idx + first)));
-        }
-
-        out
+        let posed = pose_actor_rig(rig, plan, action, phase);
+        Self::from_proc_object(&posed)
     }
 
     /// A box standing on its base, for models without readable geometry.
@@ -193,45 +147,7 @@ impl PreviewMesh {
     }
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn quat_normalize(q: [f32; 4]) -> [f32; 4] {
-    let len_sq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-    if len_sq.is_finite() && len_sq > 1e-10 {
-        let inv = len_sq.sqrt().recip();
-        q.map(|c| c * inv)
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    }
-}
-
-fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [
-        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-    ]
-}
-
-fn quat_rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
-    let u = [q[0], q[1], q[2]];
-    let t = cross(u, v).map(|c| c * 2.0);
-    let ut = cross(u, t);
-    [
-        v[0] + q[3] * t[0] + ut[0],
-        v[1] + q[3] * t[1] + ut[1],
-        v[2] + q[3] * t[2] + ut[2],
-    ]
-}
-
-type CacheKey = (String, Option<ProceduralModelSpec>);
+type CacheKey = (String, String, Option<ProceduralModelSpec>);
 
 /// Model geometry loaded from the campaign, cached by model id.
 #[derive(Debug, Default)]
@@ -247,7 +163,11 @@ impl MeshLibrary {
 
     fn mesh(&mut self, project: &EditorProject, model: &ModelAssetDef) -> &PreviewMesh {
         let id = model.id.to_string();
-        let key = (model.glb_path.clone(), model.procedural.clone());
+        let key = (
+            model.glb_path.clone(),
+            model.ahmt_path.clone(),
+            model.procedural.clone(),
+        );
         let fresh = self
             .meshes
             .get(&id)
@@ -255,16 +175,58 @@ impl MeshLibrary {
         if !fresh {
             let mesh = match model.visual_source() {
                 Some(ModelVisualSource::Procedural(spec)) => {
-                    let preview = PreviewMesh::from_proc_object(&generate_procedural_object(
-                        spec,
-                        0,
-                        ProcLod::Lod1,
-                    ));
+                    let preview = if let ProceduralModelSpec::Actor(actor) = spec {
+                        let custom_tmpl = match &actor.body_plan {
+                            BodyPlan::Biped(biped) => biped
+                                .template_path
+                                .as_deref()
+                                .filter(|p| !p.trim().is_empty())
+                                .and_then(|rel| {
+                                    validate_campaign_relative_path(project.root(), rel).ok()
+                                })
+                                .and_then(|p| std::fs::read(p).ok())
+                                .and_then(|bytes| parse_humanoid_template(&bytes).ok()),
+                            _ => None,
+                        };
+                        let rig = build_actor_rig_with_template(
+                            actor,
+                            0,
+                            ProcLod::Lod1,
+                            custom_tmpl.as_ref(),
+                        );
+                        PreviewMesh::from_actor_rig(
+                            &rig,
+                            &actor.body_plan,
+                            AnimationAction::Idle,
+                            0.0,
+                        )
+                    } else {
+                        PreviewMesh::from_proc_object(&generate_procedural_object(
+                            spec,
+                            0,
+                            ProcLod::Lod1,
+                        ))
+                    };
                     if preview.triangles.is_empty() {
                         fallback(&model.collider)
                     } else {
                         preview
                     }
+                }
+                Some(ModelVisualSource::Ahmt { path }) => {
+                    validate_campaign_relative_path(project.root(), path)
+                        .ok()
+                        .and_then(|p| std::fs::read(p).ok())
+                        .and_then(|bytes| parse_humanoid_template(&bytes).ok())
+                        .map(|tmpl| {
+                            PreviewMesh::from_proc_object(&build_static_ahmt_mesh(
+                                &tmpl,
+                                1.80,
+                                ProcLod::Lod1,
+                            ))
+                        })
+                        .filter(|mesh| !mesh.triangles.is_empty())
+                        .unwrap_or_else(|| fallback(&model.collider))
                 }
                 Some(ModelVisualSource::Glb { path, .. }) => {
                     validate_campaign_relative_path(project.root(), path)
@@ -682,6 +644,7 @@ mod tests {
         let make_tree = |height_m: f32| ModelAssetDef {
             id: ContentId::new("test_tree").unwrap_or_else(|_| unreachable!("valid id")),
             glb_path: String::new(),
+            ahmt_path: String::new(),
             procedural: Some(ProceduralModelSpec::Tree(ProceduralTreeSpec {
                 height_m,
                 ..ProceduralTreeSpec::default()

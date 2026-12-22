@@ -9,6 +9,7 @@
 
 use crate::actor_animator::BoundActorSkeleton;
 use crate::actor_material::{ActorSurfaceExtension, ActorSurfaceMaterial, ActorSurfaceUniform};
+use crate::area_loader::ActiveCampaign;
 use crate::building_material::{
     BuildingWeatheringExtension, BuildingWeatheringMaterial, BuildingWeatheringUniform,
 };
@@ -17,21 +18,32 @@ use crate::foliage_material::{
     build_leaf_atlas_image,
 };
 use crate::gltf_avatar::{
-    AvatarRig, GlbHandleCache, GlbModelNode, attach_glb_model, glb_normalization_transform,
+    AvatarRig, GlbHandleCache, GlbModelNode, SocketAttachment, attach_glb_model,
+    glb_normalization_transform,
 };
 use crate::terrain_material::srgb_array_to_linear_vec4;
 use crate::wind::{BuildingSettings, WindFieldShaderUniform, WindSettings};
-use acrux_domain::models::{AnimationAction, ColliderSpec, ModelAssetDef, ModelVisualSource};
-use acrux_domain::procedural::{ProceduralModelSpec, ProceduralSurfaceKind};
+use acrux_domain::models::{
+    AnimationAction, ColliderSpec, EquipmentSocket, ModelAssetDef, ModelVisualSource,
+};
+use acrux_domain::path_security::validate_campaign_relative_path;
+use acrux_domain::procedural::{BodyPlan, ProceduralModelSpec, ProceduralSurfaceKind};
 use acrux_domain::types::ContentId;
-use acrux_terrain::procgen::{ProcLod, ProcSubMesh, build_actor_rig, generate_procedural_object};
+use acrux_terrain::procgen::{
+    HumanoidTemplateData, ProcLod, ProcSubMesh, build_actor_rig_with_template,
+    build_skinned_gear_mesh, build_static_ahmt_mesh, generate_procedural_object,
+    parse_humanoid_template,
+};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Cached PBR scalar properties extracted from a generated [`ProcSubMesh`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,9 +74,15 @@ impl ProcSubMeshMeta {
     }
 }
 
+/// Optional campaign root override used by tests or hosts without [`ActiveCampaign`].
+#[derive(Resource, Debug, Clone)]
+pub struct CampaignRootOverride(pub PathBuf);
+
 /// On-demand cache of procedural leaf atlas, mesh handles, and area-scoped material handles.
 #[derive(Resource, Default, Debug)]
 pub struct ProceduralModelCache {
+    /// Active campaign root directory used to resolve campaign-relative `.ahmt` assets.
+    pub campaign_root: Option<PathBuf>,
     /// Shared `512x256` RGBA8 leaf cutout atlas texture handle.
     pub leaf_atlas: Option<Handle<Image>>,
     /// Shared unit circle mesh handle for grounded actor contact shadow discs.
@@ -75,6 +93,13 @@ pub struct ProceduralModelCache {
     pub meshes: HashMap<(ContentId, u8, ProcLod, ProceduralSurfaceKind), Handle<Mesh>>,
     /// Cached procedural actor bone [`Mesh`] handles keyed by `(model_id, variant_index, lod, bone_idx, surface)`.
     pub actor_meshes: HashMap<(ContentId, u8, ProcLod, usize, ProceduralSurfaceKind), Handle<Mesh>>,
+    /// Cached GPU-skinned procedural actor body [`Mesh`] handles keyed by `(model_id, variant_index, lod, surface)`.
+    pub skinned_actor_meshes:
+        HashMap<(ContentId, u8, ProcLod, ProceduralSurfaceKind), Handle<Mesh>>,
+    /// Cached inverse bind pose tables keyed by `(model_id, variant_index, lod)`.
+    pub inverse_bind_poses: HashMap<(ContentId, u8, ProcLod), Handle<SkinnedMeshInverseBindposes>>,
+    /// Cached campaign-loaded `.ahmt` binary templates keyed by campaign-relative path.
+    pub ahmt_templates: HashMap<String, Arc<HumanoidTemplateData>>,
     /// Cached per-variant submesh metadata list preventing redundant mesh regeneration.
     pub submesh_meta: HashMap<(ContentId, u8, ProcLod), Vec<ProcSubMeshMeta>>,
     /// Cached foliage wind material handles keyed by `(model_id, surface)`.
@@ -146,6 +171,55 @@ impl ProceduralModelCache {
         self.contact_shadow_material = Some(handle.clone());
         handle
     }
+
+    /// Loads and caches a campaign-relative `.ahmt` template from `campaign_root`.
+    ///
+    /// Enforces campaign-relative path security via [`validate_campaign_relative_path`].
+    pub fn load_campaign_ahmt(
+        &mut self,
+        campaign_root: &Path,
+        rel_path: &str,
+    ) -> Option<Arc<HumanoidTemplateData>> {
+        let trimmed = rel_path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(existing) = self.ahmt_templates.get(trimmed) {
+            return Some(Arc::clone(existing));
+        }
+        let resolved = match validate_campaign_relative_path(campaign_root, trimmed) {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::warn!("Rejected unsafe campaign .ahmt path '{trimmed}': {err}");
+                return None;
+            }
+        };
+        let bytes = match std::fs::read(&resolved) {
+            Ok(b) => b,
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to read campaign .ahmt file '{}': {err}",
+                    resolved.display()
+                );
+                return None;
+            }
+        };
+        match parse_humanoid_template(&bytes) {
+            Ok(parsed) => {
+                let arc = Arc::new(parsed);
+                self.ahmt_templates
+                    .insert(trimmed.to_string(), Arc::clone(&arc));
+                Some(arc)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to parse campaign .ahmt file '{}': {err}",
+                    resolved.display()
+                );
+                None
+            }
+        }
+    }
 }
 
 /// Bundled visual asset resources and environment settings for model attachment.
@@ -153,6 +227,8 @@ impl ProceduralModelCache {
 pub struct ModelVisualParams<'w> {
     /// Optional asset server (`None` in headless apps without `AssetPlugin`).
     pub asset_server: Option<Res<'w, AssetServer>>,
+    /// Optional campaign root override used in tests without [`ActiveCampaign`].
+    pub campaign_root_override: Option<Res<'w, CampaignRootOverride>>,
     /// Cached `.glb` scene and root GLTF handles.
     pub glb_cache: ResMut<'w, GlbHandleCache>,
     /// Cached procedural meshes, leaf atlas, and material handles.
@@ -169,10 +245,29 @@ pub struct ModelVisualParams<'w> {
     pub building_materials: Option<ResMut<'w, Assets<BuildingWeatheringMaterial>>>,
     /// Optional actor surface material store (`None` in headless apps).
     pub actor_materials: Option<ResMut<'w, Assets<ActorSurfaceMaterial>>>,
+    /// Optional inverse bind pose store for GPU-skinned procedural actors (`None` in headless apps).
+    pub inverse_bind_poses: Option<ResMut<'w, Assets<SkinnedMeshInverseBindposes>>>,
     /// Active area tree shading, shadow, LOD, and sway settings.
     pub tree_settings: ResMut<'w, TreeSettings>,
     /// Active area building weathering, tint, glow, shadow, and LOD settings.
     pub building_settings: ResMut<'w, BuildingSettings>,
+}
+
+impl ModelVisualParams<'_> {
+    /// Resolves the active campaign root path, if available.
+    #[must_use]
+    pub fn campaign_root(&self) -> Option<&Path> {
+        self.campaign_root_override
+            .as_deref()
+            .map(|r| r.0.as_path())
+            .or(self.proc_cache.campaign_root.as_deref())
+    }
+
+    /// Loads and caches a campaign-relative `.ahmt` template using the active campaign root.
+    pub fn load_campaign_ahmt(&mut self, rel_path: &str) -> Option<Arc<HumanoidTemplateData>> {
+        let root = self.campaign_root()?.to_path_buf();
+        self.proc_cache.load_campaign_ahmt(&root, rel_path)
+    }
 }
 
 /// Converts a headless [`ProcSubMesh`] into a Bevy [`Mesh`].
@@ -211,6 +306,13 @@ pub fn build_bevy_mesh_from_submesh(submesh: &ProcSubMesh) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, submesh.uvs.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, submesh.wind_weights.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, submesh.colors.clone());
+    if submesh.is_skinned() {
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(submesh.joint_indices.clone()),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, submesh.joint_weights.clone());
+    }
     mesh.insert_indices(Indices::U32(submesh.indices.clone()));
     mesh
 }
@@ -424,6 +526,76 @@ pub fn attach_model_visual(
             let server = visuals.asset_server.as_deref()?;
             let scene = visuals.glb_cache.load_scene(server, path, scene_index);
             Some(attach_glb_model(commands, root_entity, def, scene))
+        }
+        ModelVisualSource::Ahmt { path } => {
+            let template = visuals.load_campaign_ahmt(path)?;
+            let generated = build_static_ahmt_mesh(&template, 1.80, lod);
+            if generated.is_empty() {
+                return None;
+            }
+            let mesh_assets = visuals.meshes.as_deref_mut()?;
+            let std_mats = visuals.standard_materials.as_deref_mut()?;
+            let norm_tf = glb_normalization_transform(def);
+            let parent_entity = if let Some(tf) = norm_tf {
+                commands
+                    .spawn((
+                        GlbModelNode,
+                        tf,
+                        Visibility::default(),
+                        ChildOf(root_entity),
+                    ))
+                    .id()
+            } else {
+                root_entity
+            };
+            let mut first_spawned: Option<Entity> = None;
+            for submesh in &generated.submeshes {
+                if submesh.indices.is_empty() {
+                    continue;
+                }
+                let meta = ProcSubMeshMeta::from_submesh(submesh);
+                let mesh_key = (def.id.clone(), 0, lod, meta.surface);
+                let mesh_handle = if let Some(existing) = visuals.proc_cache.meshes.get(&mesh_key) {
+                    existing.clone()
+                } else {
+                    let handle = mesh_assets.add(build_bevy_mesh_from_submesh(submesh));
+                    visuals.proc_cache.meshes.insert(mesh_key, handle.clone());
+                    handle
+                };
+                let mat_key = (def.id.clone(), meta.surface);
+                let mat_handle =
+                    if let Some(existing) = visuals.proc_cache.standard_materials.get(&mat_key) {
+                        existing.clone()
+                    } else {
+                        let handle = std_mats.add(build_standard_material(
+                            meta,
+                            false,
+                            &visuals.building_settings,
+                        ));
+                        visuals
+                            .proc_cache
+                            .standard_materials
+                            .insert(mat_key, handle.clone());
+                        handle
+                    };
+                let child_id = commands
+                    .spawn((
+                        Mesh3d(mesh_handle),
+                        MeshMaterial3d(mat_handle),
+                        Transform::IDENTITY,
+                        Visibility::default(),
+                        ChildOf(parent_entity),
+                    ))
+                    .id();
+                if first_spawned.is_none() {
+                    first_spawned = Some(child_id);
+                }
+            }
+            if norm_tf.is_some() {
+                Some(parent_entity)
+            } else {
+                first_spawned
+            }
         }
         ModelVisualSource::Procedural(spec) => {
             if visuals.standard_materials.is_none() || visuals.meshes.is_none() {
@@ -730,7 +902,19 @@ pub fn attach_actor_visual(
                 0
             };
 
-            let rig = build_actor_rig(actor_spec, variant_index, lod);
+            let custom_template = if let BodyPlan::Biped(ref b) = actor_spec.body_plan
+                && let Some(ref rel_path) = b.template_path
+            {
+                visuals.load_campaign_ahmt(rel_path)
+            } else {
+                None
+            };
+            let rig = build_actor_rig_with_template(
+                actor_spec,
+                variant_index,
+                lod,
+                custom_template.as_deref(),
+            );
             let sockets = def.resolved_sockets();
             commands
                 .entity(root_entity)
@@ -752,6 +936,7 @@ pub fn attach_actor_visual(
 
             let has_render_assets = visuals.meshes.is_some() && visuals.actor_materials.is_some();
             let mut bone_entities: Vec<Entity> = Vec::with_capacity(rig.bones.len());
+            let mut bone_names: Vec<String> = Vec::with_capacity(rig.bones.len());
             let mut bones_map: BTreeMap<String, (Entity, Transform)> = BTreeMap::new();
 
             for (bone_idx, bone) in rig.bones.iter().enumerate() {
@@ -773,6 +958,7 @@ pub fn attach_actor_visual(
                     ))
                     .id();
                 bone_entities.push(bone_entity);
+                bone_names.push(bone.name.clone());
                 bones_map.insert(bone.name.clone(), (bone_entity, rest));
 
                 if has_render_assets {
@@ -831,9 +1017,101 @@ pub fn attach_actor_visual(
                 }
             }
 
+            let ibm_handle: Option<Handle<SkinnedMeshInverseBindposes>> =
+                if let Some(ref mut ibm_assets) = visuals.inverse_bind_poses {
+                    let ibm_key = (def.id.clone(), variant_index, lod);
+                    if let Some(existing) = visuals.proc_cache.inverse_bind_poses.get(&ibm_key) {
+                        Some(existing.clone())
+                    } else {
+                        let ibms = if !rig.inverse_bind_poses.is_empty() {
+                            rig.inverse_bind_poses.clone()
+                        } else {
+                            compute_rest_inverse_bind_poses(&rig.bones)
+                        };
+                        let handle = ibm_assets.add(SkinnedMeshInverseBindposes::from(ibms));
+                        visuals
+                            .proc_cache
+                            .inverse_bind_poses
+                            .insert(ibm_key, handle.clone());
+                        Some(handle)
+                    }
+                } else {
+                    None
+                };
+
+            if has_render_assets
+                && let Some(ref skinned_obj) = rig.skinned_mesh
+                && let Some(ref ibm_handle) = ibm_handle
+            {
+                for submesh in &skinned_obj.submeshes {
+                    if submesh.indices.is_empty() || !submesh.is_skinned() {
+                        continue;
+                    }
+                    let meta = ProcSubMeshMeta::from_submesh(submesh);
+                    let mesh_key = (def.id.clone(), variant_index, lod, meta.surface);
+                    let mesh_handle = if let Some(existing) =
+                        visuals.proc_cache.skinned_actor_meshes.get(&mesh_key)
+                    {
+                        existing.clone()
+                    } else if let Some(ref mut meshes) = visuals.meshes {
+                        let handle = meshes.add(build_bevy_mesh_from_submesh(submesh));
+                        visuals
+                            .proc_cache
+                            .skinned_actor_meshes
+                            .insert(mesh_key, handle.clone());
+                        handle
+                    } else {
+                        continue;
+                    };
+
+                    let mat_key = (def.id.clone(), meta.surface, false);
+                    let mat_handle =
+                        if let Some(existing) = visuals.proc_cache.actor_materials.get(&mat_key) {
+                            existing.clone()
+                        } else if let Some(ref mut actor_mats) = visuals.actor_materials {
+                            let handle = actor_mats.add(build_actor_material(
+                                meta,
+                                false,
+                                actor_spec.ground_weathering,
+                                &visuals.building_settings,
+                            ));
+                            visuals
+                                .proc_cache
+                                .actor_materials
+                                .insert(mat_key, handle.clone());
+                            handle
+                        } else {
+                            continue;
+                        };
+
+                    commands.spawn((
+                        Mesh3d(mesh_handle),
+                        MeshMaterial3d(mat_handle),
+                        SkinnedMesh {
+                            inverse_bindposes: ibm_handle.clone(),
+                            joints: bone_entities.clone(),
+                        },
+                        Transform::IDENTITY,
+                        Visibility::default(),
+                        ChildOf(hierarchy_parent),
+                    ));
+                }
+            }
+
+            let effective_seed = acrux_terrain::procgen::MeshBuilder::derive_variant_seed(
+                actor_spec.seed,
+                variant_index,
+            );
             commands.entity(root_entity).insert(BoundActorSkeleton {
                 body_plan: actor_spec.body_plan.clone(),
                 bones: bones_map,
+                hierarchy_parent,
+                joint_entities: bone_entities.clone(),
+                joint_names: bone_names,
+                inverse_bind_poses: ibm_handle,
+                variant_seed: effective_seed,
+                ground_weathering: actor_spec.ground_weathering,
+                trim_material: actor_spec.trim.clone(),
                 phase: 0.0,
                 last_action: AnimationAction::Idle,
                 one_shot_t: 0.0,
@@ -845,8 +1123,102 @@ pub fn attach_actor_visual(
                 bone_entities.first().copied()
             }
         }
-        ModelVisualSource::Procedural(_) => None,
+        ModelVisualSource::Ahmt { .. } | ModelVisualSource::Procedural(_) => None,
     }
+}
+
+fn compute_rest_inverse_bind_poses(bones: &[acrux_terrain::BoneNodeSpec]) -> Vec<Mat4> {
+    let mut world = vec![Mat4::IDENTITY; bones.len()];
+    for (i, bone) in bones.iter().enumerate() {
+        let local = Mat4::from_rotation_translation(bone.rest_rotation, bone.rest_translation);
+        world[i] = if let Some(parent) = bone.parent
+            && parent < i
+        {
+            world[parent] * local
+        } else {
+            local
+        };
+    }
+    world.into_iter().map(|m| m.inverse()).collect()
+}
+
+/// Attaches a campaign-loaded skinned `.ahmt` armor/gear asset onto a living
+/// [`BoundActorSkeleton`], deforming it to match the wearer's [`BipedSpec`] proportions
+/// and binding its [`SkinnedMesh`] to the wearer's live bone entities.
+///
+/// Always spawns the parent [`SocketAttachment`] entity (even headlessly) so equipment
+/// lifecycle tracking and unequipping work identically with or without a renderer.
+pub fn attach_skinned_ahmt_gear(
+    commands: &mut Commands,
+    skel: &BoundActorSkeleton,
+    item_def: &ModelAssetDef,
+    ahmt_path: &str,
+    socket: EquipmentSocket,
+    visuals: &mut ModelVisualParams<'_>,
+) -> Option<Entity> {
+    let BodyPlan::Biped(ref biped) = skel.body_plan else {
+        return None;
+    };
+    let gear_template = visuals.load_campaign_ahmt(ahmt_path)?;
+    let attachment_entity = commands
+        .spawn((
+            SocketAttachment {
+                socket,
+                model_id: item_def.id.clone(),
+            },
+            Transform::IDENTITY,
+            Visibility::default(),
+            ChildOf(skel.hierarchy_parent),
+        ))
+        .id();
+
+    let Some(ref ibm_handle) = skel.inverse_bind_poses else {
+        return Some(attachment_entity);
+    };
+    if visuals.meshes.is_none() || visuals.actor_materials.is_none() {
+        return Some(attachment_entity);
+    }
+
+    let gear_obj = build_skinned_gear_mesh(
+        &gear_template,
+        biped,
+        skel.variant_seed,
+        ProcLod::Lod0,
+        &skel.joint_names,
+        &skel.trim_material,
+    );
+    for submesh in &gear_obj.submeshes {
+        if submesh.indices.is_empty() || !submesh.is_skinned() {
+            continue;
+        }
+        let meta = ProcSubMeshMeta::from_submesh(submesh);
+        let Some(ref mut meshes) = visuals.meshes else {
+            continue;
+        };
+        let mesh_handle = meshes.add(build_bevy_mesh_from_submesh(submesh));
+        let Some(ref mut actor_mats) = visuals.actor_materials else {
+            continue;
+        };
+        let mat_handle = actor_mats.add(build_actor_material(
+            meta,
+            false,
+            skel.ground_weathering,
+            &visuals.building_settings,
+        ));
+        commands.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(mat_handle),
+            SkinnedMesh {
+                inverse_bindposes: ibm_handle.clone(),
+                joints: skel.joint_entities.clone(),
+            },
+            Transform::IDENTITY,
+            Visibility::default(),
+            ChildOf(attachment_entity),
+        ));
+    }
+
+    Some(attachment_entity)
 }
 
 /// Synchronizes live [`WindSettings`], [`TreeSettings`], and [`BuildingSettings`] into
@@ -931,7 +1303,22 @@ pub struct ProceduralModelPlugin;
 impl Plugin for ProceduralModelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ProceduralModelCache>();
+        app.add_systems(PreUpdate, sync_campaign_asset_root);
         app.add_systems(Update, sync_procedural_materials);
+    }
+}
+
+/// Copies the active campaign's root directory into [`ProceduralModelCache`] so
+/// systems using [`ModelVisualParams`] can load campaign-relative `.ahmt` files
+/// without aliasing mutable [`ActiveCampaign`] access.
+pub fn sync_campaign_asset_root(
+    campaign: Option<Res<ActiveCampaign>>,
+    mut cache: ResMut<ProceduralModelCache>,
+) {
+    if let Some(campaign) = campaign
+        && cache.campaign_root.as_deref() != Some(campaign.database.campaign_root.as_path())
+    {
+        cache.campaign_root = Some(campaign.database.campaign_root.clone());
     }
 }
 
@@ -950,6 +1337,7 @@ mod tests {
         ModelAssetDef {
             id,
             glb_path: glb_path.to_string(),
+            ahmt_path: String::new(),
             procedural: Some(ProceduralModelSpec::Tree(ProceduralTreeSpec::default())),
             scene_index: 0,
             scale: 1.0,
@@ -1263,6 +1651,269 @@ mod tests {
         assert_ne!(
             stable_variant_seed("gatehouse", 0),
             stable_variant_seed("barracks", 0)
+        );
+    }
+
+    #[test]
+    fn test_attach_actor_visual_with_skinned_template_spawns_skinned_mesh_and_joints() {
+        use acrux_domain::procedural::{
+            BipedSpec, BodyPlan, HumanoidTemplate, ProceduralActorSpec,
+        };
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            crate::gltf_avatar::GltfAvatarPlugin,
+            ProceduralModelPlugin,
+        ));
+        app.init_resource::<WindSettings>();
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<ActorSurfaceMaterial>();
+        app.init_asset::<SkinnedMeshInverseBindposes>();
+
+        let Ok(id) = ContentId::new("female_ranger") else {
+            panic!("valid id");
+        };
+        let def = ModelAssetDef {
+            id: id.clone(),
+            glb_path: String::new(),
+            ahmt_path: String::new(),
+            procedural: Some(ProceduralModelSpec::Actor(ProceduralActorSpec {
+                body_plan: BodyPlan::Biped(BipedSpec {
+                    template: HumanoidTemplate::FemaleRegular,
+                    height_m: 1.76,
+                    ..BipedSpec::default()
+                }),
+                ..ProceduralActorSpec::default()
+            })),
+            scene_index: 0,
+            scale: 1.0,
+            axis_scale: [1.0, 1.0, 1.0],
+            y_offset: 0.0,
+            yaw_offset_deg: 0.0,
+            collider: ColliderSpec::Capsule {
+                radius: 0.35,
+                height: 1.06,
+            },
+            sockets: ModelSockets::default(),
+            animations: AnimationClips::default(),
+        };
+
+        let root = app
+            .world_mut()
+            .spawn((Transform::default(), Visibility::default()))
+            .id();
+        let attached = app.world_mut().run_system_once(
+            move |mut commands: Commands, mut visuals: ModelVisualParams| {
+                attach_actor_visual(&mut commands, root, &def, 0, ProcLod::Lod0, &mut visuals)
+            },
+        );
+        assert!(attached.ok().flatten().is_some());
+        app.update();
+
+        let mut skinned_count = 0_usize;
+        let mut q = app.world_mut().query::<(&Mesh3d, &SkinnedMesh)>();
+        let mesh_handles: Vec<(Handle<Mesh>, usize)> = q
+            .iter(app.world())
+            .map(|(m, s)| (m.0.clone(), s.joints.len()))
+            .collect();
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        for (handle, joint_len) in mesh_handles {
+            assert_eq!(joint_len, 19);
+            let Some(mesh) = meshes.get(&handle) else {
+                panic!("skinned mesh handle must resolve");
+            };
+            assert!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some());
+            assert!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some());
+            skinned_count += 1;
+        }
+        assert_eq!(
+            skinned_count, 3,
+            "expected Primary, Secondary, and Trim skinned submeshes"
+        );
+
+        let cache = app.world().resource::<ProceduralModelCache>();
+        assert_eq!(cache.skinned_actor_meshes.len(), 3);
+        assert_eq!(cache.inverse_bind_poses.len(), 1);
+    }
+
+    #[test]
+    fn test_campaign_ahmt_body_and_skinned_armor_equipment_lifecycle() {
+        use crate::gltf_avatar::{AvatarEquipment, ModelDatabaseResource, SocketAttachment};
+        use acrux_domain::models::{EquipmentSocket, ModelDatabase};
+        use acrux_domain::procedural::{BipedSpec, BodyPlan, ProceduralActorSpec};
+        use std::path::PathBuf;
+
+        let Ok(tmp) = tempfile::tempdir() else {
+            panic!("failed to create tempdir");
+        };
+        let models_dir = tmp.path().join("assets").join("models");
+        if let Err(err) = std::fs::create_dir_all(&models_dir) {
+            panic!("failed to create models dir: {err}");
+        }
+        let sample_ahmt = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("acrux-terrain")
+            .join("assets")
+            .join("humanoid_templates")
+            .join("female_regular.ahmt");
+        let Ok(ahmt_bytes) = std::fs::read(&sample_ahmt) else {
+            panic!("failed to read sample ahmt at {}", sample_ahmt.display());
+        };
+        if let Err(err) = std::fs::write(models_dir.join("custom_body.ahmt"), &ahmt_bytes) {
+            panic!("failed to write custom_body.ahmt: {err}");
+        }
+        if let Err(err) = std::fs::write(models_dir.join("plate_cuirass.ahmt"), &ahmt_bytes) {
+            panic!("failed to write plate_cuirass.ahmt: {err}");
+        }
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            crate::gltf_avatar::GltfAvatarPlugin,
+            ProceduralModelPlugin,
+        ));
+        app.init_resource::<WindSettings>();
+        app.insert_resource(CampaignRootOverride(tmp.path().to_path_buf()));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<ActorSurfaceMaterial>();
+        app.init_asset::<SkinnedMeshInverseBindposes>();
+
+        let Ok(actor_id) = ContentId::new("custom_hero") else {
+            panic!("valid id");
+        };
+        let Ok(armor_id) = ContentId::new("plate_cuirass") else {
+            panic!("valid id");
+        };
+        let actor_def = ModelAssetDef {
+            id: actor_id.clone(),
+            glb_path: String::new(),
+            ahmt_path: String::new(),
+            procedural: Some(ProceduralModelSpec::Actor(ProceduralActorSpec {
+                body_plan: BodyPlan::Biped(BipedSpec {
+                    template_path: Some("assets/models/custom_body.ahmt".to_string()),
+                    height_m: 1.82,
+                    ..BipedSpec::default()
+                }),
+                ..ProceduralActorSpec::default()
+            })),
+            scene_index: 0,
+            scale: 1.0,
+            axis_scale: [1.0, 1.0, 1.0],
+            y_offset: 0.0,
+            yaw_offset_deg: 0.0,
+            collider: ColliderSpec::Capsule {
+                radius: 0.35,
+                height: 1.12,
+            },
+            sockets: ModelSockets::default(),
+            animations: AnimationClips::default(),
+        };
+        let armor_def = ModelAssetDef {
+            id: armor_id.clone(),
+            glb_path: String::new(),
+            ahmt_path: "assets/models/plate_cuirass.ahmt".to_string(),
+            procedural: None,
+            scene_index: 0,
+            scale: 1.0,
+            axis_scale: [1.0, 1.0, 1.0],
+            y_offset: 0.0,
+            yaw_offset_deg: 0.0,
+            collider: ColliderSpec::None,
+            sockets: ModelSockets::default(),
+            animations: AnimationClips::default(),
+        };
+
+        let mut db = ModelDatabase::new();
+        assert!(db.insert(actor_def.clone()).is_ok());
+        assert!(db.insert(armor_def).is_ok());
+        app.insert_resource(ModelDatabaseResource(db));
+
+        let root = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Visibility::default(),
+                AvatarEquipment::default(),
+            ))
+            .id();
+        let attached = app.world_mut().run_system_once(
+            move |mut commands: Commands, mut visuals: ModelVisualParams| {
+                attach_actor_visual(
+                    &mut commands,
+                    root,
+                    &actor_def,
+                    0,
+                    ProcLod::Lod0,
+                    &mut visuals,
+                )
+            },
+        );
+        assert!(attached.ok().flatten().is_some());
+        app.update();
+
+        let body_skinned = app
+            .world_mut()
+            .query::<&SkinnedMesh>()
+            .iter(app.world())
+            .count();
+        assert_eq!(
+            body_skinned, 3,
+            "custom .ahmt body should spawn 3 skinned submeshes"
+        );
+
+        // Equip the campaign .ahmt armor into the chest slot.
+        if let Some(mut eq) = app.world_mut().get_mut::<AvatarEquipment>(root) {
+            eq.equipped.insert(EquipmentSocket::Chest, armor_id.clone());
+        }
+        app.update();
+
+        let attachments: Vec<(EquipmentSocket, ContentId)> = app
+            .world_mut()
+            .query::<&SocketAttachment>()
+            .iter(app.world())
+            .map(|att| (att.socket.clone(), att.model_id.clone()))
+            .collect();
+        assert_eq!(attachments, vec![(EquipmentSocket::Chest, armor_id)]);
+
+        let total_skinned: Vec<usize> = app
+            .world_mut()
+            .query::<&SkinnedMesh>()
+            .iter(app.world())
+            .map(|skinned| skinned.joints.len())
+            .collect();
+        assert_eq!(
+            total_skinned,
+            vec![19; 4],
+            "body (3) + equipped .ahmt armor (1) should all bind to the 19 live skeleton joints"
+        );
+
+        // Unequip the armor and confirm only the armor attachments despawn.
+        if let Some(mut eq) = app.world_mut().get_mut::<AvatarEquipment>(root) {
+            eq.equipped.remove(&EquipmentSocket::Chest);
+        }
+        app.update();
+
+        let remaining_attachments = app
+            .world_mut()
+            .query::<&SocketAttachment>()
+            .iter(app.world())
+            .count();
+        assert_eq!(remaining_attachments, 0);
+        let remaining_skinned = app
+            .world_mut()
+            .query::<&SkinnedMesh>()
+            .iter(app.world())
+            .count();
+        assert_eq!(
+            remaining_skinned, 3,
+            "body skinned submeshes must remain after unequipping armor"
         );
     }
 }

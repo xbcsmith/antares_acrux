@@ -21,6 +21,9 @@ repository = "https://github.com/xbcsmith/acrux"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# Apple ld warns that __eh_frame exceeds 16MB for the large Bevy client binary.
+# It only affects C++/Obj-C exception unwinding performance, which Rust does not use.
+linker_messages = "allow"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

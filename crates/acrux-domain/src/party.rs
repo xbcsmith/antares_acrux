@@ -419,7 +419,8 @@ impl Character {
                 EquipSlot::Shield => "hand_l",
                 EquipSlot::Helmet => "head",
                 EquipSlot::Armor => "chest",
-                EquipSlot::Boots | EquipSlot::Accessory1 | EquipSlot::Accessory2 => continue,
+                EquipSlot::Boots => "boots",
+                EquipSlot::Accessory1 | EquipSlot::Accessory2 => continue,
             };
             if let Some(model) = items.get(&worn.item_id).and_then(|i| i.model_id.clone()) {
                 shown.insert(socket.to_string(), model);

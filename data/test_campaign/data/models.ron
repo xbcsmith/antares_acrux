@@ -73,6 +73,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: FemaleRegular,
                 height_m: 1.76,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -130,6 +131,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: FemaleRegular,
                 height_m: 1.78,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -186,6 +188,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: FemaleThin,
                 height_m: 1.74,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -243,6 +246,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: MaleThin,
                 height_m: 1.70,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -299,6 +303,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: MaleBrute,
                 height_m: 1.92,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -356,6 +361,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: FemaleShort,
                 height_m: 1.70,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
@@ -412,6 +418,7 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
+                template: MaleRegular,
                 height_m: 1.82,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,

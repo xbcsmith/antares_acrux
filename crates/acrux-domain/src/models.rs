@@ -308,8 +308,8 @@ fn default_axis_scale() -> [f32; 3] {
 
 /// Resolved visual source for a [`ModelAssetDef`].
 ///
-/// Non-empty [`ModelAssetDef::glb_path`] values always override
-/// [`ModelAssetDef::procedural`].
+/// Precedence: non-empty [`ModelAssetDef::glb_path`] overrides
+/// [`ModelAssetDef::ahmt_path`], which overrides [`ModelAssetDef::procedural`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ModelVisualSource<'a> {
     /// Load and spawn a `.glb` scene asset.
@@ -319,19 +319,27 @@ pub enum ModelVisualSource<'a> {
         /// GLTF scene index to instantiate.
         scene_index: usize,
     },
+    /// Load a campaign-relative baked `.ahmt` skinned gear or body template.
+    Ahmt {
+        /// Campaign-relative `.ahmt` path.
+        path: &'a str,
+    },
     /// Generate meshes and materials procedurally from a spec.
     Procedural(&'a ProceduralModelSpec),
 }
 
-/// Complete manifest entry for a single `.glb` or procedural 3D asset.
+/// Complete manifest entry for a single `.glb`, `.ahmt`, or procedural 3D asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelAssetDef {
     /// Unique content slug identifying this model.
     pub id: ContentId,
-    /// Campaign-relative path to the `.glb` binary file (empty for procedural-only models).
+    /// Campaign-relative path to the `.glb` binary file (empty when using `.ahmt` or procedural).
     #[serde(default)]
     pub glb_path: String,
-    /// Optional procedural generation specification (used when `glb_path` is empty).
+    /// Campaign-relative path to a baked `.ahmt` skinned gear/armor template (empty when unused).
+    #[serde(default)]
+    pub ahmt_path: String,
+    /// Optional procedural generation specification (used when `glb_path` and `ahmt_path` are empty).
     #[serde(default)]
     pub procedural: Option<ProceduralModelSpec>,
     /// GLTF scene index to spawn (defaults to `0`).
@@ -373,19 +381,21 @@ impl ModelAssetDef {
 
     /// Resolves the authoritative visual source for this model.
     ///
-    /// A non-empty `glb_path` (after trimming whitespace) always overrides
-    /// `procedural`.
+    /// Precedence: non-empty `glb_path` > non-empty `ahmt_path` > `procedural`.
     #[must_use]
     pub fn visual_source(&self) -> Option<ModelVisualSource<'_>> {
-        let trimmed = self.glb_path.trim();
-        if !trimmed.is_empty() {
-            Some(ModelVisualSource::Glb {
-                path: trimmed,
+        let glb = self.glb_path.trim();
+        if !glb.is_empty() {
+            return Some(ModelVisualSource::Glb {
+                path: glb,
                 scene_index: self.scene_index,
-            })
-        } else {
-            self.procedural.as_ref().map(ModelVisualSource::Procedural)
+            });
         }
+        let ahmt = self.ahmt_path.trim();
+        if !ahmt.is_empty() {
+            return Some(ModelVisualSource::Ahmt { path: ahmt });
+        }
+        self.procedural.as_ref().map(ModelVisualSource::Procedural)
     }
 
     /// Resolves effective equipment sockets for this model.
@@ -499,18 +509,23 @@ impl ModelDatabase {
     /// end with `.glb`, or if scale, offset, or collider dimensions are invalid.
     pub fn validate_definition(def: &ModelAssetDef) -> Result<(), ModelDatabaseError> {
         let has_glb = !def.glb_path.trim().is_empty();
-        if has_glb {
-            if !def.glb_path.trim().to_ascii_lowercase().ends_with(".glb") {
-                return Err(ModelDatabaseError::InvalidDefinition {
-                    id: def.id.clone(),
-                    reason: format!("glb_path '{}' must use the .glb extension", def.glb_path),
-                });
-            }
-        } else if def.procedural.is_none() {
+        let has_ahmt = !def.ahmt_path.trim().is_empty();
+        if has_glb && !def.glb_path.trim().to_ascii_lowercase().ends_with(".glb") {
             return Err(ModelDatabaseError::InvalidDefinition {
                 id: def.id.clone(),
-                reason: "model must specify either a non-empty glb_path or procedural spec"
-                    .to_string(),
+                reason: format!("glb_path '{}' must use the .glb extension", def.glb_path),
+            });
+        }
+        if has_ahmt && !def.ahmt_path.trim().to_ascii_lowercase().ends_with(".ahmt") {
+            return Err(ModelDatabaseError::InvalidDefinition {
+                id: def.id.clone(),
+                reason: format!("ahmt_path '{}' must use the .ahmt extension", def.ahmt_path),
+            });
+        }
+        if !has_glb && !has_ahmt && def.procedural.is_none() {
+            return Err(ModelDatabaseError::InvalidDefinition {
+                id: def.id.clone(),
+                reason: "model must specify glb_path, ahmt_path, or procedural spec".to_string(),
             });
         }
         if let Some(ref spec) = def.procedural
@@ -731,73 +746,135 @@ mod tests {
 
     #[test]
     fn test_model_database_validate_definition_modes_returns_expected() {
-        use crate::procedural::{ProceduralActorSpec, ProceduralTreeSpec};
+        use crate::procedural::{BipedSpec, BodyPlan, ProceduralActorSpec, ProceduralTreeSpec};
 
-        let make_def = |glb_path: &str, procedural: Option<ProceduralModelSpec>| ModelAssetDef {
-            id: ContentId::new("m").unwrap_or_else(|_| unreachable!("valid slug")),
-            glb_path: glb_path.to_string(),
-            procedural,
-            scene_index: 0,
-            scale: 1.0,
-            axis_scale: [1.0, 1.0, 1.0],
-            y_offset: 0.0,
-            yaw_offset_deg: 0.0,
-            collider: ColliderSpec::None,
-            sockets: ModelSockets::default(),
-            animations: AnimationClips::default(),
-        };
+        let make_def =
+            |glb_path: &str, ahmt_path: &str, procedural: Option<ProceduralModelSpec>| {
+                ModelAssetDef {
+                    id: ContentId::new("m").unwrap_or_else(|_| unreachable!("valid slug")),
+                    glb_path: glb_path.to_string(),
+                    ahmt_path: ahmt_path.to_string(),
+                    procedural,
+                    scene_index: 0,
+                    scale: 1.0,
+                    axis_scale: [1.0, 1.0, 1.0],
+                    y_offset: 0.0,
+                    yaw_offset_deg: 0.0,
+                    collider: ColliderSpec::None,
+                    sockets: ModelSockets::default(),
+                    animations: AnimationClips::default(),
+                }
+            };
 
         let bad_tree = ProceduralTreeSpec {
             height_m: 0.0,
             ..ProceduralTreeSpec::default()
         };
+        let custom_body_ok = ProceduralActorSpec {
+            body_plan: BodyPlan::Biped(BipedSpec {
+                template_path: Some("assets/models/custom_hero.ahmt".to_string()),
+                ..BipedSpec::default()
+            }),
+            ..ProceduralActorSpec::default()
+        };
+        let custom_body_bad = ProceduralActorSpec {
+            body_plan: BodyPlan::Biped(BipedSpec {
+                template_path: Some("assets/models/custom_hero.glb".to_string()),
+                ..BipedSpec::default()
+            }),
+            ..ProceduralActorSpec::default()
+        };
 
         let cases = [
-            ("glb_only", make_def("a.glb", None), true, Some(true)),
+            ("glb_only", make_def("a.glb", "", None), true, Some("glb")),
+            (
+                "ahmt_only",
+                make_def("", "assets/models/armor.ahmt", None),
+                true,
+                Some("ahmt"),
+            ),
             (
                 "proc_only",
                 make_def(
                     "",
+                    "",
                     Some(ProceduralModelSpec::Tree(ProceduralTreeSpec::default())),
                 ),
                 true,
-                Some(false),
+                Some("proc"),
+            ),
+            (
+                "glb_overrides_ahmt",
+                make_def("override.glb", "assets/models/armor.ahmt", None),
+                true,
+                Some("glb"),
+            ),
+            (
+                "ahmt_overrides_proc",
+                make_def(
+                    "",
+                    "assets/models/armor.ahmt",
+                    Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
+                ),
+                true,
+                Some("ahmt"),
             ),
             (
                 "glb_overrides_proc",
                 make_def(
                     "override.glb",
+                    "",
                     Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
                 ),
                 true,
-                Some(true),
+                Some("glb"),
             ),
-            ("neither", make_def("", None), false, None),
-            ("bad_ext", make_def("a.obj", None), false, None),
+            (
+                "biped_template_path_valid",
+                make_def("", "", Some(ProceduralModelSpec::Actor(custom_body_ok))),
+                true,
+                Some("proc"),
+            ),
+            (
+                "biped_template_path_bad_ext",
+                make_def("", "", Some(ProceduralModelSpec::Actor(custom_body_bad))),
+                false,
+                None,
+            ),
+            ("neither", make_def("", "", None), false, None),
+            ("bad_ext", make_def("a.obj", "", None), false, None),
+            ("bad_ahmt_ext", make_def("", "a.glb", None), false, None),
             (
                 "invalid_proc_even_with_glb",
-                make_def("override.glb", Some(ProceduralModelSpec::Tree(bad_tree))),
+                make_def(
+                    "override.glb",
+                    "",
+                    Some(ProceduralModelSpec::Tree(bad_tree)),
+                ),
                 false,
                 None,
             ),
         ];
 
-        for (label, def, expect_ok, expect_glb) in cases {
+        for (label, def, expect_ok, expect_kind) in cases {
             assert_eq!(
                 ModelDatabase::validate_definition(&def).is_ok(),
                 expect_ok,
                 "case {label}"
             );
-            if let Some(is_glb) = expect_glb {
-                assert_eq!(
-                    matches!(def.visual_source(), Some(ModelVisualSource::Glb { .. })),
-                    is_glb,
-                    "visual source mismatch for {label}"
-                );
+            if let Some(kind) = expect_kind {
+                let actual = match def.visual_source() {
+                    Some(ModelVisualSource::Glb { .. }) => "glb",
+                    Some(ModelVisualSource::Ahmt { .. }) => "ahmt",
+                    Some(ModelVisualSource::Procedural(_)) => "proc",
+                    None => "none",
+                };
+                assert_eq!(actual, kind, "visual source mismatch for {label}");
             }
         }
 
         let mut actor_def = make_def(
+            "",
             "",
             Some(ProceduralModelSpec::Actor(ProceduralActorSpec::default())),
         );

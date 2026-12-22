@@ -67,6 +67,24 @@ pub enum CampaignValidationError {
         /// Parser error details.
         reason: String,
     },
+    /// A model's `.ahmt` file does not exist on disk inside the campaign root.
+    #[error("Model '{model_id}' references missing .ahmt file '{path}'")]
+    MissingAhmtFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Missing campaign-relative `.ahmt` path.
+        path: String,
+    },
+    /// An `.ahmt` file failed binary parsing or structural validation.
+    #[error("Model '{model_id}' has invalid .ahmt file '{path}': {reason}")]
+    InvalidAhmtFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Campaign-relative path to the invalid `.ahmt`.
+        path: String,
+        /// Parser error details.
+        reason: String,
+    },
     /// A model requested a `scene_index` outside the scenes present in its `.glb`.
     #[error(
         "Model '{model_id}' requests scene_index {scene_index}, but .glb has {available_scenes} scene(s)"
@@ -543,6 +561,8 @@ impl CampaignValidationError {
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
             | Self::InvalidGlbFile { .. }
+            | Self::MissingAhmtFile { .. }
+            | Self::InvalidAhmtFile { .. }
             | Self::InvalidGlbSceneIndex { .. }
             | Self::MissingGlbSocketBone { .. }
             | Self::MissingGlbAnimationClip { .. }

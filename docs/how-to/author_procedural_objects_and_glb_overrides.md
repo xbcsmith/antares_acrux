@@ -219,11 +219,93 @@ You do not need to duplicate default bone sockets on procedural actors.
 `ModelAssetDef::resolved_sockets()` merges any explicit `Some(...)` fields from
 `sockets` onto `default_sockets()`.
 
+### Use Skinned Humanoid Templates and Data-Driven Campaign Gear
+
+Set `template` inside `Biped(...)` to any of the built-in GPU-skinned `.ahmt`
+humanoid body types (`FemaleRegular`, `FemaleThin`, `FemaleBrute`,
+`FemaleShort`, `MaleRegular`, `MaleThin`, `MaleBrute`, `MaleShort`), or set
+`template_path` to a campaign-relative `.ahmt` file so a campaign can ship its
+own custom body shapes without touching Rust code:
+
+```ron
+(
+    id: "hero_paladin",
+    procedural: Some(Actor((
+        body_plan: Biped((
+            template_path: Some("assets/models/male_heavy.ahmt"),
+            height_m: 1.88,
+            build_bulk: 1.12,
+        )),
+    ))),
+),
+```
+
+To bake a clay humanoid `.glb` into a campaign `.ahmt` body with headless
+Blender:
+
+```bash
+make bake-humanoid \
+  INPUT=path/to/humanoid.glb \
+  OUTPUT=data/my_campaign/assets/models/male_heavy.ahmt
+```
+
+Override `LOD0_TRIS` (default `2000`) or `LOD1_TRIS` (default `700`) if needed.
+
+For loot and equippable gear, `make bake-gear` supports two data-driven outputs
+depending on the `OUTPUT` file extension:
+
+1. **Socketed `.glb` weapons, shields, and rigid helms** (`OUTPUT=*.glb`):
+   Rescales standalone `1.0`-scale `.glb` props into real meters, places the
+   grip or mount point at `(0, 0, 0)`, preserves PBR textures, and writes a
+   decimated `.glb` ready for `models.ron` (`glb_path`) and `items.ron`
+   (`visual_model_id`):
+
+   ```bash
+   make bake-gear \
+     INPUT=path/to/longsword.glb \
+     SLOT=weapon \
+     GRIP_RATIO=0.20 \
+     OUTPUT=data/my_campaign/assets/models/iron_longsword.glb
+
+   make bake-gear \
+     INPUT=path/to/kite_shield.glb \
+     SLOT=shield \
+     OUTPUT=data/my_campaign/assets/models/kite_shield.glb
+   ```
+
+2. **Skinned `.ahmt` modular armor and clothing** (`OUTPUT=*.ahmt`): Rescales a
+   standalone `1.0`-scale armor `.glb` onto the canonical humanoid fit box,
+   transfers 19-bone skin weights from `REF_BODY`, and exports a compact `.ahmt`
+   referenced by `ahmt_path` in `models.ron`. When a character equips that item
+   in `items.ron` (for example `slot: Armor`, `Boots`, or `Cloak`), the client
+   deforms the `.ahmt` to match that character's `BipedSpec` and binds it onto
+   their live skeleton:
+
+   ```bash
+   make bake-gear \
+     INPUT=path/to/plate_cuirass.glb \
+     SLOT=chest \
+     REF_BODY=temp/humanoid_female_5_rigged.glb \
+     OUTPUT=data/my_campaign/assets/models/plate_cuirass.ahmt
+   ```
+
+   ```ron
+   (
+       id: "plate_cuirass",
+       ahmt_path: "assets/models/plate_cuirass.ahmt",
+   ),
+   ```
+
+Supported `SLOT` values are `head`, `shoulders`, `chest`, `back`, `hands`,
+`legs`, `feet`, `weapon`, and `shield`. Pass `SCALE_ADJUST`, `OFFSET=x,y,z`,
+`YAW_DEG`, `REF_HEIGHT_M`, `GRIP_RATIO`, or `DEBUG_GLB=temp/preview.glb` to
+fine-tune and inspect the fit.
+
 ## 4. Wire Weighted Scatter, Wind, Grass, Trees, and Buildings in `data/areas/*.ron`
 
 Every `Outdoor(...)` generator must include explicit `wind`, `grass`, `trees`,
-`buildings`, and `sky` sections. Use `variants` in each `scatter_tables` rule
-to mix procedural and `.glb` models deterministically.
+`buildings`, and `sky` sections. Use `variants` in each `scatter_tables` rule to
+mix procedural and `.glb` models deterministically.
 
 ```ron
 scatter_tables: [

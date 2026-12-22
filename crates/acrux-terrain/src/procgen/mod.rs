@@ -12,14 +12,22 @@ pub mod actor_pose;
 pub mod boulder;
 pub mod builder;
 pub mod building;
+pub mod humanoid_template;
 pub mod shrub;
 pub mod tree;
 
-pub use actor::{build_actor_rig, flatten_actor_rig};
+pub use actor::{
+    build_actor_rig, build_actor_rig_with_template, flatten_actor_rig, pose_actor_rig,
+};
 pub use actor_pose::{BonePoseDelta, evaluate_actor_pose};
 pub use boulder::generate_boulder;
 pub use builder::*;
 pub use building::generate_building;
+pub use humanoid_template::{
+    HumanoidTemplateData, HumanoidTemplateError, TemplateBone, TemplateLodMesh, TemplateVertex,
+    build_skinned_gear_mesh, build_static_ahmt_mesh, load_builtin_template,
+    parse_humanoid_template,
+};
 pub use shrub::generate_shrub;
 pub use tree::generate_tree;
 

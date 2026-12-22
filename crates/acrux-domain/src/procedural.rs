@@ -231,6 +231,32 @@ pub enum MaterialSlot {
     Trim,
 }
 
+/// Built-in base body mesh template for [`BipedSpec`] procedural actors.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum HumanoidTemplate {
+    /// Pure procedural elliptical-loft mannequin skeleton.
+    #[default]
+    ProceduralLoft,
+    /// Decimated, canonically rigged regular-build female skinned humanoid template.
+    FemaleRegular,
+    /// Decimated, canonically rigged slender female skinned humanoid template.
+    FemaleThin,
+    /// Decimated, canonically rigged muscular female skinned humanoid template.
+    FemaleBrute,
+    /// Decimated, canonically rigged compact/short female skinned humanoid template.
+    FemaleShort,
+    /// Decimated, canonically rigged regular-build male skinned humanoid template.
+    MaleRegular,
+    /// Decimated, canonically rigged slender male skinned humanoid template.
+    MaleThin,
+    /// Decimated, canonically rigged muscular male skinned humanoid template.
+    MaleBrute,
+    /// Decimated, canonically rigged compact/short male skinned humanoid template.
+    MaleShort,
+}
+
 /// Specification for a procedural tree with branching skeleton and leaf canopy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProceduralTreeSpec {
@@ -640,6 +666,12 @@ impl ActorMaterialSpec {
 /// Parametric proportions for a bipedal humanoid or monster skeleton.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BipedSpec {
+    /// Built-in skinned base mesh template (defaults to [`HumanoidTemplate::ProceduralLoft`]).
+    #[serde(default)]
+    pub template: HumanoidTemplate,
+    /// Optional campaign-relative `.ahmt` base body template path overriding `template`.
+    #[serde(default)]
+    pub template_path: Option<String>,
     /// Total standing height in meters (`0.40..=4.50`).
     pub height_m: f32,
     /// Head height fraction (`0.08..=0.25`).
@@ -665,6 +697,8 @@ pub struct BipedSpec {
 impl Default for BipedSpec {
     fn default() -> Self {
         Self {
+            template: HumanoidTemplate::default(),
+            template_path: None,
             height_m: 1.80,
             head_ratio: 0.13,
             torso_ratio: 0.32,
@@ -686,6 +720,14 @@ impl BipedSpec {
     ///
     /// Returns a descriptive error string when any proportion is invalid.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(ref path) = self.template_path {
+            let trimmed = path.trim();
+            if trimmed.is_empty() || !trimmed.to_ascii_lowercase().ends_with(".ahmt") {
+                return Err(format!(
+                    "biped template_path '{path}' must be a non-empty path ending with .ahmt"
+                ));
+            }
+        }
         check_f32_range("height_m", self.height_m, 0.40, 4.50)?;
         check_f32_range("head_ratio", self.head_ratio, 0.08, 0.25)?;
         check_f32_range("torso_ratio", self.torso_ratio, 0.22, 0.45)?;

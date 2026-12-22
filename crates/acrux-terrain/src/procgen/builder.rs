@@ -10,7 +10,7 @@
 
 use acrux_domain::models::ModelSockets;
 use acrux_domain::procedural::ProceduralSurfaceKind;
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -41,6 +41,14 @@ pub struct ProcSubMesh {
     pub colors: Vec<[f32; 4]>,
     /// Triangle index buffer with CCW outward winding.
     pub indices: Vec<u32>,
+    /// Optional per-vertex skin joint indices (`[j0, j1, j2, j3]` into [`GeneratedActorRig::bones`]).
+    ///
+    /// Empty for rigid unskinned submeshes; aligned 1:1 with `positions` when skinned.
+    pub joint_indices: Vec<[u16; 4]>,
+    /// Optional per-vertex normalized skin weights aligned 1:1 with `joint_indices`.
+    ///
+    /// Empty for rigid unskinned submeshes; aligned 1:1 with `positions` when skinned.
+    pub joint_weights: Vec<[f32; 4]>,
     /// Material base RGBA albedo tint.
     pub base_color: [f32; 4],
     /// Material PBR perceptual roughness.
@@ -63,11 +71,21 @@ impl ProcSubMesh {
             wind_weights: Vec::new(),
             colors: Vec::new(),
             indices: Vec::new(),
+            joint_indices: Vec::new(),
+            joint_weights: Vec::new(),
             base_color: [1.0, 1.0, 1.0, 1.0],
             roughness: 0.85,
             metallic: 0.0,
             emissive: [0.0, 0.0, 0.0, 0.0],
         }
+    }
+
+    /// Returns `true` when this submesh carries complete per-vertex skinning attributes.
+    #[must_use]
+    pub fn is_skinned(&self) -> bool {
+        !self.positions.is_empty()
+            && self.joint_indices.len() == self.positions.len()
+            && self.joint_weights.len() == self.positions.len()
     }
 
     fn push_vertex(
@@ -161,6 +179,13 @@ pub struct GeneratedActorRig {
     pub bones: Vec<BoneNodeSpec>,
     /// Resolved logical equipment socket mappings into `bones`.
     pub sockets: ModelSockets,
+    /// Optional continuous GPU-skinned body mesh bound to `bones` via `inverse_bind_poses`.
+    ///
+    /// Vertex positions are stored in bind-pose root space; rigid modular attachments
+    /// and tail segments continue to live on [`BoneNodeSpec::mesh`].
+    pub skinned_mesh: Option<ProcObjectMesh>,
+    /// Per-bone inverse bind matrices aligned 1:1 with `bones` when `skinned_mesh` is `Some`.
+    pub inverse_bind_poses: Vec<Mat4>,
 }
 
 /// Deterministic 3D value noise in `[0.0, 1.0]` using trilinear smoothstep interpolation.

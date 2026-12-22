@@ -14,8 +14,11 @@ use crate::editor::preview::PreviewMesh;
 use crate::editor::view3d::OrbitCamera;
 use acrux_domain::models::AnimationAction;
 use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::procedural::ProceduralModelSpec;
-use acrux_terrain::{ProcLod, build_actor_rig, generate_procedural_object};
+use acrux_domain::procedural::{BodyPlan, ProceduralModelSpec};
+use acrux_terrain::{
+    ProcLod, build_actor_rig_with_template, build_static_ahmt_mesh, generate_procedural_object,
+    parse_humanoid_template,
+};
 use egui::Color32;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -36,10 +39,17 @@ type ProcCache = (
     usize,
 );
 
+type AhmtCache = (
+    String,
+    Option<SystemTime>,
+    Result<(PreviewMesh, usize, usize), String>,
+);
+
 /// Inspector cache and preview camera.
 pub struct ModelsState {
     inspected: Option<Inspected>,
     proc_preview: Option<ProcCache>,
+    ahmt_preview: Option<AhmtCache>,
     preview_variant: u8,
     preview_action: AnimationAction,
     preview_phase: f32,
@@ -51,6 +61,7 @@ impl Default for ModelsState {
         Self {
             inspected: None,
             proc_preview: None,
+            ahmt_preview: None,
             preview_variant: 0,
             preview_action: AnimationAction::Idle,
             preview_phase: 0.0,
@@ -88,6 +99,7 @@ impl ModelsState {
 /// Generates and caches the procedural preview mesh, triangle count, and submesh count.
 fn procedural_preview<'a>(
     cache: &'a mut Option<ProcCache>,
+    campaign_root: &Path,
     preview_variant: u8,
     preview_action: AnimationAction,
     preview_phase: f32,
@@ -111,7 +123,22 @@ fn procedural_preview<'a>(
     if !fresh {
         let (mesh, triangles, submeshes) = match spec {
             ProceduralModelSpec::Actor(actor) => {
-                let rig = build_actor_rig(actor, variant, ProcLod::Lod0);
+                let custom_tmpl = match &actor.body_plan {
+                    BodyPlan::Biped(biped) => biped
+                        .template_path
+                        .as_deref()
+                        .filter(|p| !p.trim().is_empty())
+                        .and_then(|rel| validate_campaign_relative_path(campaign_root, rel).ok())
+                        .and_then(|p| std::fs::read(p).ok())
+                        .and_then(|bytes| parse_humanoid_template(&bytes).ok()),
+                    _ => None,
+                };
+                let rig = build_actor_rig_with_template(
+                    actor,
+                    variant,
+                    ProcLod::Lod0,
+                    custom_tmpl.as_ref(),
+                );
                 let mesh =
                     PreviewMesh::from_actor_rig(&rig, &actor.body_plan, action, preview_phase);
                 let triangles = mesh.triangles.len();
@@ -119,6 +146,7 @@ fn procedural_preview<'a>(
                     .bones
                     .iter()
                     .flat_map(|b| &b.mesh.submeshes)
+                    .chain(rig.skinned_mesh.iter().flat_map(|m| &m.submeshes))
                     .filter(|s| !s.indices.is_empty())
                     .map(|s| s.surface)
                     .collect::<BTreeSet<_>>()
@@ -237,7 +265,12 @@ pub fn inspector(
     };
 
     let path = record["glb_path"].as_str().unwrap_or_default().to_string();
+    let ahmt_path = record["ahmt_path"].as_str().unwrap_or_default().to_string();
     let has_procedural = record.get("procedural").is_some_and(|v| !v.is_null());
+
+    if path.trim().is_empty() && !ahmt_path.trim().is_empty() {
+        return ahmt_inspector(ui, project, records, state, &ahmt_path, &record);
+    }
 
     if path.trim().is_empty() && has_procedural {
         return procedural_inspector(ui, project, records, state, index, record);
@@ -260,7 +293,7 @@ pub fn inspector(
     if path.trim().is_empty() {
         ui.colored_label(
             ui.visuals().error_fg_color,
-            "model must specify either a non-empty glb_path or procedural spec",
+            "model must specify glb_path, ahmt_path, or a procedural spec",
         );
         return status;
     }
@@ -337,6 +370,52 @@ fn import_button(
     }
 }
 
+fn ahmt_inspector(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+    state: &mut ModelsState,
+    ahmt_path: &str,
+    record: &Value,
+) -> Option<String> {
+    ui.heading("AHMT Template Inspector");
+    let status = import_button(ui, "Override with .glb...", project, records);
+    let full =
+        validate_campaign_relative_path(project.root(), ahmt_path).map_err(|e| e.to_string());
+    let modified = full
+        .as_ref()
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+    let fresh = matches!(
+        &state.ahmt_preview,
+        Some((p, m, _)) if p == ahmt_path && *m == modified
+    );
+    if !fresh {
+        let loaded = full.and_then(|p| {
+            let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+            let tmpl = parse_humanoid_template(&bytes).map_err(|e| e.to_string())?;
+            let obj = build_static_ahmt_mesh(&tmpl, REFERENCE_HEIGHT_M, ProcLod::Lod0);
+            let tris = obj.triangle_count();
+            let bones = tmpl.bones.len();
+            Ok((PreviewMesh::from_proc_object(&obj), tris, bones))
+        });
+        state.ahmt_preview = Some((ahmt_path.to_string(), modified, loaded));
+    }
+    if let Some((_, _, result)) = &state.ahmt_preview {
+        match result {
+            Ok((mesh, tris, bones)) => {
+                preview(ui, &mut state.camera, mesh, record);
+                ui.label(format!("{tris} triangles, {bones} bones"));
+            }
+            Err(err) => {
+                ui.colored_label(ui.visuals().error_fg_color, err.as_str());
+            }
+        }
+    }
+    status
+}
+
 fn procedural_inspector(
     ui: &mut egui::Ui,
     project: &mut EditorProject,
@@ -368,6 +447,7 @@ fn procedural_inspector(
             } else {
                 let (mesh, triangles, submeshes) = procedural_preview(
                     &mut state.proc_preview,
+                    project.root(),
                     state.preview_variant,
                     state.preview_action,
                     state.preview_phase,

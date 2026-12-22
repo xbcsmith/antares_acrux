@@ -1550,7 +1550,8 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `TerrainNoiseConfig`.
   - Replaced hardcoded stronghold kind enums with campaign-authored
     `StrongholdDefinition::kind: ContentId`.
-- **Headless mesh, rig, and pose generators (`crates/acrux-terrain/src/procgen/`)**:
+- **Headless mesh, rig, and pose generators
+  (`crates/acrux-terrain/src/procgen/`)**:
   - Added `builder.rs` (`ProcLod::{Lod0, Lod1}`, `ProcSubMesh`,
     `ProcObjectMesh`, `MeshBuilder`), `tree.rs`, `shrub.rs`, `boulder.rs`,
     `building.rs`, `actor.rs` (`build_actor_rig`, `flatten_actor_rig`), and
@@ -1558,7 +1559,8 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `generate_procedural_object`.
   - Updated `crates/acrux-terrain/src/scatter.rs` to pick weighted variants and
     emit deterministic `variant_seed` values per `ScatterInstance`.
-- **Shared WESL wind library and Bevy `0.20.1` materials (`crates/acrux-client/`)**:
+- **Shared WESL wind library and Bevy `0.20.1` materials
+  (`crates/acrux-client/`)**:
   - Added `wind.rs` and `assets/shaders/wind_common.wesl`
     (`embedded://acrux_client/wind_common.wesl`, imported as
     `acrux_client::wind_common`) with 32-byte `WindFieldUniform` /
@@ -1580,10 +1582,10 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `acrux_client::wind_common`, support all five `GroundcoverShape` patch
     geometries, and expand `GrassWindUniform` from 144 to 176 bytes with the
     shared 32-byte `WindFieldUniform` and `emissive_color`.
-  - Added `procedural_models.rs` (`ProceduralModelCache`, `ProceduralModelPlugin`)
-    and `actor_animator.rs` (`BoundActorSkeleton`, `ActorLookTarget`) for
-    on-demand mesh/material caching, bone hierarchy playback, and head look-at
-    clamping.
+  - Added `procedural_models.rs` (`ProceduralModelCache`,
+    `ProceduralModelPlugin`) and `actor_animator.rs` (`BoundActorSkeleton`,
+    `ActorLookTarget`) for on-demand mesh/material caching, bone hierarchy
+    playback, and head look-at clamping.
 - **SDK authoring, live previews, and fixture migration (`crates/acrux-sdk/`,
   `data/test_campaign/`)**:
   - Added five procedural `CampaignValidationError` variants
@@ -1605,3 +1607,131 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `dead_tree`), and converted starter campaign templates
     (`crates/acrux-sdk/templates/{models.ron,area.ron}` and `scaffold.rs`) to
     100% procedural with zero generated `.glb` files.
+
+## Campaign Authoring Tutorials
+
+- **New tutorials (`docs/tutorials/`)**:
+  - Added `create_a_campaign_with_the_cli.md`, which walks a new user through
+    `acrux-cli campaign init`, editing the scaffolded RON files, `validate`,
+    playing with `acrux-client`, and `package` / `install`.
+  - Added `create_a_campaign_with_the_sdk_ui.md`, which covers launching
+    `acrux-sdk --features gui`, the **New campaign** dialog, the content tabs,
+    the Areas tools, **Validation**, **Playtest From Cursor**, and packaging.
+  - The two are separate documents because the workflows differ; both produce
+    the same on-disk campaign and cross-link each other.
+  - Linked both from the README Documentation list. Command output shown in the
+    CLI tutorial was captured from a real run.
+
+## Skinned Procedural Humanoid Templates and Headless Blender Baker
+
+Replaced the segmented mannequin look on bipedal humanoids with a reusable
+headless Blender baking pipeline feeding compact embedded `.ahmt` binary
+templates and GPU vertex skinning:
+
+- **Headless Blender baker (`scripts/bake_humanoid_template.py`, `Makefile`)**:
+  - Added `make bake-humanoid INPUT=... OUTPUT=...` running Blender headlessly
+    to normalize any clay humanoid `.glb` (`+Y` up, `+Z` forward, feet grounded
+    at `Y = 0`, unit height), strip clay textures, decimate into symmetric
+    `LOD0` (`2,000` tris) and `LOD1` (`700` tris), auto-detect anatomical
+    landmarks (crotch, waist, chest, shoulders, elbows, wrists, neck, head,
+    knees, ankles) to build Acrux's canonical 19-bone `Biped` armature, compute
+    smooth 4-influence heat-map weights (`ARMATURE_AUTO` with geometric capsule
+    fallback), bake crevice ambient occlusion, classify anatomical material
+    zones (`Skin`, `UpperOutfit`, `LowerOutfit`, `BootsTrim`), and write a
+    versioned little-endian `.ahmt` file.
+  - Baked `temp/humanoid_female_5_rigged.glb` (`5.18 MB`, `18,980` tris,
+    unrigged) into
+    `crates/acrux-terrain/assets/humanoid_templates/female_average.ahmt`
+    (`76.4 KB` for both LOD0 and LOD1).
+- **Domain and terrain skinned template loader
+  (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`, `builder.rs`,
+  `actor.rs`)**:
+  - Added `HumanoidTemplate` (`ProceduralLoft`, `FemaleAverage`) on
+    `BipedSpec::template` (`#[serde(default)]`).
+  - Extended `ProcSubMesh` with optional `joint_indices` and `joint_weights` and
+    `GeneratedActorRig` with optional `skinned_mesh` and `inverse_bind_poses`.
+  - Implemented zero-dependency `.ahmt` parsing (`parse_humanoid_template`,
+    `load_builtin_template`), parametric `BipedSpec` deformation (`height_m`,
+    `build_bulk`, `shoulder_width_ratio`, `hip_width_ratio`, `head_ratio`,
+    `posture_hunch_deg`) applied consistently to bind-pose vertices and bones
+    with recomputed smooth normals and inverse bind matrices, A-pose-to-relaxed
+    standing rest rotations, anatomical surface splitting (`ActorPrimary` skin,
+    `ActorSecondary` tunic/shaded trousers, `ActorTrim` boots/belt), and shared
+    CPU skinning in `pose_actor_rig` / `flatten_actor_rig`.
+- **Client GPU skinning, SDK preview, and test campaign (`crates/acrux-client/`,
+  `crates/acrux-sdk/`, `data/test_campaign/`)**:
+  - Added `@if(SKINNED)` vertex skinning (`skinning::skin_model`,
+    `skinning::skin_normals`, `skinning::skin_prev_model`) to
+    `assets/shaders/actor_surface.wesl`.
+  - Updated `procedural_models.rs` to upload `ATTRIBUTE_JOINT_INDEX` /
+    `ATTRIBUTE_JOINT_WEIGHT`, cache `SkinnedMeshInverseBindposes`, and spawn
+    Bevy `SkinnedMesh` children bound to the canonical `BoundActorSkeleton` bone
+    entities while keeping modular attachments and sockets intact.
+  - Updated `PreviewMesh::from_actor_rig` in `acrux-sdk` to share
+    `pose_actor_rig` so the SDK 3D preview renders animated skinned humanoids,
+    and enabled `template: FemaleAverage` on `hero_ranger`, `hero_cleric`, and
+    `hero_mage` in `data/test_campaign/data/models.ron`.
+- **Body-conforming garments, upgraded attachments, and scale-normalizing gear
+  baker (`scripts/bake_humanoid_template.py`, `scripts/bake_gear_template.py`,
+  `humanoid_template.rs`, `actor.rs`)**:
+  - Added anatomical seam bisection (`bmesh.ops.bisect_plane` at boot tops,
+    waist belt, neckline, and wrist cuffs) in `bake_humanoid_template.py` so
+    decimated material zone transitions stay crisp (`female_average.ahmt`:
+    `85.8 KB`, `2,212` tris LOD0 / `826` tris LOD1).
+  - Replaced rigid cylinder `TorsoGarment` barrels on templated humanoids with
+    GPU-skinned bodice shells extruded along deformed body normals, smoothly
+    weighted pleated skirts (`hips` + `thigh_{l,r}` + `shin_{l,r}` with hem wind
+    sway and inner lining), tailored trim waist sashes, and 3D belt/boot relief.
+  - Upgraded `Headgear` (template-fitted `head_metrics`, open-fronted cowl
+    `Hood`, open-face cheek-guard `Helmet`, arched double-walled brim
+    `PointedHat`), shoulder-wrapping pleated `Cloak` (`12x8` smooth-normal
+    double-walled shell), and curved 3-lame `Pauldrons` in `actor.rs`.
+  - Added `scripts/bake_gear_template.py` and `make bake-gear` to rescale
+    standalone `1.0`-scale gear `.glb` assets into canonical unit-height
+    anatomical slot fit boxes (`head`, `shoulders`, `chest`, `back`, `hands`,
+    `legs`, `feet`) and export compact weighted `.ahmt` gear templates.
+- **Data-driven campaign gear and custom `.ahmt` loading
+  (`scripts/bake_gear_template.py`, `acrux-domain`, `acrux-terrain`,
+  `acrux-client`, `acrux-sdk`)**:
+  - Extended `scripts/bake_gear_template.py` and `make bake-gear` with `weapon`
+    and `shield` slots, `--ref-height-m`, `--grip-ratio`, and
+    `--preserve-textures` so any standalone `1.0`-scale `.glb` can be exported
+    either as a socket-aligned, meter-scaled `.glb` (weapons, shields, rigid
+    helms in `<campaign>/assets/models/`) or as a weighted `.ahmt` mesh (skinned
+    armor/clothing).
+  - Added `ModelAssetDef::ahmt_path` (`ModelVisualSource::Ahmt` between `Glb`
+    and `Procedural`) and `BipedSpec::template_path` in `acrux-domain` so
+    campaigns can load custom skinned humanoid bodies and equippable `.ahmt`
+    armor directly from `<campaign>/assets/...` without recompiling Rust, and
+    mapped `EquipSlot::Boots` to the `"boots"` visual slot in
+    `Character::visible_equipment`.
+  - Added `build_actor_rig_with_template`, `build_skinned_gear_mesh`, and
+    `build_static_ahmt_mesh` in `acrux-terrain` so campaign `.ahmt` armor
+    deforms to each wearer's `BipedSpec` and remaps its skinning weights onto
+    the wearer's live skeleton.
+  - Updated `acrux-client` (`ProceduralModelCache`, `BoundActorSkeleton`,
+    `attach_actor_visual`, `attach_skinned_ahmt_gear`, and
+    `sync_avatar_equipment_sockets`) to load campaign-relative `.ahmt` assets
+    securely via `validate_campaign_relative_path`, bind equipped `.ahmt` armor
+    onto the wearer's live 19-joint `SkinnedMesh` hierarchy, and despawn
+    attachments cleanly on unequip.
+  - Updated `acrux-sdk` with `MissingAhmtFile` / `InvalidAhmtFile` validation,
+    schema form fields (`ahmt_path` and `template_path`), 3D `MeshLibrary`
+    previews for `.ahmt` models, and session validation exemptions for skinned
+    `.ahmt` gear on procedural actors.
+- **Full 8-variant built-in humanoid body library and SDK `.ahmt` inspector
+  (`crates/acrux-terrain/assets/humanoid_templates/`, `acrux-domain`,
+  `acrux-terrain`, `acrux-sdk`, `data/test_campaign`)**:
+  - Baked all 8 male and female body templates (`female_regular`, `female_thin`,
+    `female_brute`, `female_short`, `male_regular`, `male_thin`, `male_brute`,
+    `male_short`) into `crates/acrux-terrain/assets/humanoid_templates/*.ahmt`
+    (~86 KB each, ~2,200 tris LOD0 / ~830 tris LOD1) and replaced
+    `FemaleAverage` with all 8 variants on `HumanoidTemplate`,
+    `load_builtin_template`, and the SDK's `HUMANOID_TEMPLATE` dropdown.
+  - Updated `crates/acrux-sdk/src/gui/models_tab.rs` and `editor/preview.rs` so
+    both `BipedSpec::template_path` and standalone `ModelAssetDef::ahmt_path`
+    models render live 3D previews in the SDK Models inspector and area
+    viewport.
+  - Updated `data/test_campaign/data/models.ron` to showcase the new male and
+    female body variants across party heroes and NPCs.

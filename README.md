@@ -140,6 +140,8 @@ flags.
 
 ## Documentation
 
+- [Tutorial: Create a Campaign with the CLI](docs/tutorials/create_a_campaign_with_the_cli.md)
+- [Tutorial: Create a Campaign with the SDK UI](docs/tutorials/create_a_campaign_with_the_sdk_ui.md)
 - [Linux Dependencies](docs/how-to/linux_dependencies.md)
 - [Implementation Log](docs/explanation/implementation.md)
 - [Acrux Implementation Plan](docs/explanation/acrux_implementation_plan.md)

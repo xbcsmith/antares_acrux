@@ -16,16 +16,22 @@
 //! exact rest-pose root-space height (`rest_root_y`) for ground-weathering
 //! height gating, and `wind_weights[1]` stores cloth or tendril sway weight.
 
+use crate::procgen::actor_pose::evaluate_actor_pose;
 use crate::procgen::builder::{
     BoneNodeSpec, GeneratedActorRig, LoftStation, MeshBuilder, ProcLod, ProcObjectMesh,
     ProcSubMesh, value_noise_3d,
 };
+use crate::procgen::humanoid_template::{
+    HumanoidTemplateData, build_biped_from_template, evaluate_skinned_object_mesh,
+    load_builtin_template,
+};
+use acrux_domain::models::AnimationAction;
 use acrux_domain::procedural::{
     ActorAttachment, ActorMaterialSpec, AmorphousSpec, BipedSpec, BodyPlan, HeadgearStyle,
     MaterialSlot, MultiLeggedSpec, ProceduralActorSpec, ProceduralModelSpec, ProceduralSurfaceKind,
     SerpentineSpec,
 };
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -68,6 +74,32 @@ pub fn build_actor_rig(
     variant_index: u8,
     lod: ProcLod,
 ) -> GeneratedActorRig {
+    build_actor_rig_with_template(spec, variant_index, lod, None)
+}
+
+/// Generates a deterministic articulated actor rig for `spec`, `variant_index`, and `lod`,
+/// optionally supplying a campaign-loaded [`HumanoidTemplateData`] that overrides
+/// [`BipedSpec::template`].
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::procedural::{HumanoidTemplate, ProceduralActorSpec};
+/// use acrux_terrain::procgen::{
+///     ProcLod, build_actor_rig_with_template, load_builtin_template,
+/// };
+///
+/// let tmpl = load_builtin_template(HumanoidTemplate::FemaleRegular);
+/// let rig = build_actor_rig_with_template(&ProceduralActorSpec::default(), 0, ProcLod::Lod0, tmpl);
+/// assert!(rig.skinned_mesh.is_some());
+/// ```
+#[must_use]
+pub fn build_actor_rig_with_template(
+    spec: &ProceduralActorSpec,
+    variant_index: u8,
+    lod: ProcLod,
+    custom_template: Option<&HumanoidTemplateData>,
+) -> GeneratedActorRig {
     let seed = MeshBuilder::derive_variant_seed(spec.seed, variant_index);
     let sides = match lod {
         ProcLod::Lod0 => 12_usize,
@@ -102,13 +134,35 @@ pub fn build_actor_rig(
         seed,
         lod,
         sides,
+        uses_template_body: custom_template.is_some(),
         bones: &mut bones,
         builders: &mut builders,
         index_map: &index_map,
     };
 
+    let mut skinned_mesh: Option<ProcObjectMesh> = None;
+    let mut inverse_bind_poses: Vec<Mat4> = Vec::new();
+
     match &spec.body_plan {
-        BodyPlan::Biped(b) => build_biped_skeleton(&mut ctx, b),
+        BodyPlan::Biped(b) => {
+            if let Some(template) = custom_template.or_else(|| load_builtin_template(b.template)) {
+                ctx.uses_template_body = true;
+                let built = build_biped_from_template(
+                    template,
+                    ctx.spec,
+                    b,
+                    ctx.seed,
+                    ctx.lod,
+                    ctx.bones,
+                    ctx.index_map,
+                );
+                skinned_mesh = Some(built.skinned_mesh);
+                inverse_bind_poses = built.inverse_bind_poses;
+                build_biped_tail(&mut ctx, b);
+            } else {
+                build_biped_skeleton(&mut ctx, b);
+            }
+        }
         BodyPlan::MultiLegged(q) => build_multi_legged_skeleton(&mut ctx, q),
         BodyPlan::Serpentine(s) => build_serpentine_skeleton(&mut ctx, s),
         BodyPlan::Amorphous(a) => build_amorphous_skeleton(&mut ctx, a),
@@ -126,7 +180,25 @@ pub fn build_actor_rig(
         bones[idx].mesh = mesh;
     }
 
-    GeneratedActorRig { bones, sockets }
+    if skinned_mesh.is_some() {
+        // Ensure inverse_bind_poses stays aligned 1:1 with bones (including any optional tail).
+        for (idx, &(world_pos, world_rot)) in world_transforms.iter().enumerate() {
+            if idx >= inverse_bind_poses.len() {
+                inverse_bind_poses
+                    .push(Mat4::from_rotation_translation(world_rot, world_pos).inverse());
+            } else if bones[idx].name.starts_with("tail_") {
+                inverse_bind_poses[idx] =
+                    Mat4::from_rotation_translation(world_rot, world_pos).inverse();
+            }
+        }
+    }
+
+    GeneratedActorRig {
+        bones,
+        sockets,
+        skinned_mesh,
+        inverse_bind_poses,
+    }
 }
 
 /// Flattens an articulated [`GeneratedActorRig`] into a single root-space
@@ -150,47 +222,125 @@ pub fn flatten_actor_rig(rig: &GeneratedActorRig) -> ProcObjectMesh {
         return ProcObjectMesh::empty();
     }
     let world_transforms = compute_world_transforms(&rig.bones);
+    let world_matrices: Vec<Mat4> = world_transforms
+        .iter()
+        .map(|&(pos, rot)| Mat4::from_rotation_translation(rot, pos))
+        .collect();
+    merge_posed_rig(rig, &world_matrices)
+}
+
+/// Evaluates `action` at normalized `phase` on an articulated [`GeneratedActorRig`]
+/// (including both GPU-skinned body meshes and rigid bone/attachment meshes) and merges
+/// the result into a single root-space [`ProcObjectMesh`].
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::models::AnimationAction;
+/// use acrux_domain::procedural::{BipedSpec, BodyPlan, HumanoidTemplate, ProceduralActorSpec};
+/// use acrux_terrain::procgen::{build_actor_rig, pose_actor_rig, ProcLod};
+///
+/// let spec = ProceduralActorSpec {
+///     body_plan: BodyPlan::Biped(BipedSpec {
+///         template: HumanoidTemplate::FemaleRegular,
+///         ..BipedSpec::default()
+///     }),
+///     ..ProceduralActorSpec::default()
+/// };
+/// let rig = build_actor_rig(&spec, 0, ProcLod::Lod0);
+/// let posed = pose_actor_rig(&rig, &spec.body_plan, AnimationAction::Walk, 0.25);
+/// assert!(!posed.is_empty());
+/// ```
+#[must_use]
+pub fn pose_actor_rig(
+    rig: &GeneratedActorRig,
+    plan: &BodyPlan,
+    action: AnimationAction,
+    phase: f32,
+) -> ProcObjectMesh {
+    if rig.bones.is_empty() {
+        return ProcObjectMesh::empty();
+    }
+    let pose = evaluate_actor_pose(plan, action, phase, 1.0);
+    let mut world_matrices = vec![Mat4::IDENTITY; rig.bones.len()];
+    for (i, bone) in rig.bones.iter().enumerate() {
+        let delta = pose.get(&bone.name).copied().unwrap_or_default();
+        let local_t = bone.rest_translation + delta.translation_offset;
+        let local_r = (bone.rest_rotation * delta.rotation_offset).normalize();
+        let local_s = delta.scale_multiplier;
+        let local_m = Mat4::from_scale_rotation_translation(local_s, local_r, local_t);
+        world_matrices[i] = if let Some(parent) = bone.parent
+            && parent < i
+        {
+            world_matrices[parent] * local_m
+        } else {
+            local_m
+        };
+    }
+    merge_posed_rig(rig, &world_matrices)
+}
+
+fn append_submesh_transformed(
+    merged: &mut BTreeMap<ProceduralSurfaceKind, ProcSubMesh>,
+    src: &ProcSubMesh,
+    world_mat: Mat4,
+) {
+    if src.indices.is_empty() || src.positions.is_empty() {
+        return;
+    }
+    let dst = merged.entry(src.surface).or_insert_with(|| {
+        let mut sub = ProcSubMesh::new(src.surface);
+        sub.base_color = src.base_color;
+        sub.roughness = src.roughness;
+        sub.metallic = src.metallic;
+        sub.emissive = src.emissive;
+        sub
+    });
+    let base_v = dst.positions.len() as u32;
+    dst.positions.reserve(src.positions.len());
+    dst.normals.reserve(src.normals.len());
+    dst.uvs.reserve(src.uvs.len());
+    dst.wind_weights.reserve(src.wind_weights.len());
+    dst.colors.reserve(src.colors.len());
+    dst.indices.reserve(src.indices.len());
+
+    for i in 0..src.positions.len() {
+        let p = world_mat.transform_point3(Vec3::from_array(src.positions[i]));
+        let n_raw = world_mat.transform_vector3(Vec3::from_array(src.normals[i]));
+        let n = if n_raw.length_squared() > 1e-10 {
+            n_raw.normalize()
+        } else {
+            Vec3::Y
+        };
+        dst.positions.push([p.x, p.y, p.z]);
+        dst.normals.push([n.x, n.y, n.z]);
+        dst.uvs.push(src.uvs[i]);
+        dst.wind_weights.push(src.wind_weights[i]);
+        dst.colors.push(src.colors[i]);
+    }
+    for &idx in &src.indices {
+        dst.indices.push(base_v + idx);
+    }
+}
+
+fn merge_posed_rig(rig: &GeneratedActorRig, world_matrices: &[Mat4]) -> ProcObjectMesh {
     let mut merged: BTreeMap<ProceduralSurfaceKind, ProcSubMesh> = BTreeMap::new();
 
-    for (bone_idx, bone) in rig.bones.iter().enumerate() {
-        let (world_pos, world_rot) = world_transforms[bone_idx];
-        for src in &bone.mesh.submeshes {
-            if src.indices.is_empty() || src.positions.is_empty() {
-                continue;
-            }
-            let dst = merged.entry(src.surface).or_insert_with(|| {
-                let mut sub = ProcSubMesh::new(src.surface);
-                sub.base_color = src.base_color;
-                sub.roughness = src.roughness;
-                sub.metallic = src.metallic;
-                sub.emissive = src.emissive;
-                sub
-            });
-            let base_v = dst.positions.len() as u32;
-            dst.positions.reserve(src.positions.len());
-            dst.normals.reserve(src.normals.len());
-            dst.uvs.reserve(src.uvs.len());
-            dst.wind_weights.reserve(src.wind_weights.len());
-            dst.colors.reserve(src.colors.len());
-            dst.indices.reserve(src.indices.len());
+    if let Some(ref skinned) = rig.skinned_mesh {
+        let evaluated =
+            evaluate_skinned_object_mesh(skinned, world_matrices, &rig.inverse_bind_poses);
+        for src in &evaluated.submeshes {
+            append_submesh_transformed(&mut merged, src, Mat4::IDENTITY);
+        }
+    }
 
-            for i in 0..src.positions.len() {
-                let p = world_pos + world_rot * Vec3::from_array(src.positions[i]);
-                let n_raw = world_rot * Vec3::from_array(src.normals[i]);
-                let n = if n_raw.length_squared() > 1e-10 {
-                    n_raw.normalize()
-                } else {
-                    Vec3::Y
-                };
-                dst.positions.push([p.x, p.y, p.z]);
-                dst.normals.push([n.x, n.y, n.z]);
-                dst.uvs.push(src.uvs[i]);
-                dst.wind_weights.push(src.wind_weights[i]);
-                dst.colors.push(src.colors[i]);
-            }
-            for &idx in &src.indices {
-                dst.indices.push(base_v + idx);
-            }
+    for (bone_idx, bone) in rig.bones.iter().enumerate() {
+        let world_mat = world_matrices
+            .get(bone_idx)
+            .copied()
+            .unwrap_or(Mat4::IDENTITY);
+        for src in &bone.mesh.submeshes {
+            append_submesh_transformed(&mut merged, src, world_mat);
         }
     }
 
@@ -223,6 +373,7 @@ struct RigBuildCtx<'a> {
     seed: u64,
     lod: ProcLod,
     sides: usize,
+    uses_template_body: bool,
     bones: &'a mut [BoneNodeSpec],
     builders: &'a mut [MeshBuilder],
     index_map: &'a BTreeMap<String, usize>,
@@ -772,38 +923,46 @@ fn build_biped_skeleton(ctx: &mut RigBuildCtx<'_>, b: &BipedSpec) {
         }
     }
 
-    // Optional 3-segment tail.
-    if b.tail_length_ratio > 0.01 {
-        let tail_total = h * b.tail_length_ratio;
-        let seg_len = tail_total / 3.0;
-        let base_r = (waist_rz * 0.42).max(0.025);
-        for i in 0..3_usize {
-            let name = format!("tail_0{}", i + 1);
-            let parent = if i == 0 {
-                "hips".to_string()
-            } else {
-                format!("tail_0{i}")
-            };
-            let pos = if i == 0 {
-                Vec3::new(0.0, 0.02 * torso_h, -waist_rz * 0.85)
-            } else {
-                Vec3::new(0.0, -seg_len * 0.25, -seg_len * 0.92)
-            };
-            let r0 = base_r * (1.0 - i as f32 * 0.28).max(0.22);
-            let r1 = base_r * (1.0 - (i + 1) as f32 * 0.28).max(0.14);
-            if let Some(t_idx) = ctx.set_bone(&name, &parent, pos, Quat::IDENTITY) {
-                let stations = [
-                    station(Vec3::ZERO, r0, r0 * 0.92, i as f32 * 0.08, AO_JOINT),
-                    station(
-                        Vec3::new(0.0, -seg_len * 0.25, -seg_len * 0.92),
-                        r1,
-                        r1 * 0.92,
-                        (i + 1) as f32 * 0.12,
-                        AO_MID,
-                    ),
-                ];
-                ctx.loft(t_idx, MaterialSlot::Primary, &stations, true, true);
-            }
+    build_biped_tail(ctx, b);
+}
+
+fn build_biped_tail(ctx: &mut RigBuildCtx<'_>, b: &BipedSpec) {
+    if b.tail_length_ratio <= 0.01 {
+        return;
+    }
+    let h = b.height_m;
+    let torso_h = h * b.torso_ratio;
+    let hip_half = h * b.hip_width_ratio * 0.5;
+    let waist_rz = hip_half * 0.96 * b.build_bulk * 0.68;
+    let tail_total = h * b.tail_length_ratio;
+    let seg_len = tail_total / 3.0;
+    let base_r = (waist_rz * 0.42).max(0.025);
+    for i in 0..3_usize {
+        let name = format!("tail_0{}", i + 1);
+        let parent = if i == 0 {
+            "hips".to_string()
+        } else {
+            format!("tail_0{i}")
+        };
+        let pos = if i == 0 {
+            Vec3::new(0.0, 0.02 * torso_h, -waist_rz * 0.85)
+        } else {
+            Vec3::new(0.0, -seg_len * 0.25, -seg_len * 0.92)
+        };
+        let r0 = base_r * (1.0 - i as f32 * 0.28).max(0.22);
+        let r1 = base_r * (1.0 - (i + 1) as f32 * 0.28).max(0.14);
+        if let Some(t_idx) = ctx.set_bone(&name, &parent, pos, Quat::IDENTITY) {
+            let stations = [
+                station(Vec3::ZERO, r0, r0 * 0.92, i as f32 * 0.08, AO_JOINT),
+                station(
+                    Vec3::new(0.0, -seg_len * 0.25, -seg_len * 0.92),
+                    r1,
+                    r1 * 0.92,
+                    (i + 1) as f32 * 0.12,
+                    AO_MID,
+                ),
+            ];
+            ctx.loft(t_idx, MaterialSlot::Primary, &stations, true, true);
         }
     }
 }
@@ -1304,7 +1463,13 @@ fn apply_attachment(ctx: &mut RigBuildCtx<'_>, attachment: &ActorAttachment, att
             length_ratio,
             flare,
             material,
-        } => attach_torso_garment(ctx, length_ratio, flare, material),
+        } => {
+            // Skinned humanoid templates build body-conforming GPU-skinned garments directly
+            // in `build_biped_from_template`, avoiding rigid cylinder-barrel overlap.
+            if !ctx.uses_template_body {
+                attach_torso_garment(ctx, length_ratio, flare, material);
+            }
+        }
         ActorAttachment::Pauldrons { scale, material } => attach_pauldrons(ctx, scale, material),
         ActorAttachment::Cloak {
             length_ratio,
@@ -1474,27 +1639,169 @@ fn attach_torso_garment(
     }
 }
 
+fn push_curved_shell_grid(
+    mb: &mut MeshBuilder,
+    surface: ProceduralSurfaceKind,
+    grid: &[Vec3],
+    wind_grid: &[f32],
+    ao_grid: &[f32],
+    (cols, rows): (usize, usize),
+    half_thickness: f32,
+) {
+    let stride = cols + 1;
+    let total = stride * (rows + 1);
+    if grid.len() < total {
+        return;
+    }
+
+    // Compute smooth per-vertex normals from adjacent grid tangents.
+    let mut normals = vec![Vec3::Z; total];
+    for iv in 0..=rows {
+        for iu in 0..=cols {
+            let idx = iv * stride + iu;
+            let du = if iu == 0 {
+                grid[idx + 1] - grid[idx]
+            } else if iu == cols {
+                grid[idx] - grid[idx - 1]
+            } else {
+                grid[idx + 1] - grid[idx - 1]
+            };
+            let dv = if iv == 0 {
+                grid[idx + stride] - grid[idx]
+            } else if iv == rows {
+                grid[idx] - grid[idx - stride]
+            } else {
+                grid[idx + stride] - grid[idx - stride]
+            };
+            let n = dv.cross(du);
+            normals[idx] = if n.length_squared() > 1e-10 {
+                n.normalize()
+            } else {
+                Vec3::NEG_Z
+            };
+        }
+    }
+
+    mb.edit_surface_vertices(surface, |sub| {
+        let out_base = sub.positions.len() as u32;
+        for iv in 0..=rows {
+            let v_uv = iv as f32 / rows.max(1) as f32;
+            for iu in 0..=cols {
+                let u_uv = iu as f32 / cols.max(1) as f32;
+                let idx = iv * stride + iu;
+                let p = grid[idx] + normals[idx] * half_thickness;
+                let n = normals[idx];
+                let ao = ao_grid[idx].clamp(AO_MIN, AO_TOP);
+                sub.positions.push([p.x, p.y, p.z]);
+                sub.normals.push([n.x, n.y, n.z]);
+                sub.uvs.push([u_uv, v_uv]);
+                sub.wind_weights.push([0.0, wind_grid[idx]]);
+                sub.colors.push([ao, ao, ao, 1.0]);
+            }
+        }
+        for iv in 0..rows {
+            let r0 = out_base + (iv * stride) as u32;
+            let r1 = out_base + ((iv + 1) * stride) as u32;
+            for iu in 0..cols as u32 {
+                let a = r0 + iu;
+                let b = r0 + iu + 1;
+                let d = r1 + iu;
+                let c = r1 + iu + 1;
+                sub.indices.extend_from_slice(&[a, d, c, a, c, b]);
+            }
+        }
+
+        let in_base = sub.positions.len() as u32;
+        for iv in 0..=rows {
+            let v_uv = iv as f32 / rows.max(1) as f32;
+            for iu in 0..=cols {
+                let u_uv = iu as f32 / cols.max(1) as f32;
+                let idx = iv * stride + iu;
+                let p = grid[idx] - normals[idx] * half_thickness;
+                let n = -normals[idx];
+                let ao = (ao_grid[idx] * 0.78).clamp(AO_MIN, 0.92);
+                sub.positions.push([p.x, p.y, p.z]);
+                sub.normals.push([n.x, n.y, n.z]);
+                sub.uvs.push([u_uv, v_uv]);
+                sub.wind_weights.push([0.0, wind_grid[idx]]);
+                sub.colors.push([ao, ao, ao, 1.0]);
+            }
+        }
+        for iv in 0..rows {
+            let r0 = in_base + (iv * stride) as u32;
+            let r1 = in_base + ((iv + 1) * stride) as u32;
+            for iu in 0..cols as u32 {
+                let a = r0 + iu;
+                let b = r0 + iu + 1;
+                let d = r1 + iu;
+                let c = r1 + iu + 1;
+                sub.indices.extend_from_slice(&[a, c, d, a, b, c]);
+            }
+        }
+    });
+}
+
 fn attach_pauldrons(ctx: &mut RigBuildCtx<'_>, scale: f32, material: MaterialSlot) {
     match ctx.spec.body_plan.clone() {
         BodyPlan::Biped(b) => {
-            let s = b.height_m * b.shoulder_width_ratio * 0.28 * scale;
+            let is_template = ctx.uses_template_body;
+            let s = if is_template {
+                b.height_m * 0.048 * scale * b.build_bulk.powf(0.4)
+            } else {
+                b.height_m * b.shoulder_width_ratio * 0.28 * scale
+            };
+            let surface = slot_surface(material);
+            let (u_steps, v_steps) = match ctx.lod {
+                ProcLod::Lod0 => (8_usize, 3_usize),
+                ProcLod::Lod1 => (5_usize, 2_usize),
+            };
+            let lame_count = match ctx.lod {
+                ProcLod::Lod0 => 3_usize,
+                ProcLod::Lod1 => 2_usize,
+            };
+
             for (side, sign) in [("l", 1.0_f32), ("r", -1.0_f32)] {
                 let bone_name = format!("upper_arm_{side}");
-                if let Some(idx) = ctx.bone_idx(&bone_name) {
-                    ctx.dome(
-                        idx,
-                        material,
-                        Vec3::new(sign * s * 0.22, s * 0.14, 0.0),
-                        Vec3::new(s * 1.08, s * 0.78, s * 1.02),
-                        AO_TOP,
-                    );
-                    ctx.box_oriented(
-                        idx,
-                        material,
-                        Vec3::new(sign * s * 0.52, -s * 0.16, 0.0),
-                        Vec3::new(s * 0.28, s * 0.18, s * 0.72),
-                        Quat::from_rotation_z(-sign * 0.38),
-                        AO_MID,
+                let Some(idx) = ctx.bone_idx(&bone_name) else {
+                    continue;
+                };
+                // Build curved overlapping shoulder lames hugging the deltoid.
+                for lame in 0..lame_count {
+                    let lf = lame as f32 / (lame_count - 1).max(1) as f32;
+                    let r_lame = s * (1.12 + 0.12 * lf);
+                    let y_top = s * (0.68 - 0.62 * lf);
+                    let y_bot = y_top - s * (0.72 - 0.12 * lf);
+                    let out_shift = sign * s * (0.18 + 0.14 * lf);
+                    let arc_half = (78.0 - 8.0 * lf).to_radians();
+
+                    let mut grid = Vec::with_capacity((u_steps + 1) * (v_steps + 1));
+                    let mut winds = Vec::with_capacity((u_steps + 1) * (v_steps + 1));
+                    let mut aos = Vec::with_capacity((u_steps + 1) * (v_steps + 1));
+                    for iv in 0..=v_steps {
+                        let vf = iv as f32 / v_steps as f32;
+                        let y = y_top + (y_bot - y_top) * vf;
+                        // Top lame arches gently over shoulder cap; lower lames flare slightly out.
+                        let cap_in = if lame == 0 { (1.0 - vf) * 0.36 } else { 0.0 };
+                        let flare = 1.0 + 0.12 * vf - cap_in;
+                        for iu in 0..=u_steps {
+                            let uf = iu as f32 / u_steps as f32;
+                            // Sweep around outer shoulder axis so exterior normal points outward.
+                            let ang = (1.0 - uf * 2.0) * arc_half;
+                            let x = out_shift + sign * (ang.cos() * r_lame * flare);
+                            let z = sign * ang.sin() * r_lame * 1.08 * flare;
+                            grid.push(Vec3::new(x, y, z));
+                            winds.push(0.0);
+                            aos.push(AO_TOP - 0.14 * lf - 0.10 * (1.0 - vf));
+                        }
+                    }
+                    push_curved_shell_grid(
+                        &mut ctx.builders[idx],
+                        surface,
+                        &grid,
+                        &winds,
+                        &aos,
+                        (u_steps, v_steps),
+                        (s * 0.06).max(0.004),
                     );
                 }
             }
@@ -1586,100 +1893,93 @@ fn attach_cloak(
     };
 
     let (cols, rows) = match ctx.lod {
-        ProcLod::Lod0 => (6_usize, 4_usize),
-        ProcLod::Lod1 => (3_usize, 2_usize),
+        ProcLod::Lod0 => (12_usize, 8_usize),
+        ProcLod::Lod1 => (6_usize, 4_usize),
     };
     let surface = slot_surface(material);
     let seed = ctx.seed ^ CLOAK_SALT ^ (att_idx as u64).wrapping_mul(131);
-    let half_thickness = 0.008_f32;
+    let half_thickness = 0.0055_f32;
     let is_quadruped = matches!(
         ctx.spec.body_plan,
         BodyPlan::MultiLegged(_) | BodyPlan::Serpentine(_)
     );
 
-    let sample_pt = |iu: usize, iv: usize| -> (Vec3, f32, f32) {
-        let u = iu as f32 / cols as f32;
-        let v = iv as f32 / rows as f32;
-        let tatter_noise = value_noise_3d(Vec3::new(u * 5.7, att_idx as f32 * 1.3, 0.25), seed);
-        let hem_trim = 1.0 - tatter * v * v * (0.45 * tatter_noise);
-        let vv = (v * hem_trim).clamp(0.0, 1.0);
-        let w_scale = 0.78 + 0.56 * vv;
-        let x = (u - 0.5) * cloak_w * w_scale;
-        let billow = ((u * PI).sin() * 0.045 + vv * 0.14) * cloak_len;
-        let pos = if is_quadruped {
-            Vec3::new(
-                x,
-                -vv * cloak_len * 0.26 + (u * PI).sin() * 0.03,
-                -vv * cloak_len,
-            )
-        } else {
-            Vec3::new(x, -vv * cloak_len, -billow - 0.025)
-        };
-        let cloth_w = vv.powf(1.6);
-        let ao = AO_TOP - (AO_TOP - AO_JOINT) * vv;
-        (pos, cloth_w, ao)
-    };
+    let mut grid = Vec::with_capacity((cols + 1) * (rows + 1));
+    let mut winds = Vec::with_capacity((cols + 1) * (rows + 1));
+    let mut aos = Vec::with_capacity((cols + 1) * (rows + 1));
 
-    for iv in 0..rows {
-        for iu in 0..cols {
-            let (p00, w00, a00) = sample_pt(iu, iv);
-            let (p10, w10, a10) = sample_pt(iu + 1, iv);
-            let (p11, w11, a11) = sample_pt(iu + 1, iv + 1);
-            let (p01, w01, a01) = sample_pt(iu, iv + 1);
-            let n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
-            let offset = if n.length_squared() > 1e-6 {
-                n * half_thickness
+    for iv in 0..=rows {
+        let v = iv as f32 / rows as f32;
+        for iu in 0..=cols {
+            // Sweep +X -> -X so dv x du points outward (-Z back) with bright exterior AO.
+            let u = 1.0 - (iu as f32 / cols as f32);
+            let u_sym = u * 2.0 - 1.0;
+            let tatter_noise = value_noise_3d(Vec3::new(u * 5.7, att_idx as f32 * 1.3, 0.25), seed);
+            let hem_trim = 1.0 - tatter * v * v * (0.42 * tatter_noise);
+            let vv = (v * hem_trim).clamp(0.0, 1.0);
+            let w_scale = 0.88 + 0.52 * vv;
+            let x = (u - 0.5) * cloak_w * w_scale;
+
+            let pos = if is_quadruped {
+                let billow = ((u * PI).sin() * 0.045 + vv * 0.14) * cloak_len;
+                Vec3::new(
+                    x,
+                    -vv * cloak_len * 0.26 + (u * PI).sin() * 0.03,
+                    -vv * cloak_len - billow * 0.15,
+                )
             } else {
-                Vec3::new(0.0, 0.0, -half_thickness)
+                // Top yoke wraps gently forward onto the shoulders, then drapes behind the back
+                // and clears the hips with 5 soft sinusoidal cloth pleats.
+                let shoulder_wrap = (1.0 - vv).powf(2.2) * (u_sym * u_sym) * (cloak_w * 0.26);
+                let collar_lift = (1.0 - vv).powf(2.0) * (1.0 - u_sym * u_sym * 0.45) * 0.035;
+                let hip_clear = -0.012 - vv.powf(0.82) * (0.13 * cloak_len);
+                let pleats = (u_sym * 2.5 * PI).cos() * 0.020 * vv.powf(0.70);
+                Vec3::new(
+                    x,
+                    collar_lift - vv * cloak_len,
+                    shoulder_wrap + hip_clear + pleats,
+                )
             };
-            let w_avg = 0.25 * (w00 + w10 + w11 + w01);
-            let ao_avg = 0.25 * (a00 + a10 + a11 + a01);
-            let col = ao_color(ao_avg);
-            let u0 = iu as f32 / cols as f32;
-            let u1 = (iu + 1) as f32 / cols as f32;
-            let v0 = iv as f32 / rows as f32;
-            let v1 = (iv + 1) as f32 / rows as f32;
-            // Back exterior shell.
-            ctx.builders[bone_idx].push_quad(
-                surface,
-                p00 + offset,
-                p01 + offset,
-                p11 + offset,
-                p10 + offset,
-                [u0, v0, u1, v1],
-                col,
-                [0.0, w_avg],
-            );
-            // Front interior shell so cloak stays solid under backface culling.
-            ctx.builders[bone_idx].push_quad(
-                surface,
-                p00 - offset,
-                p10 - offset,
-                p11 - offset,
-                p01 - offset,
-                [u0, v0, u1, v1],
-                ao_color(ao_avg * 0.88),
-                [0.0, w_avg],
-            );
+            let cloth_w = vv.powf(1.65);
+            let fold_ao = 0.04 * (u_sym * 2.5 * PI).cos() * vv;
+            let ao = (AO_TOP - (AO_TOP - AO_JOINT) * vv + fold_ao).clamp(AO_CREVICE, AO_TOP);
+            grid.push(pos);
+            winds.push(cloth_w);
+            aos.push(ao);
         }
     }
+
+    push_curved_shell_grid(
+        &mut ctx.builders[bone_idx],
+        surface,
+        &grid,
+        &winds,
+        &aos,
+        (cols, rows),
+        half_thickness,
+    );
 }
 
-fn head_metrics(plan: &BodyPlan) -> (f32, f32, f32) {
-    // Returns (head_radius_x, head_radius_z, head_top_y) in head-bone local space.
+fn head_metrics(plan: &BodyPlan, uses_template_body: bool) -> (f32, f32, f32, f32) {
+    // Returns (head_radius_x, head_radius_z, head_top_y, z_center) in head-bone local space.
     match plan {
+        BodyPlan::Biped(b) if uses_template_body => {
+            let head_scale = (b.head_ratio / 0.13).clamp(0.75, 1.45);
+            let s = b.height_m * head_scale;
+            (0.074 * s, 0.062 * s, 0.092 * s, 0.008 * s)
+        }
         BodyPlan::Biped(b) => {
             let hh = b.height_m * b.head_ratio;
             let bulk = b.build_bulk.powf(0.35);
-            (hh * 0.36 * bulk, hh * 0.44 * bulk, hh * 0.90)
+            (hh * 0.36 * bulk, hh * 0.44 * bulk, hh * 0.90, 0.0)
         }
         BodyPlan::MultiLegged(q) => {
             let hr = (q.body_radius_m * 0.62 * q.head_scale).max(0.05);
-            (hr * 0.96, hr * 1.00, hr * 0.85)
+            (hr * 0.96, hr * 1.00, hr * 0.85, 0.0)
         }
         BodyPlan::Serpentine(s) => {
             let hr = (s.body_radius_m * s.head_scale).max(0.05);
-            (hr * 1.05, hr * 1.08, hr * 0.72)
+            (hr * 1.05, hr * 1.08, hr * 0.72, 0.0)
         }
         BodyPlan::Amorphous(a) => {
             let hr = if a.has_eye_core {
@@ -1695,6 +1995,7 @@ fn head_metrics(plan: &BodyPlan) -> (f32, f32, f32) {
                 } else {
                     a.vertical_squash
                 },
+                0.0,
             )
         }
     }
@@ -1704,125 +2005,196 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
     let Some(head_idx) = ctx.bone_idx("head").or_else(|| ctx.bone_idx("center_mass")) else {
         return;
     };
-    let (rx, rz, top_y) = head_metrics(&ctx.spec.body_plan);
-    let mid_y = top_y * 0.62;
+    let (rx, rz, top_y, zc) = head_metrics(&ctx.spec.body_plan, ctx.uses_template_body);
+    let mid_y = top_y * 0.48;
+    let surface = slot_surface(material);
 
     match style {
         HeadgearStyle::Helmet => {
             ctx.dome(
                 head_idx,
                 material,
-                Vec3::new(0.0, mid_y, 0.0),
-                Vec3::new(rx * 1.16, top_y * 0.56, rz * 1.16),
+                Vec3::new(0.0, mid_y, zc),
+                Vec3::new(rx * 1.12, top_y * 0.60, rz * 1.14),
                 AO_TOP,
             );
             let rim = [
                 station(
-                    Vec3::new(0.0, mid_y - top_y * 0.06, 0.0),
-                    rx * 1.24,
-                    rz * 1.24,
+                    Vec3::new(0.0, mid_y - top_y * 0.06, zc),
+                    rx * 1.18,
+                    rz * 1.20,
                     0.0,
                     AO_JOINT,
                 ),
                 station(
-                    Vec3::new(0.0, mid_y + top_y * 0.08, 0.0),
-                    rx * 1.18,
-                    rz * 1.18,
+                    Vec3::new(0.0, mid_y + top_y * 0.07, zc),
+                    rx * 1.14,
+                    rz * 1.16,
                     0.0,
                     AO_MID,
                 ),
             ];
             ctx.loft(head_idx, material, &rim, false, false);
+            // Open-faced rear/cheek guard wrapping the back 220 deg (leaving front +Z open).
+            let (u_s, v_s) = match ctx.lod {
+                ProcLod::Lod0 => (10_usize, 3_usize),
+                ProcLod::Lod1 => (6_usize, 2_usize),
+            };
+            let mut grid = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let winds = vec![0.0_f32; (u_s + 1) * (v_s + 1)];
+            let mut aos = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let phi_min = 68.0_f32.to_radians();
+            let phi_max = (360.0_f32 - 68.0).to_radians();
+            for iv in 0..=v_s {
+                let vf = iv as f32 / v_s as f32;
+                let y = mid_y - vf * top_y * 0.68;
+                let flare = 1.14 + 0.14 * vf;
+                for iu in 0..=u_s {
+                    let uf = iu as f32 / u_s as f32;
+                    let phi = phi_min + (phi_max - phi_min) * uf;
+                    let x = phi.sin() * rx * flare;
+                    let z = zc + phi.cos() * rz * flare;
+                    grid.push(Vec3::new(x, y, z));
+                    aos.push(AO_MID - 0.16 * vf);
+                }
+            }
+            push_curved_shell_grid(
+                &mut ctx.builders[head_idx],
+                surface,
+                &grid,
+                &winds,
+                &aos,
+                (u_s, v_s),
+                (rx * 0.05).max(0.004),
+            );
         }
         HeadgearStyle::Hood => {
-            let stations = [
-                station(
-                    Vec3::new(0.0, mid_y - top_y * 0.16, -rz * 0.10),
-                    rx * 1.26,
-                    rz * 1.28,
-                    0.0,
-                    AO_CREVICE,
-                ),
-                station(
-                    Vec3::new(0.0, top_y * 0.92, -rz * 0.16),
-                    rx * 1.20,
-                    rz * 1.24,
-                    0.04,
-                    AO_MID,
-                ),
-                station(
-                    Vec3::new(0.0, top_y * 1.16, -rz * 0.72),
-                    rx * 0.68,
-                    rz * 0.72,
-                    0.12,
-                    AO_TOP,
-                ),
-                station(
-                    Vec3::new(0.0, top_y * 0.94, -rz * 1.38),
-                    rx * 0.18,
-                    rz * 0.18,
-                    0.22,
-                    AO_JOINT,
-                ),
-            ];
-            ctx.loft(head_idx, material, &stations, true, true);
+            // Open-fronted draped cowl framing the face (+Z open) and tapering to a point in back.
+            let (u_s, v_s) = match ctx.lod {
+                ProcLod::Lod0 => (12_usize, 6_usize),
+                ProcLod::Lod1 => (6_usize, 3_usize),
+            };
+            let mut grid = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let mut winds = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let mut aos = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let phi_min = 62.0_f32.to_radians();
+            let phi_max = (360.0_f32 - 62.0).to_radians();
+
+            for iv in 0..=v_s {
+                let vf = iv as f32 / v_s as f32;
+                let arch_x = (1.0 - vf * 0.86).max(0.10);
+                let arch_y = if vf < 0.45 {
+                    let t = vf / 0.45;
+                    1.08 + 0.14 * (t * PI * 0.5).sin()
+                } else {
+                    let t = (vf - 0.45) / 0.55;
+                    1.22 - 0.72 * t * t
+                };
+                let z_back = zc + rz * (1.05 - vf * 2.55);
+                for iu in 0..=u_s {
+                    let uf = iu as f32 / u_s as f32;
+                    let phi = phi_min + (phi_max - phi_min) * uf;
+                    let side_t = (uf * 2.0 - 1.0).abs();
+                    let collar_drop = -top_y * 0.36 * side_t.powf(1.5) * (1.0 - vf * 0.75);
+                    let x = phi.sin() * rx * 1.24 * arch_x;
+                    let crown_h = ((-phi.cos()).max(0.0) * 0.45 + 0.55) * top_y * arch_y;
+                    let y = (mid_y + (crown_h - mid_y) * (1.0 - side_t * 0.65) + collar_drop)
+                        .max(-top_y * 0.45);
+                    let z = z_back - (1.0 - side_t) * rz * 0.25 * vf;
+                    grid.push(Vec3::new(x, y, z));
+                    winds.push(0.18 * vf * vf);
+                    aos.push(AO_TOP - 0.18 * side_t - 0.10 * vf);
+                }
+            }
+            push_curved_shell_grid(
+                &mut ctx.builders[head_idx],
+                surface,
+                &grid,
+                &winds,
+                &aos,
+                (u_s, v_s),
+                (rx * 0.06).max(0.004),
+            );
         }
         HeadgearStyle::PointedHat => {
-            let brim = [
+            let brim_y = top_y * 0.58;
+            let (u_s, v_s) = match ctx.lod {
+                ProcLod::Lod0 => (16_usize, 2_usize),
+                ProcLod::Lod1 => (8_usize, 1_usize),
+            };
+            let mut grid = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let mut winds = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            let mut aos = Vec::with_capacity((u_s + 1) * (v_s + 1));
+            for iv in 0..=v_s {
+                let vf = iv as f32 / v_s as f32;
+                let r_mul = 1.06 + vf * 1.25;
+                let droop = -top_y * 0.16 * vf * vf;
+                for iu in 0..=u_s {
+                    let frac = iu as f32 / u_s as f32;
+                    let ang = (1.0 - frac) * TAU;
+                    let wave = (ang * 2.0).cos() * top_y * 0.05 * vf;
+                    let x = ang.cos() * rx * r_mul;
+                    let z = zc + ang.sin() * rz * r_mul;
+                    grid.push(Vec3::new(x, brim_y + droop + wave, z));
+                    winds.push(0.04 * vf);
+                    aos.push(AO_MID + 0.06 * vf);
+                }
+            }
+            push_curved_shell_grid(
+                &mut ctx.builders[head_idx],
+                surface,
+                &grid,
+                &winds,
+                &aos,
+                (u_s, v_s),
+                (rx * 0.045).max(0.003),
+            );
+            let cone = [
                 station(
-                    Vec3::new(0.0, mid_y + top_y * 0.16, 0.0),
-                    rx * 2.15,
-                    rz * 2.15,
-                    0.04,
+                    Vec3::new(0.0, brim_y - top_y * 0.04, zc),
+                    rx * 1.10,
+                    rz * 1.12,
+                    0.0,
                     AO_JOINT,
                 ),
                 station(
-                    Vec3::new(0.0, mid_y + top_y * 0.24, 0.0),
-                    rx * 1.24,
-                    rz * 1.24,
-                    0.0,
-                    AO_MID,
-                ),
-            ];
-            ctx.loft(head_idx, material, &brim, false, false);
-            let cone = [
-                station(
-                    Vec3::new(0.0, mid_y + top_y * 0.22, 0.0),
-                    rx * 1.12,
-                    rz * 1.12,
-                    0.0,
+                    Vec3::new(0.0, brim_y + top_y * 0.65, zc - rz * 0.08),
+                    rx * 0.78,
+                    rz * 0.80,
+                    0.04,
                     AO_MID,
                 ),
                 station(
-                    Vec3::new(0.0, top_y * 1.48, -rz * 0.16),
-                    rx * 0.62,
-                    rz * 0.62,
-                    0.06,
+                    Vec3::new(0.0, brim_y + top_y * 1.35, zc - rz * 0.36),
+                    rx * 0.36,
+                    rz * 0.38,
+                    0.10,
                     AO_TOP,
                 ),
                 station(
-                    Vec3::new(0.0, top_y * 2.08, -rz * 0.56),
-                    rx * 0.10,
-                    rz * 0.10,
-                    0.16,
+                    Vec3::new(0.0, brim_y + top_y * 1.75, zc - rz * 0.88),
+                    rx * 0.08,
+                    rz * 0.08,
+                    0.18,
                     AO_TOP,
                 ),
             ];
             ctx.loft(head_idx, material, &cone, true, true);
         }
         HeadgearStyle::WideBrim => {
+            let brim_y = top_y * 0.60;
             let brim = [
                 station(
-                    Vec3::new(0.0, mid_y + top_y * 0.18, 0.0),
-                    rx * 2.25,
-                    rz * 2.25,
+                    Vec3::new(0.0, brim_y, zc),
+                    rx * 2.15,
+                    rz * 2.15,
                     0.0,
                     AO_JOINT,
                 ),
                 station(
-                    Vec3::new(0.0, mid_y + top_y * 0.26, 0.0),
-                    rx * 2.18,
-                    rz * 2.18,
+                    Vec3::new(0.0, brim_y + top_y * 0.09, zc),
+                    rx * 2.08,
+                    rz * 2.08,
                     0.0,
                     AO_MID,
                 ),
@@ -1831,24 +2203,24 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
             ctx.dome(
                 head_idx,
                 material,
-                Vec3::new(0.0, mid_y + top_y * 0.24, 0.0),
-                Vec3::new(rx * 1.12, top_y * 0.58, rz * 1.12),
+                Vec3::new(0.0, brim_y + top_y * 0.08, zc),
+                Vec3::new(rx * 1.10, top_y * 0.60, rz * 1.12),
                 AO_TOP,
             );
         }
         HeadgearStyle::Crown => {
-            let band_y = mid_y + top_y * 0.26;
+            let band_y = top_y * 0.64;
             let band = [
                 station(
-                    Vec3::new(0.0, band_y, 0.0),
-                    rx * 1.14,
-                    rz * 1.14,
+                    Vec3::new(0.0, band_y, zc),
+                    rx * 1.10,
+                    rz * 1.12,
                     0.0,
                     AO_JOINT,
                 ),
                 station(
-                    Vec3::new(0.0, band_y + top_y * 0.22, 0.0),
-                    rx * 1.16,
+                    Vec3::new(0.0, band_y + top_y * 0.24, zc),
+                    rx * 1.14,
                     rz * 1.16,
                     0.0,
                     AO_TOP,
@@ -1862,16 +2234,16 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
             for i in 0..points {
                 let ang = (i as f32 / points as f32) * TAU;
                 let base = Vec3::new(
-                    ang.cos() * rx * 1.10,
-                    band_y + top_y * 0.18,
-                    ang.sin() * rz * 1.10,
+                    ang.cos() * rx * 1.08,
+                    band_y + top_y * 0.20,
+                    zc + ang.sin() * rz * 1.10,
                 );
                 let tip = Vec3::new(
-                    ang.cos() * rx * 1.18,
-                    band_y + top_y * 0.58,
-                    ang.sin() * rz * 1.18,
+                    ang.cos() * rx * 1.14,
+                    band_y + top_y * 0.62,
+                    zc + ang.sin() * rz * 1.16,
                 );
-                let r_p = (rx * 0.18).max(0.015);
+                let r_p = (rx * 0.16).max(0.012);
                 ctx.loft_custom_sides(
                     head_idx,
                     material,
@@ -1889,8 +2261,8 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
             ctx.box_oriented(
                 head_idx,
                 material,
-                Vec3::new(0.0, mid_y + top_y * 0.02, rz * 0.96),
-                Vec3::new(rx * 1.12, top_y * 0.16, rz * 0.34),
+                Vec3::new(0.0, mid_y + top_y * 0.06, zc + rz * 0.96),
+                Vec3::new(rx * 1.08, top_y * 0.16, rz * 0.30),
                 Quat::IDENTITY,
                 AO_TOP,
             );
@@ -1898,8 +2270,8 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
                 ctx.box_oriented(
                     head_idx,
                     material,
-                    Vec3::new(sign * rx * 1.14, mid_y + top_y * 0.04, rz * 0.18),
-                    Vec3::new(rx * 0.16, top_y * 0.18, rz * 0.92),
+                    Vec3::new(sign * rx * 1.05, mid_y + top_y * 0.06, zc + rz * 0.28),
+                    Vec3::new(rx * 0.14, top_y * 0.12, rz * 0.74),
                     Quat::IDENTITY,
                     AO_MID,
                 );
@@ -1919,7 +2291,7 @@ fn attach_horns(
     let Some(head_idx) = ctx.bone_idx("head").or_else(|| ctx.bone_idx("center_mass")) else {
         return;
     };
-    let (rx, rz, top_y) = head_metrics(&ctx.spec.body_plan);
+    let (rx, rz, top_y, _zc) = head_metrics(&ctx.spec.body_plan, ctx.uses_template_body);
     let n_st = match ctx.lod {
         ProcLod::Lod0 => 6_usize,
         ProcLod::Lod1 => 3_usize,
