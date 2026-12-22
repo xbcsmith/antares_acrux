@@ -82,7 +82,9 @@ pub fn show(
             egui::vec2(LIST_WIDTH, height),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.vertical(|ui| list(ui, project, state, table));
+                ui.vertical(|ui| {
+                    status = list(ui, project, state, table).or(status.take());
+                });
             },
         );
         ui.separator();
@@ -90,7 +92,10 @@ pub fn show(
             egui::vec2(detail_width, height),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.vertical(|ui| status = detail(ui, project, state, audio, table, coalesce));
+                ui.vertical(|ui| {
+                    let detail_status = detail(ui, project, state, audio, table, coalesce);
+                    status = detail_status.or(status.take());
+                });
             },
         );
     });
@@ -342,7 +347,13 @@ fn single(ui: &mut egui::Ui, project: &mut EditorProject, table: Table, coalesce
         });
 }
 
-fn list(ui: &mut egui::Ui, project: &mut EditorProject, state: &mut RecordsState, table: Table) {
+fn list(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    state: &mut RecordsState,
+    table: Table,
+) -> Option<String> {
+    let mut status = None;
     let filter = state.filter.entry(table).or_default();
     ui.add(
         egui::TextEdit::singleline(filter)
@@ -376,6 +387,9 @@ fn list(ui: &mut egui::Ui, project: &mut EditorProject, state: &mut RecordsState
             ui.ctx().request_repaint();
         }
     });
+    if table == Table::Models {
+        status = super::models_tab::new_from_template_menu(ui, project, state);
+    }
     ui.weak(format!("{} record(s)", project.records(table).len()));
     egui::ScrollArea::vertical()
         .id_salt(("record_list", table))
@@ -395,6 +409,7 @@ fn list(ui: &mut egui::Ui, project: &mut EditorProject, state: &mut RecordsState
                 });
             }
         });
+    status
 }
 
 fn detail(

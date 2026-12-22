@@ -38,7 +38,6 @@ counts! {
 
 texts! {
     VERSION = "0.1.0";
-    GLB_PATH = "assets/models/model.glb";
     WAV_PATH = "assets/audio/clip.wav";
 }
 
@@ -372,7 +371,7 @@ static CLIPS: Shape = Shape::Struct(&[
 /// `ModelAssetDef` (`models.ron`).
 pub static MODEL_RECORD: Shape = Shape::Struct(&[
     ("id", &ID),
-    ("glb_path", &GLB_PATH),
+    ("glb_path", &TEXT),
     ("ahmt_path", &TEXT),
     ("procedural", &super::procedural::OPT_PROCEDURAL_MODEL_SPEC),
     ("scene_index", &U32),

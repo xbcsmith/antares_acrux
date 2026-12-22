@@ -1735,3 +1735,12 @@ templates and GPU vertex skinning:
     viewport.
   - Updated `data/test_campaign/data/models.ron` to showcase the new male and
     female body variants across party heroes and NPCs.
+  - Added baked-in template creation and live procedural model switching on the
+    SDK Models tab (`crates/acrux-domain/src/procedural.rs`,
+    `crates/acrux-sdk/src/editor/model_templates.rs`, `editor/project.rs`,
+    `editor/schema/world.rs`, `gui/models_tab.rs`, and `gui/records.rs`):
+    clicking `Add` now creates a ready-to-preview baked-in humanoid model
+    instead of a placeholder `.glb` path, `New from Template...` exposes all 8
+    baked-in humanoid templates plus procedural presets, and the Model Inspector
+    allows switching any existing model's baked-in humanoid template or
+    procedural kind in place.

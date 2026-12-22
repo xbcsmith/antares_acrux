@@ -370,11 +370,32 @@ impl EditorProject {
 
     /// Appends a default record with an unused id and returns its index.
     ///
+    /// For [`Table::Models`], defaults to a baked-in humanoid template model so
+    /// new entries are immediately previewable without requiring a `.glb` file.
+    ///
     /// # Errors
     ///
     /// Returns [`EditorError::NotAList`] for single-struct tables.
     pub fn add_record(&mut self, table: Table) -> Result<usize, EditorError> {
-        self.insert_record(table, table.shape().default_value())
+        let default_record = if table == Table::Models {
+            super::model_templates::new_from_humanoid_template(
+                acrux_domain::procedural::HumanoidTemplate::MaleRegular,
+            )
+            .unwrap_or_else(|_| table.shape().default_value())
+        } else {
+            table.shape().default_value()
+        };
+        self.insert_record(table, default_record)
+    }
+
+    /// Appends a caller-constructed record with an unused id and returns its
+    /// index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::NotAList`] for single-struct tables.
+    pub fn add_record_value(&mut self, table: Table, record: Value) -> Result<usize, EditorError> {
+        self.insert_record(table, record)
     }
 
     /// Appends a copy of record `index` with an unused id.

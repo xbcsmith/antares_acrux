@@ -257,6 +257,106 @@ pub enum HumanoidTemplate {
     MaleShort,
 }
 
+impl HumanoidTemplate {
+    /// All eight baked-in skinned humanoid `.ahmt` templates.
+    pub const BAKED_IN: [Self; 8] = [
+        Self::FemaleRegular,
+        Self::FemaleThin,
+        Self::FemaleBrute,
+        Self::FemaleShort,
+        Self::MaleRegular,
+        Self::MaleThin,
+        Self::MaleBrute,
+        Self::MaleShort,
+    ];
+
+    /// Every humanoid template variant, including [`Self::ProceduralLoft`].
+    pub const ALL: [Self; 9] = [
+        Self::ProceduralLoft,
+        Self::FemaleRegular,
+        Self::FemaleThin,
+        Self::FemaleBrute,
+        Self::FemaleShort,
+        Self::MaleRegular,
+        Self::MaleThin,
+        Self::MaleBrute,
+        Self::MaleShort,
+    ];
+
+    /// Human-readable label for UI selectors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::FemaleRegular.label(), "Female Regular");
+    /// assert_eq!(HumanoidTemplate::MaleBrute.label(), "Male Brute");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "Procedural Loft",
+            Self::FemaleRegular => "Female Regular",
+            Self::FemaleThin => "Female Thin",
+            Self::FemaleBrute => "Female Brute",
+            Self::FemaleShort => "Female Short",
+            Self::MaleRegular => "Male Regular",
+            Self::MaleThin => "Male Thin",
+            Self::MaleBrute => "Male Brute",
+            Self::MaleShort => "Male Short",
+        }
+    }
+
+    /// Lowercase `snake_case` content-id slug for this template.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::FemaleShort.slug(), "female_short");
+    /// ```
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "procedural_loft",
+            Self::FemaleRegular => "female_regular",
+            Self::FemaleThin => "female_thin",
+            Self::FemaleBrute => "female_brute",
+            Self::FemaleShort => "female_short",
+            Self::MaleRegular => "male_regular",
+            Self::MaleThin => "male_thin",
+            Self::MaleBrute => "male_brute",
+            Self::MaleShort => "male_short",
+        }
+    }
+
+    /// Serialized enum variant name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::MaleThin.variant_name(), "MaleThin");
+    /// ```
+    #[must_use]
+    pub const fn variant_name(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "ProceduralLoft",
+            Self::FemaleRegular => "FemaleRegular",
+            Self::FemaleThin => "FemaleThin",
+            Self::FemaleBrute => "FemaleBrute",
+            Self::FemaleShort => "FemaleShort",
+            Self::MaleRegular => "MaleRegular",
+            Self::MaleThin => "MaleThin",
+            Self::MaleBrute => "MaleBrute",
+            Self::MaleShort => "MaleShort",
+        }
+    }
+}
+
 /// Specification for a procedural tree with branching skeleton and leaf canopy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProceduralTreeSpec {
@@ -1135,6 +1235,78 @@ pub enum ProceduralModelSpec {
 }
 
 impl ProceduralModelSpec {
+    /// Serialized variant names of every procedural model kind.
+    pub const KIND_NAMES: [&'static str; 5] = ["Actor", "Tree", "Shrub", "Boulder", "Building"];
+
+    /// Returns the serialized variant name of this procedural specification.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::{HumanoidTemplate, ProceduralModelSpec};
+    ///
+    /// let spec = ProceduralModelSpec::humanoid_template(HumanoidTemplate::FemaleRegular);
+    /// assert_eq!(spec.kind_name(), "Actor");
+    /// ```
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Tree(_) => "Tree",
+            Self::Shrub(_) => "Shrub",
+            Self::Boulder(_) => "Boulder",
+            Self::Building(_) => "Building",
+            Self::Actor(_) => "Actor",
+        }
+    }
+
+    /// Creates a biped procedural actor spec using `template`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::{BodyPlan, HumanoidTemplate, ProceduralModelSpec};
+    ///
+    /// let spec = ProceduralModelSpec::humanoid_template(HumanoidTemplate::MaleBrute);
+    /// assert!(matches!(
+    ///     spec,
+    ///     ProceduralModelSpec::Actor(ref actor)
+    ///         if matches!(actor.body_plan, BodyPlan::Biped(ref b) if b.template == HumanoidTemplate::MaleBrute)
+    /// ));
+    /// ```
+    #[must_use]
+    pub fn humanoid_template(template: HumanoidTemplate) -> Self {
+        Self::Actor(ProceduralActorSpec {
+            body_plan: BodyPlan::Biped(BipedSpec {
+                template,
+                ..BipedSpec::default()
+            }),
+            ..ProceduralActorSpec::default()
+        })
+    }
+
+    /// Creates a default specification for a procedural kind name (`"Actor"`,
+    /// `"Tree"`, `"Shrub"`, `"Boulder"`, or `"Building"`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::ProceduralModelSpec;
+    ///
+    /// assert_eq!(ProceduralModelSpec::default_for_kind("Boulder").map(|s| s.kind_name()), Some("Boulder"));
+    /// assert!(ProceduralModelSpec::default_for_kind("Unknown").is_none());
+    /// ```
+    #[must_use]
+    pub fn default_for_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "Actor" => Some(Self::humanoid_template(HumanoidTemplate::MaleRegular)),
+            "Tree" => Some(Self::Tree(ProceduralTreeSpec::default())),
+            "Shrub" => Some(Self::Shrub(ProceduralShrubSpec::default())),
+            "Boulder" => Some(Self::Boulder(ProceduralBoulderSpec::default())),
+            "Building" => Some(Self::Building(ProceduralBuildingSpec::default())),
+            _ => None,
+        }
+    }
+
     /// Validates all fields of the procedural specification.
     ///
     /// # Errors

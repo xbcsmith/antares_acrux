@@ -12,6 +12,7 @@ pub mod area;
 pub mod document;
 pub mod gltf_info;
 pub mod history;
+pub mod model_templates;
 pub mod playtest;
 pub mod preview;
 pub mod project;

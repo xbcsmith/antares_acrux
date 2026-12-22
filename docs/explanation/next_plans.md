@@ -246,6 +246,18 @@ overrides whenever custom architectural models are preferred:
   allow minimal setting customization (`kind: ContentId` now; customizable
   `StaffRole` labels/titles deferred to a follow-up task).
 
+## Faction System
+
+We need a faction system like Antares.
+
+## Dialogue System
+
+In Antares we have a full dialogue system for talking to NPCs. In Acrux how do we handle the dialogues for NPCs.
+
+## NPC Combat
+
+
+
 ## Bugs
 
 - **Unused `workspace.package` fields (`authors`, `repository`) in `Cargo.toml`
