@@ -149,14 +149,14 @@ Add the domain types and constants in `crates/acrux-domain/src/npc.rs`:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `MAX_SUPPORT_MONSTERS`, `CombatEventType` (with `allows_flee`), and
+- [x] `MAX_SUPPORT_MONSTERS`, `CombatEventType` (with `allows_flee`), and
       `NpcCombatSwitch` (with `support_monsters`) defined with `///` docs and
-      runnable doctests in `crates/acrux-domain/src/npc.rs`
-- [ ] `combat_switch: Option<NpcCombatSwitch>` and
+      runnable doctests in `crates/acrux-domain/src/npc.rs` (completed)
+- [x] `combat_switch: Option<NpcCombatSwitch>` and
       `suppress_flag: Option<String>` added to `NpcDefinition` along with
-      `NpcDefinition::is_suppressed`
-- [ ] Table-driven unit tests for RON round-trip, flee policy, and suppression
-      logic passing
+      `NpcDefinition::is_suppressed` (completed)
+- [x] Table-driven unit tests for RON round-trip, flee policy, and suppression
+      logic passing (completed)
 
 #### 1.6 Success Criteria
 
@@ -289,20 +289,20 @@ enforcement, and post-combat defeat flag inside `acrux-sim`:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `Encounter` extended with `defeat_flag` and `combat_type` in
+- [x] `Encounter` extended with `defeat_flag` and `combat_type` in
       `crates/acrux-sim/src/combat/mod.rs`, `Simulation::can_flee` added, and
       `cmd_flee` updated in `combat/movement.rs` to block fleeing `Boss`
-      encounters
-- [ ] `Simulation::finish` updated in `crates/acrux-sim/src/combat/finish.rs` to
-      set `defeat_flag` on victory
-- [ ] `crates/acrux-sim/src/combat/npc_switch.rs` implemented with
+      encounters (completed)
+- [x] `Simulation::finish` updated in `crates/acrux-sim/src/combat/finish.rs` to
+      set `defeat_flag` on victory (completed)
+- [x] `crates/acrux-sim/src/combat/npc_switch.rs` implemented with
       `support_spawn_positions`, `should_suppress_npc`, `despawn_npc_entity`,
-      `spawn_combat_monster`, and `process_npc_combat_switches`
-- [ ] `Simulation::step` wired to run `process_npc_combat_switches` in
-      `crates/acrux-sim/src/simulation.rs`
-- [ ] Simulation unit tests covering support-monster spawning, boss no-flee,
+      `spawn_combat_monster`, and `process_npc_combat_switches` (completed)
+- [x] `Simulation::step` wired to run `process_npc_combat_switches` in
+      `crates/acrux-sim/src/simulation.rs` (completed)
+- [x] Simulation unit tests covering support-monster spawning, boss no-flee,
       dialogue handoff, victory `defeat_flag`, and peaceful `suppress_flag`
-      passing
+      passing (completed)
 
 #### 2.6 Success Criteria
 
@@ -367,13 +367,13 @@ the combat HUD:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] NPC spawn guard added to `spawn_party` in
-      `crates/acrux-client/src/party.rs`
-- [ ] `apply_script_notices` preserves spawned actor yaw and cleans
-      `ScreenTargets::npcs` on `ActorDespawned`
-- [ ] Combat HUD action bar updated in `crates/acrux-client/src/combat/hud.rs`
-      to show `"Boss - No Flee"` when `!session.0.can_flee()`
-- [ ] Client integration test verifying reload suppression passes
+- [x] NPC spawn guard added to `spawn_party` in
+      `crates/acrux-client/src/party.rs` (completed)
+- [x] `apply_script_notices` preserves spawned actor yaw and cleans
+      `ScreenTargets::npcs` on `ActorDespawned` (completed)
+- [x] Combat HUD action bar updated in `crates/acrux-client/src/combat/hud.rs`
+      to show `"Boss - No Flee"` when `!session.0.can_flee()` (completed)
+- [x] Client integration test verifying reload suppression passes (completed)
 
 #### 3.6 Success Criteria
 
@@ -507,19 +507,20 @@ plan):
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `COMBAT_EVENT_TYPE`, `MONSTERS`, `NPC_COMBAT_SWITCH` (with
+- [x] `COMBAT_EVENT_TYPE`, `MONSTERS`, `NPC_COMBAT_SWITCH` (with
       `support_monsters`), `combat_switch`, and `suppress_flag` added to
-      `NPC_RECORD` in `crates/acrux-sdk/src/editor/schema/story.rs`
-- [ ] Combat-switch and support-monster validation rules added to
+      `NPC_RECORD` in `crates/acrux-sdk/src/editor/schema/story.rs` (completed)
+- [x] Combat-switch and support-monster validation rules added to
       `crates/acrux-sdk/src/validation_error.rs` and `validation_rules.rs`
-- [ ] `dialogue_sets_flag`, `default_combat_switch_for_npc`,
+      (completed)
+- [x] `dialogue_sets_flag`, `default_combat_switch_for_npc`,
       `append_combat_trigger_branch`, and `repair_all_combat_triggers`
-      implemented in `crates/acrux-sdk/src/editor/dialogue_ops.rs`
-- [ ] Combat Trigger & Removal section (with `Support Monsters` editor and Boss
+      implemented in `crates/acrux-sdk/src/editor/dialogue_ops.rs` (completed)
+- [x] Combat Trigger & Removal section (with `Support Monsters` editor and Boss
       no-flee label) added to `crates/acrux-sdk/src/gui/npcs_tab.rs`, plus
       `"Repair Combat Triggers"` button in
-      `crates/acrux-sdk/src/gui/validation_tab.rs`
-- [ ] Table-driven SDK unit and validation tests passing
+      `crates/acrux-sdk/src/gui/validation_tab.rs` (completed)
+- [x] Table-driven SDK unit and validation tests passing (completed)
 
 #### 4.6 Success Criteria
 
@@ -589,16 +590,16 @@ dialogue plan:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `wayfarer_ambusher` monster added to
-      `data/test_campaign/data/monsters.ron`
-- [ ] `wayfarer` NPC updated with `combat_switch` (including `support_monsters`)
-      and `suppress_flag` in `data/test_campaign/data/npcs.ron`
-- [ ] `wayfarer_challenge` updated with combat and peaceful resolution flags in
-      `data/test_campaign/data/dialogues.ron`
-- [ ] End-to-end test covering combat (with support monsters + boss no-flee) and
-      peaceful paths passing
-- [ ] `docs/explanation/implementation.md` updated and passing `markdownlint`
-      and `prettier`
+- [x] `wayfarer_ambusher` monster added to
+      `data/test_campaign/data/monsters.ron` (completed)
+- [x] `wayfarer` NPC updated with `combat_switch` (including `support_monsters`)
+      and `suppress_flag` in `data/test_campaign/data/npcs.ron` (completed)
+- [x] `wayfarer_challenge` updated with combat and peaceful resolution flags in
+      `data/test_campaign/data/dialogues.ron` (completed)
+- [x] End-to-end test covering combat (with support monsters + boss no-flee) and
+      peaceful paths passing (completed)
+- [x] `docs/explanation/implementation.md` updated and passing `markdownlint`
+      and `prettier` (completed)
 
 #### 5.6 Success Criteria
 

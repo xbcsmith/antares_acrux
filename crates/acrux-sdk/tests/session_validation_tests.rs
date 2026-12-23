@@ -32,7 +32,7 @@ fn database() -> ContentDatabase {
 fn without_party_content(db: &mut ContentDatabase) {
     db.rules.companions = Default::default();
     db.rules.banter = Default::default();
-    let stub_wayfarer = r#"[(id: "wayfarer_challenge", speaker: "Wary Wayfarer", root: 1, nodes: { 1: (text: "hi") })]"#;
+    let stub_wayfarer = r#"[(id: "wayfarer_challenge", speaker: "Wary Wayfarer", root: 1, nodes: { 1: (text: "hi", actions: [SetFlag(flag: "wayfarer_combat_triggered", value: true)]) })]"#;
     let stub_tree = match acrux_domain::dialogue::DialogueDatabase::from_ron_str(stub_wayfarer) {
         Ok(dialogues) => dialogues,
         Err(err) => panic!("stub wayfarer tree must parse: {err}"),

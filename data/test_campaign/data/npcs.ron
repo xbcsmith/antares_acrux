@@ -54,5 +54,13 @@
         name: "Wary Wayfarer",
         model_id: Some("npc_elder"),
         dialogue_id: Some("wayfarer_challenge"),
+        combat_switch: Some((
+            trigger_flag: "wayfarer_combat_triggered",
+            monster_id: "wayfarer_ambusher",
+            support_monsters: ["goblin"],
+            defeat_flag: Some("wayfarer_defeated"),
+            combat_type: Boss,
+        )),
+        suppress_flag: Some("wayfarer_pacified"),
     ),
 ]

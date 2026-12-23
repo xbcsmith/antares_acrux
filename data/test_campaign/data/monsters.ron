@@ -28,4 +28,15 @@
         ],
         loot: (gold: (20, 60), gems: (0, 2), experience: 250),
     ),
+    (
+        id: "wayfarer_ambusher", name: "Wary Wayfarer", model_id: "npc_elder", level: 1,
+        max_hp: 20, armor_class: 13,
+        stats: (might: 12, speed: 13, accuracy: 12),
+        attacks: [
+            (name: "Concealed Dagger", damage: (count: 1, sides: 6, bonus: 2), attack_bonus: 4),
+        ],
+        height_m: 1.75, radius_m: 0.35,
+        loot: (gold: (15, 30), items: [(item_id: "iron_longsword", chance_percent: 25)],
+            experience: 100),
+    ),
 ]

@@ -1090,6 +1090,8 @@ fn test_validate_dialogue_graph_and_service_npc_contracts_returns_expected() {
         economy: Default::default(),
         training_fee_base: 0,
         scripts: Default::default(),
+        combat_switch: None,
+        suppress_flag: None,
     };
 
     // 6. Trainer NPC with dialogue containing OpenTraining -> clean
@@ -1129,6 +1131,8 @@ fn test_validate_dialogue_graph_and_service_npc_contracts_returns_expected() {
         economy: Default::default(),
         training_fee_base: 0,
         scripts: Default::default(),
+        combat_switch: None,
+        suppress_flag: None,
     };
 
     type DialogueValidationCase<'a> = (
@@ -1330,4 +1334,184 @@ fn test_validate_party_portraits_and_lore_with_various_inputs_returns_expected()
             .collect();
         assert_eq!(actual, expected, "case '{label}' produced {findings:?}");
     }
+}
+
+#[test]
+fn test_validate_npc_combat_switch_with_various_inputs_returns_expected()
+-> Result<(), Box<dyn std::error::Error>> {
+    use acrux_domain::dialogue::{DialogueDatabase, DialogueTree};
+    use acrux_domain::npc::{
+        CombatEventType, MAX_SUPPORT_MONSTERS, NpcCombatSwitch, NpcDatabase, NpcDefinition,
+    };
+
+    let dir = tempfile::tempdir()?;
+    build_minimal_valid_campaign(dir.path());
+    let base_db = ContentDatabase::load_campaign(dir.path())?;
+    let goblin = ContentId::new("goblin")?;
+    let missing_monster = ContentId::new("missing_monster")?;
+    let npc_id = ContentId::new("test_switch_npc")?;
+    let dlg_id = ContentId::new("test_switch_dlg")?;
+
+    let model_id = base_db
+        .models
+        .iter()
+        .next()
+        .ok_or("minimal campaign has at least one model")?
+        .0
+        .clone();
+    let monsters_db = acrux_domain::combat::monster::MonsterDatabase::from_ron_str(&format!(
+        r#"[(id: "goblin", name: "Goblin", model_id: "{model_id}", level: 1, max_hp: 10, armor_class: 12, attacks: [(name: "Hit", damage: (count: 1, sides: 4, bonus: 0))])]"#
+    ))?;
+
+    let triggered_tree: DialogueTree = ron::from_str(
+        r#"(id: "test_switch_dlg", speaker: "Guard", root: 1, nodes: {
+            1: (text: "Halt!", choices: [(text: "Fight!", actions: [SetFlag(flag: "go_fight", value: true)])])
+        })"#,
+    )?;
+    let untriggered_tree: DialogueTree = ron::from_str(
+        r#"(id: "test_switch_dlg", speaker: "Guard", root: 1, nodes: {
+            1: (text: "Halt!", choices: [(text: "Leave.")])
+        })"#,
+    )?;
+
+    let too_many_supports = vec![goblin.clone(); MAX_SUPPORT_MONSTERS + 1];
+
+    type SwitchValidationCase<'a> = (
+        &'a str,
+        Option<NpcCombatSwitch>,
+        Option<DialogueTree>,
+        Vec<&'a str>,
+    );
+    let cases: [SwitchValidationCase<'_>; 7] = [
+        (
+            "valid_with_support_and_dialogue",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: goblin.clone(),
+                support_monsters: vec![goblin.clone()],
+                defeat_flag: Some("go_defeated".to_string()),
+                combat_type: CombatEventType::Boss,
+            }),
+            Some(triggered_tree.clone()),
+            vec![],
+        ),
+        (
+            "unknown_primary_monster",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: missing_monster.clone(),
+                support_monsters: vec![],
+                defeat_flag: None,
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(triggered_tree.clone()),
+            vec!["unknown_ref"],
+        ),
+        (
+            "unknown_support_monster",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: goblin.clone(),
+                support_monsters: vec![missing_monster],
+                defeat_flag: None,
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(triggered_tree.clone()),
+            vec!["unknown_ref"],
+        ),
+        (
+            "too_many_supports",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: goblin.clone(),
+                support_monsters: too_many_supports,
+                defeat_flag: None,
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(triggered_tree.clone()),
+            vec!["invalid_switch"],
+        ),
+        (
+            "empty_trigger_flag",
+            Some(NpcCombatSwitch {
+                trigger_flag: "   ".to_string(),
+                monster_id: goblin.clone(),
+                support_monsters: vec![],
+                defeat_flag: None,
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(triggered_tree.clone()),
+            vec!["invalid_switch"],
+        ),
+        (
+            "defeat_equals_trigger",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: goblin,
+                support_monsters: vec![],
+                defeat_flag: Some("go_fight".to_string()),
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(triggered_tree),
+            vec!["invalid_switch"],
+        ),
+        (
+            "untriggered_dialogue_warning",
+            Some(NpcCombatSwitch {
+                trigger_flag: "go_fight".to_string(),
+                monster_id: ContentId::new("goblin")?,
+                support_monsters: vec![],
+                defeat_flag: None,
+                combat_type: CombatEventType::Normal,
+            }),
+            Some(untriggered_tree),
+            vec!["untriggered"],
+        ),
+    ];
+
+    for (label, switch, tree, expected) in cases {
+        let mut db = base_db.clone();
+        db.rules.monsters = monsters_db.clone();
+        if let Some(t) = tree {
+            let mut dlgs: Vec<_> = db.rules.dialogues.iter().cloned().collect();
+            dlgs.push(t);
+            db.rules.dialogues = DialogueDatabase::from_ron_str(&ron::to_string(&dlgs)?)?;
+        }
+        let mut npcs: Vec<_> = db.rules.npcs.iter().cloned().collect();
+        npcs.push(NpcDefinition {
+            id: npc_id.clone(),
+            name: "Guard".to_string(),
+            description: String::new(),
+            model_id: None,
+            dialogue_id: Some(dlg_id.clone()),
+            quest_ids: Vec::new(),
+            faction: None,
+            features: Default::default(),
+            stock_template: None,
+            service_catalog: Default::default(),
+            economy: Default::default(),
+            training_fee_base: 0,
+            scripts: Default::default(),
+            combat_switch: switch,
+            suppress_flag: None,
+        });
+        db.rules.npcs = NpcDatabase::from_ron(&ron::to_string(&npcs)?)?;
+
+        let findings = Validator::new(&db).validate_all();
+        let actual: Vec<&'static str> = findings
+            .iter()
+            .filter_map(|f| match f {
+                CampaignValidationError::InvalidNpcCombatSwitch { .. } => Some("invalid_switch"),
+                CampaignValidationError::UntriggeredNpcCombatSwitch { .. } => Some("untriggered"),
+                CampaignValidationError::UnknownRulesReference {
+                    field,
+                    target_kind: "monster",
+                    ..
+                } if field.starts_with("combat_switch.") => Some("unknown_ref"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actual, expected, "case '{label}' produced {findings:?}");
+    }
+    Ok(())
 }

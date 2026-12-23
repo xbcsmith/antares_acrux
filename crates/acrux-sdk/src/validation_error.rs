@@ -599,6 +599,27 @@ pub enum CampaignValidationError {
         /// Comma-separated labels of missing service actions.
         missing_services: String,
     },
+    /// An NPC's `combat_switch` or `suppress_flag` has an invalid configuration.
+    #[error("NPC '{npc_id}' has invalid combat switch: {reason}")]
+    InvalidNpcCombatSwitch {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Validation failure reason.
+        reason: String,
+    },
+    /// An NPC has both `combat_switch` and `dialogue_id`, but no reachable
+    /// dialogue action sets `trigger_flag` to `true`.
+    #[error(
+        "NPC '{npc_id}' dialogue '{dialogue_id}' does not set combat trigger_flag '{trigger_flag}' to true"
+    )]
+    UntriggeredNpcCombatSwitch {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Linked dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Expected trigger flag key.
+        trigger_flag: String,
+    },
 }
 
 impl CampaignValidationError {
@@ -620,7 +641,8 @@ impl CampaignValidationError {
             | Self::ProceduralColliderMismatch { .. }
             | Self::UnreferencedScript { .. }
             | Self::UnreachableDialogueNode { .. }
-            | Self::MissingNpcServiceAction { .. } => Severity::Warning,
+            | Self::MissingNpcServiceAction { .. }
+            | Self::UntriggeredNpcCombatSwitch { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
@@ -664,7 +686,8 @@ impl CampaignValidationError {
             | Self::MissingDialogueRoot { .. }
             | Self::BrokenDialogueTarget { .. }
             | Self::InvalidCharacterPortrait { .. }
-            | Self::InvalidCharacterLore { .. } => Severity::Error,
+            | Self::InvalidCharacterLore { .. }
+            | Self::InvalidNpcCombatSwitch { .. } => Severity::Error,
         }
     }
 }

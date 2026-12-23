@@ -411,6 +411,16 @@ static FEATURES: Shape = Shape::Struct(&[
     ("trainable_skill_ids", &SKILLS),
 ]);
 static OPT_FACTION: Shape = Shape::Optional(&ID);
+static COMBAT_EVENT_TYPE: Shape = Shape::Choice(&["Normal", "Boss", "Ambush", "Scripted"]);
+static MONSTERS: Shape = Shape::List(&MONSTER);
+static NPC_COMBAT_SWITCH: Shape = Shape::Struct(&[
+    ("trigger_flag", &TEXT),
+    ("monster_id", &MONSTER),
+    ("support_monsters", &MONSTERS),
+    ("defeat_flag", &OPT_TEXT),
+    ("combat_type", &COMBAT_EVENT_TYPE),
+]);
+static OPT_NPC_COMBAT_SWITCH: Shape = Shape::Optional(&NPC_COMBAT_SWITCH);
 
 /// `NpcDefinition` (`npcs.ron`).
 pub static NPC_RECORD: Shape = Shape::Struct(&[
@@ -427,6 +437,8 @@ pub static NPC_RECORD: Shape = Shape::Struct(&[
     ("economy", &ECONOMY),
     ("training_fee_base", &U32),
     ("scripts", &BINDINGS),
+    ("combat_switch", &OPT_NPC_COMBAT_SWITCH),
+    ("suppress_flag", &OPT_TEXT),
 ]);
 
 static OPT_PRICE: Shape = Shape::Optional(&U32);

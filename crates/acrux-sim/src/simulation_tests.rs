@@ -550,3 +550,101 @@ fn test_recruit_grants_starting_purse_once_not_on_inn_rejoin()
     assert_eq!(sim.party().map(|p| (p.gold, p.gems)), Some((45, 5)));
     Ok(())
 }
+
+#[test]
+fn test_test_campaign_wayfarer_combat_and_peaceful_paths_end_to_end()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::ActorSpawn;
+    use acrux_domain::interaction::ActorKind;
+    use acrux_domain::rules::RulesContent;
+    use acrux_protocol::ScriptNotice;
+    use acrux_protocol::combat::CombatOutcome;
+    use acrux_protocol::dialogue::DialogueCommand;
+
+    let data_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
+    let rules = RulesContent::load_from_dir(&data_dir)?;
+    let party_def = PartyDefinition::load_from_file(&data_dir.join("characters.ron"))?;
+    let wayfarer_id = ContentId::new("wayfarer")?;
+
+    let spawn_wayfarer_sim = || -> Result<(Simulation, EntityUid), Box<dyn std::error::Error>> {
+        let mut sim = Simulation::new(19);
+        sim.set_rules(rules.clone());
+        sim.spawn_party(&party_def, WorldPos::ZERO, 0.0, &FlatGround)?;
+        let pos = WorldPos::from_xyz(0.0, 0.0, 2.0);
+        let uid = sim.register_interactable(SimInteractable {
+            name: "Wary Wayfarer".to_string(),
+            kind: ActorKind::Npc.into(),
+            position: pos,
+            radius_m: 3.0,
+        });
+        sim.register_actor(
+            uid,
+            ActorSpawn {
+                kind: ActorKind::Npc,
+                position: pos,
+                yaw_rad: std::f32::consts::PI,
+                profile: Default::default(),
+                route: Vec::new(),
+                triggers: Vec::new(),
+            },
+        );
+        sim.note_npc_definition(uid, &wayfarer_id);
+        Ok((sim, uid))
+    };
+
+    // 1. Combat path: "Draw your weapon!" -> boss fight with support goblin.
+    let (mut combat_sim, wayfarer_uid) = spawn_wayfarer_sim()?;
+    combat_sim.step(GameCommand::Interact {
+        target_uid: wayfarer_uid,
+    });
+    assert!(combat_sim.dialogue_active());
+
+    let events = combat_sim.step(GameCommand::Dialogue(DialogueCommand::Choose { index: 4 }));
+    assert!(!combat_sim.dialogue_active());
+    assert!(combat_sim.combat_active());
+    assert!(!combat_sim.can_flee());
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameEvent::Script(ScriptNotice::ActorDespawned { uid }) if *uid == wayfarer_uid
+    )));
+    let spawned_defs: Vec<ContentId> = events
+        .iter()
+        .filter_map(|e| match e {
+            GameEvent::Script(ScriptNotice::ActorSpawned { definition_id, .. }) => {
+                Some(definition_id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spawned_defs,
+        vec![
+            ContentId::new("wayfarer_ambusher")?,
+            ContentId::new("goblin")?
+        ]
+    );
+
+    for monster in combat_sim.combat.monsters.values_mut() {
+        monster.hp = 0;
+        monster.dead = true;
+    }
+    let mut out = Vec::new();
+    combat_sim.finish(CombatOutcome::Victory, &mut out);
+    assert!(combat_sim.flags().get("wayfarer_defeated"));
+    assert!(combat_sim.should_suppress_npc(&wayfarer_id));
+
+    // 2. Peaceful path: "[Knight] By my oath, stand aside." -> suppress_flag without combat.
+    let (mut peaceful_sim, wayfarer_uid) = spawn_wayfarer_sim()?;
+    peaceful_sim.step(GameCommand::Interact {
+        target_uid: wayfarer_uid,
+    });
+    assert!(peaceful_sim.dialogue_active());
+    peaceful_sim.step(GameCommand::Dialogue(DialogueCommand::Choose { index: 2 }));
+    assert!(!peaceful_sim.dialogue_active());
+    assert!(!peaceful_sim.combat_active());
+    assert!(peaceful_sim.flags().get("wayfarer_pacified"));
+    assert!(peaceful_sim.actor(wayfarer_uid).is_none());
+    assert!(peaceful_sim.should_suppress_npc(&wayfarer_id));
+    Ok(())
+}

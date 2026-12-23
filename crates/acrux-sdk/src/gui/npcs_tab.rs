@@ -12,11 +12,12 @@ use crate::editor::dialogue_ops::{
     self, NpcServiceKind, ServiceDialogueStatus, required_services, service_action_for,
     service_dialogue_status,
 };
-use crate::editor::document::Table;
+use crate::editor::document::{DocKey, Table, record_id};
 use acrux_domain::dialogue::DialogueTree;
-use acrux_domain::npc::NpcDefinition;
+use acrux_domain::npc::{CombatEventType, MAX_SUPPORT_MONSTERS, NpcCombatSwitch, NpcDefinition};
 use acrux_domain::types::ContentId;
 use egui::Color32;
+use serde_json::Value;
 
 /// Width of the Service Dialogue Inspector panel beside the NPC records.
 const SERVICE_INSPECTOR_WIDTH: f32 = 340.0;
@@ -26,6 +27,8 @@ const SERVICE_INSPECTOR_WIDTH: f32 = 340.0;
 pub struct NpcsState {
     /// When enabled, toggling service roles immediately syncs the NPC's dialogue.
     pub auto_sync: bool,
+    /// Selected monster ID for adding a support monster in the Combat Trigger panel.
+    pending_support_monster: String,
 }
 
 /// Outcome of rendering [`show`] for one frame.
@@ -268,6 +271,222 @@ fn draw_inspector(
         && ui.button("Open in Dialogue Editor").clicked()
     {
         outcome.open_dialogue = Some(dialogue_id.as_str().to_string());
+        ui.ctx().request_repaint();
+    }
+
+    ui.add_space(12.0);
+    draw_combat_trigger_section(ui, project, npc_index, &npc, &dialogues, state, outcome);
+}
+
+fn combat_type_label(combat_type: CombatEventType) -> &'static str {
+    match combat_type {
+        CombatEventType::Normal => "Normal",
+        CombatEventType::Boss => "Boss (No Flee)",
+        CombatEventType::Ambush => "Ambush",
+        CombatEventType::Scripted => "Scripted",
+    }
+}
+
+fn apply_npc_update(
+    project: &mut EditorProject,
+    npc_index: usize,
+    npc: &NpcDefinition,
+    outcome: &mut NpcsOutcome,
+) {
+    match serde_json::to_value(npc) {
+        Ok(val) => {
+            let mut npcs = project.records(Table::Npcs).to_vec();
+            if let Some(slot) = npcs.get_mut(npc_index) {
+                *slot = val;
+                project.apply(
+                    vec![(DocKey::Table(Table::Npcs), Some(Value::Array(npcs)))],
+                    None,
+                );
+            }
+        }
+        Err(err) => outcome.status = Some(err.to_string()),
+    }
+}
+
+fn draw_combat_trigger_section(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    npc_index: usize,
+    npc: &NpcDefinition,
+    dialogues: &[DialogueTree],
+    state: &mut NpcsState,
+    outcome: &mut NpcsOutcome,
+) {
+    ui.heading("Combat Trigger & Removal");
+    ui.separator();
+
+    let monster_ids: Vec<String> = project
+        .records(Table::Monsters)
+        .iter()
+        .filter_map(record_id)
+        .map(str::to_owned)
+        .collect();
+
+    let mut updated = npc.clone();
+    let mut changed = false;
+
+    let mut enabled = updated.combat_switch.is_some();
+    if ui.checkbox(&mut enabled, "Enable combat_switch").changed() {
+        if enabled {
+            if let Some(first_monster) = monster_ids.first() {
+                let default_val =
+                    dialogue_ops::default_combat_switch_for_npc(updated.id.as_str(), first_monster);
+                if let Ok(sw) = serde_json::from_value::<NpcCombatSwitch>(default_val) {
+                    updated.combat_switch = Some(sw);
+                    changed = true;
+                }
+            } else {
+                outcome.status = Some("Add a monster in monsters.ron first.".to_string());
+            }
+        } else {
+            updated.combat_switch = None;
+            changed = true;
+        }
+    }
+
+    if let Some(sw) = &mut updated.combat_switch {
+        ui.horizontal(|ui| {
+            ui.label("Trigger Flag");
+            if ui.text_edit_singleline(&mut sw.trigger_flag).changed() {
+                changed = true;
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Primary Monster");
+            egui::ComboBox::from_id_salt("npc_combat_primary_monster")
+                .selected_text(sw.monster_id.as_str())
+                .show_ui(ui, |ui| {
+                    for mid in &monster_ids {
+                        if ui
+                            .selectable_label(sw.monster_id.as_str() == mid, mid)
+                            .clicked()
+                            && let Ok(cid) = ContentId::new(mid)
+                        {
+                            sw.monster_id = cid;
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Combat Type");
+            egui::ComboBox::from_id_salt("npc_combat_type")
+                .selected_text(combat_type_label(sw.combat_type))
+                .show_ui(ui, |ui| {
+                    for ct in [
+                        CombatEventType::Normal,
+                        CombatEventType::Boss,
+                        CombatEventType::Ambush,
+                        CombatEventType::Scripted,
+                    ] {
+                        if ui
+                            .selectable_label(sw.combat_type == ct, combat_type_label(ct))
+                            .clicked()
+                        {
+                            sw.combat_type = ct;
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        let mut defeat_str = sw.defeat_flag.clone().unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label("Defeat Flag");
+            if ui.text_edit_singleline(&mut defeat_str).changed() {
+                sw.defeat_flag = (!defeat_str.trim().is_empty()).then_some(defeat_str);
+                changed = true;
+            }
+        });
+
+        ui.add_space(4.0);
+        ui.strong(format!(
+            "Support Monsters ({}/{MAX_SUPPORT_MONSTERS})",
+            sw.support_monsters.len()
+        ));
+        let mut remove_idx = None;
+        for (i, support_id) in sw.support_monsters.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}. {}", i + 1, support_id));
+                if ui.small_button("Remove").clicked() {
+                    remove_idx = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove_idx {
+            sw.support_monsters.remove(i);
+            changed = true;
+        }
+        if sw.support_monsters.len() < MAX_SUPPORT_MONSTERS && !monster_ids.is_empty() {
+            if state.pending_support_monster.is_empty()
+                || !monster_ids.contains(&state.pending_support_monster)
+            {
+                state.pending_support_monster = monster_ids[0].clone();
+            }
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("npc_support_monster_picker")
+                    .selected_text(&state.pending_support_monster)
+                    .show_ui(ui, |ui| {
+                        for mid in &monster_ids {
+                            ui.selectable_value(
+                                &mut state.pending_support_monster,
+                                mid.clone(),
+                                mid,
+                            );
+                        }
+                    });
+                if ui.button("+ Add Support").clicked()
+                    && let Ok(cid) = ContentId::new(&state.pending_support_monster)
+                {
+                    sw.support_monsters.push(cid);
+                    changed = true;
+                }
+            });
+        }
+
+        ui.add_space(6.0);
+        let triggers_combat = updated.dialogue_id.as_ref().is_some_and(|dlg_id| {
+            dialogues
+                .iter()
+                .find(|d| &d.id == dlg_id)
+                .is_some_and(|tree| dialogue_ops::dialogue_sets_flag(tree, &sw.trigger_flag, true))
+        });
+        if triggers_combat {
+            ui.colored_label(Color32::from_rgb(80, 200, 120), "Dialogue triggers combat");
+        } else {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "No dialogue choice sets trigger_flag",
+            );
+            if ui.button("Add Combat Branch to Dialogue").clicked() {
+                match dialogue_ops::append_combat_trigger_branch(project, npc_index) {
+                    Ok(msg) => outcome.status = Some(msg),
+                    Err(err) => outcome.status = Some(err.to_string()),
+                }
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    ui.add_space(4.0);
+    let mut suppress_str = updated.suppress_flag.clone().unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.label("Suppress Flag");
+        if ui.text_edit_singleline(&mut suppress_str).changed() {
+            updated.suppress_flag = (!suppress_str.trim().is_empty()).then_some(suppress_str);
+            changed = true;
+        }
+    });
+
+    if changed {
+        apply_npc_update(project, npc_index, &updated, outcome);
         ui.ctx().request_repaint();
     }
 }

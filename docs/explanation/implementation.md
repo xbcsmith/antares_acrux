@@ -1757,8 +1757,8 @@ templates and GPU vertex skinning:
   `DialogueAction` side effects (`StartQuest`, `GiveItem`, `TakeItem`,
   `GiveGold`, `TakeGold`, `SetFlag`, `OpenMerchant`, `OpenTraining`,
   `OpenSkillTraining`, `OpenInn`, `OpenTemple`), and NPC service transitions.
-- **Client HUD (`crates/acrux-client/`)**: Wired `DialogueUi` with clickable
-  and keyboard-selectable choices (`1`-`9`), skill-check DC/scope badges, and
+- **Client HUD (`crates/acrux-client/`)**: Wired `DialogueUi` with clickable and
+  keyboard-selectable choices (`1`-`9`), skill-check DC/scope badges, and
   seamless transitions from dialogue actions into merchant, training, skill
   training, inn, and temple service screens.
 
@@ -1797,11 +1797,11 @@ templates and GPU vertex skinning:
 
 ### Phase 5: SDK NPC Service-Dialogue Inspector and Validation Repair
 
-- **NPCs Tab (`crates/acrux-sdk/src/gui/npcs_tab.rs`, `gui/mod.rs`)**: Added
-  a `340.0` px Service Dialogue Inspector beside `Table::Npcs` displaying
-  detected service roles (`Merchant`, `Trainer`, `Skill Trainer (N skills)`,
-  `Innkeeper`, `Priest`), color-coded `ServiceDialogueStatus` indicators,
-  one-click `"Auto-Create Service Dialogue"`, `"Add Missing Service Choices"`,
+- **NPCs Tab (`crates/acrux-sdk/src/gui/npcs_tab.rs`, `gui/mod.rs`)**: Added a
+  `340.0` px Service Dialogue Inspector beside `Table::Npcs` displaying detected
+  service roles (`Merchant`, `Trainer`, `Skill Trainer (N skills)`, `Innkeeper`,
+  `Priest`), color-coded `ServiceDialogueStatus` indicators, one-click
+  `"Auto-Create Service Dialogue"`, `"Add Missing Service Choices"`,
   `"Clean Up Disabled Service Choices"`, `"Open in Dialogue Editor"` navigation
   to `Table::Dialogues`, and an optional per-session
   `"Auto-create/sync dialogue when toggling service roles"` toggle.
@@ -1815,30 +1815,30 @@ templates and GPU vertex skinning:
 
 ## Character Identity, Portraits, Lore, and 3D Sheet Previews
 
-Full character identity, 2D HUD portraits, external narrative lore, and live
-3D character sheet previews are implemented across `acrux-domain`,
+Full character identity, 2D HUD portraits, external narrative lore, and live 3D
+character sheet previews are implemented across `acrux-domain`,
 `acrux-protocol`, `acrux-sim`, `acrux-sdk`, and `acrux-client`:
 
 ### Phase 1: Domain Character Schema, Lore Model, and Simulation Wiring
 
-- **Identity & Lore (`crates/acrux-domain/src/character.rs`)**: Added
-  `Sex` (`Male`, `Female`, `Other`) with `Sex::label`, `CharacterProfile`
-  (`title`, `archetype`, `core_motivation`, `combat_style`), `LoreError`, and
+- **Identity & Lore (`crates/acrux-domain/src/character.rs`)**: Added `Sex`
+  (`Male`, `Female`, `Other`) with `Sex::label`, `CharacterProfile` (`title`,
+  `archetype`, `core_motivation`, `combat_style`), `LoreError`, and
   `CharacterLore` (`from_ron`, `load_from_file`), plus `sex: Sex` on
   `CharacterSheet`.
-- **Party & Per-Character Purse (`crates/acrux-domain/src/party.rs`)**:
-  Removed top-level `starting_gold` and `starting_gems` from `CharactersFile`
-  and `PartyDefinition`. Added `sex`, `alignment`, `portrait_path`,
-  `description`, `lore_file`, `lore` (`#[serde(skip)]`), `starting_gold`, and
-  `starting_gems` to `PartyMemberDef`, and `sex`, `portrait_path`,
-  `description`, and `lore` to runtime `Character`. `Party::spawn` sums
-  per-character starting gold and gems into the shared party purse;
-  `Party::attach_sheets` copies `sex` and `alignment`; `PartyDefinition::load_lore`
-  resolves `lore_file` entries via `validate_campaign_relative_path`.
+- **Party & Per-Character Purse (`crates/acrux-domain/src/party.rs`)**: Removed
+  top-level `starting_gold` and `starting_gems` from `CharactersFile` and
+  `PartyDefinition`. Added `sex`, `alignment`, `portrait_path`, `description`,
+  `lore_file`, `lore` (`#[serde(skip)]`), `starting_gold`, and `starting_gems`
+  to `PartyMemberDef`, and `sex`, `portrait_path`, `description`, and `lore` to
+  runtime `Character`. `Party::spawn` sums per-character starting gold and gems
+  into the shared party purse; `Party::attach_sheets` copies `sex` and
+  `alignment`; `PartyDefinition::load_lore` resolves `lore_file` entries via
+  `validate_campaign_relative_path`.
 - **Creation, Recruiting, & Alignment Equip Fix**: Extended `create_character`
   (`crates/acrux-domain/src/point_buy.rs`), `BuildCommand::CreateCharacter`
-  (`crates/acrux-protocol/src/build.rs`), and `acrux-sim/src/builds.rs`.
-  Updated `acrux-sim/src/recruiting.rs` so recruits grant their
+  (`crates/acrux-protocol/src/build.rs`), and `acrux-sim/src/builds.rs`. Updated
+  `acrux-sim/src/recruiting.rs` so recruits grant their
   `starting_gold`/`starting_gems` once on first recruitment (never on inn
   rejoin). Fixed hardcoded `Alignment::Neutral` / `Alignment::default()` in
   `acrux-sim/src/economy/items.rs` and `acrux-client/src/screens/view_items.rs`
@@ -1868,11 +1868,12 @@ Full character identity, 2D HUD portraits, external narrative lore, and live
   Implemented `scan_campaign_portraits`, `import_portrait_file`, and
   `PortraitPickerState` modal grid window with mtime-cached `image` thumbnails,
   search filter, refresh, external import into `assets/portraits/`, and clear.
-- **Shared 3D Preview & Characters Tab (`crates/acrux-sdk/src/gui/model_preview.rs`,
-  `models_tab.rs`, `characters_tab.rs`, `gui/mod.rs`)**: Extracted shared
-  3D preview loading/rendering into `model_preview.rs`; added three-column
-  `characters_tab.rs` with HUD portrait preview + picker launch, 3D model
-  orbit preview, and inline external Lore editor wired to `Table::Party`.
+- **Shared 3D Preview & Characters Tab
+  (`crates/acrux-sdk/src/gui/model_preview.rs`, `models_tab.rs`,
+  `characters_tab.rs`, `gui/mod.rs`)**: Extracted shared 3D preview
+  loading/rendering into `model_preview.rs`; added three-column
+  `characters_tab.rs` with HUD portrait preview + picker launch, 3D model orbit
+  preview, and inline external Lore editor wired to `Table::Party`.
 
 ### Phase 4: Client HUD Portraits, Creation Wizard, and Sheet Bio Panel
 
@@ -1890,10 +1891,48 @@ Full character identity, 2D HUD portraits, external narrative lore, and live
 ### Phase 5: Live 3D Game-Model Full Portrait on the Client Character Sheet
 
 - **Portrait Studio (`crates/acrux-client/src/screens/portrait_studio.rs`,
-  `egui_system.rs`, `draw_inventory.rs`, `state.rs`, `screens/mod.rs`)**:
-  Added offscreen `RenderLayers::layer(31)` camera (`384x512` `Bgra8UnormSrgb`
-  render target, active only while `Screen::Inventory` is open), lighting,
+  `egui_system.rs`, `draw_inventory.rs`, `state.rs`, `screens/mod.rs`)**: Added
+  offscreen `RenderLayers::layer(31)` camera (`384x512` `Bgra8UnormSrgb` render
+  target, active only while `Screen::Inventory` is open), lighting,
   equipment-synced 3D mannequin via `attach_actor_visual`, and layer
-  propagation; upgraded `draw_inventory.rs` to a 3-column Character Sheet
-  layout (`920x540`) with drag-to-rotate `ScreenAction::RotatePortrait` and
-  headless fallback.
+  propagation; upgraded `draw_inventory.rs` to a 3-column Character Sheet layout
+  (`920x540`) with drag-to-rotate `ScreenAction::RotatePortrait` and headless
+  fallback.
+
+---
+
+## NPC Combat Trigger and Peaceful Removal System
+
+Implemented flag-triggered NPC-to-combat transformation, support-monster
+flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
+
+- **Domain Model (`crates/acrux-domain/src/npc.rs`)**: Added
+  `MAX_SUPPORT_MONSTERS`, `CombatEventType` (`Normal`, `Boss`, `Ambush`,
+  `Scripted` with `allows_flee`), `NpcCombatSwitch` (`trigger_flag`,
+  `monster_id`, `support_monsters`, `defeat_flag`, `combat_type`),
+  `NpcDefinition::{combat_switch, suppress_flag}`, and
+  `NpcDefinition::is_suppressed`.
+- **Authoritative Simulation (`crates/acrux-sim/src/combat/npc_switch.rs`,
+  `mod.rs`, `movement.rs`, `finish.rs`, `simulation.rs`)**: Added
+  `Simulation::process_npc_combat_switches` (running after dialogue/script
+  dispatch in `Simulation::step`), navmesh-projected `support_spawn_positions`,
+  `Simulation::can_flee` and boss no-flee rejection in `cmd_flee`, victory-only
+  `defeat_flag` assignment in `Simulation::finish` (advancing `CustomFlag`
+  quests), and `Simulation::should_suppress_npc`.
+- **Client Integration (`crates/acrux-client/src/party.rs`, `combat/hud.rs`)**:
+  Added NPC spawn suppression in `spawn_party` on area entry/reload, yaw
+  preservation and `ScreenTargets::npcs` cleanup in `apply_script_notices`, and
+  `"Boss - No Flee"` action-bar feedback in `combat/hud.rs`.
+- **SDK Schema, Validation & UI (`crates/acrux-sdk/`)**: Exposed
+  `COMBAT_EVENT_TYPE`, `NPC_COMBAT_SWITCH`, `combat_switch`, and `suppress_flag`
+  in `editor/schema/story.rs`; added `InvalidNpcCombatSwitch` and
+  `UntriggeredNpcCombatSwitch` checks in `validation_rules.rs`; added
+  `dialogue_sets_flag`, `default_combat_switch_for_npc`,
+  `append_combat_trigger_branch`, and `repair_all_combat_triggers` in
+  `editor/dialogue_ops.rs`; added the Combat Trigger & Removal inspector panel
+  in `gui/npcs_tab.rs` and `"Repair Combat Triggers"` in
+  `gui/validation_tab.rs`.
+- **Test Campaign Showcase (`data/test_campaign/data/`)**: Added
+  `wayfarer_ambusher` in `monsters.ron` and wired `wayfarer` in `npcs.ron` +
+  `wayfarer_challenge` in `dialogues.ron` with both a `Boss` combat branch (with
+  `goblin` support) and a peaceful `wayfarer_pacified` resolution.

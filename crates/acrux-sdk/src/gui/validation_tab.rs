@@ -98,6 +98,23 @@ pub fn show(
             }
             ui.ctx().request_repaint();
         }
+        let has_combat_trigger_findings = state
+            .findings
+            .as_ref()
+            .is_some_and(|fs| fs.iter().any(|f| f.is_untriggered_npc_combat_switch));
+        if has_combat_trigger_findings && ui.button("Repair Combat Triggers").clicked() {
+            match dialogue_ops::repair_all_combat_triggers(project) {
+                Ok(repaired) => {
+                    status = Some(format!("Repaired {repaired} combat trigger(s)"));
+                    match validate_project(project) {
+                        Ok(findings) => state.findings = Some(findings),
+                        Err(err) => status = Some(err.to_string()),
+                    }
+                }
+                Err(err) => status = Some(err.to_string()),
+            }
+            ui.ctx().request_repaint();
+        }
     });
     let Some(findings) = &state.findings else {
         ui.weak("Validate checks the campaign as it would be after saving.");

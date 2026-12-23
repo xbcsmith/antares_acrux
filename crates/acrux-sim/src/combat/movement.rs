@@ -235,6 +235,9 @@ impl Simulation {
         actor: EntityUid,
         out: &mut Vec<CombatEvent>,
     ) -> Result<(), String> {
+        if !self.can_flee() {
+            return Err("cannot flee from a boss encounter".to_string());
+        }
         let view = self.combatant(actor).ok_or("unknown creature")?;
         self.turn_mut(actor)?
             .spend(ActionCost::Action)

@@ -1089,6 +1089,221 @@ pub fn repair_all_service_dialogues(project: &mut EditorProject) -> Result<usize
     Ok(count)
 }
 
+/// Returns `true` when any reachable node, choice, or skill-check outcome in
+/// `tree` executes `DialogueAction::SetFlag { flag, value: expected }`.
+#[must_use]
+pub fn dialogue_sets_flag(tree: &DialogueTree, flag: &str, expected: bool) -> bool {
+    collect_reachable_actions(tree).into_iter().any(|action| {
+        matches!(
+            action,
+            DialogueAction::SetFlag { flag: ref f, value } if f == flag && value == expected
+        )
+    })
+}
+
+/// Builds a starter [`acrux_domain::npc::NpcCombatSwitch`] JSON [`Value`] for
+/// `npc_id` targeting `monster_id`.
+#[must_use]
+pub fn default_combat_switch_for_npc(npc_id: &str, monster_id: &str) -> Value {
+    serde_json::json!({
+        "trigger_flag": format!("{npc_id}_combat_triggered"),
+        "monster_id": monster_id,
+        "support_monsters": [],
+        "defeat_flag": Some(format!("{npc_id}_defeated")),
+        "combat_type": "Normal",
+    })
+}
+
+/// Appends a combat-triggering choice to the root node of the NPC's dialogue
+/// (creating a starter dialogue and assigning `npc.dialogue_id` if missing) in
+/// a single atomic undo step.
+///
+/// # Errors
+///
+/// Returns [`EditorError`] if `npc_index` is out of range, the NPC has no valid
+/// `combat_switch.trigger_flag`, or any record fails serialization.
+pub fn append_combat_trigger_branch(
+    project: &mut EditorProject,
+    npc_index: usize,
+) -> Result<String, EditorError> {
+    let mut npcs = project.records(Table::Npcs).to_vec();
+    let npc_val = npcs
+        .get(npc_index)
+        .cloned()
+        .ok_or_else(|| EditorError::Missing(format!("NPC record {npc_index}")))?;
+    let mut npc: NpcDefinition =
+        serde_json::from_value(npc_val).map_err(|e| EditorError::Invalid {
+            file: Table::Npcs.file().to_string(),
+            message: e.to_string(),
+        })?;
+
+    let Some(sw) = &npc.combat_switch else {
+        return Err(EditorError::Invalid {
+            file: Table::Npcs.file().to_string(),
+            message: format!("NPC '{}' has no combat_switch configured", npc.id),
+        });
+    };
+    if sw.trigger_flag.trim().is_empty() {
+        return Err(EditorError::Invalid {
+            file: Table::Npcs.file().to_string(),
+            message: format!("NPC '{}' combat_switch has empty trigger_flag", npc.id),
+        });
+    }
+    let trigger_flag = sw.trigger_flag.clone();
+    let combat_choice = DialogueChoice {
+        text: "Prepare to fight!".to_string(),
+        target: None,
+        conditions: Vec::new(),
+        actions: vec![DialogueAction::SetFlag {
+            flag: trigger_flag.clone(),
+            value: true,
+        }],
+        check: None,
+    };
+
+    let mut dialogues = project.records(Table::Dialogues).to_vec();
+    let existing_index = npc.dialogue_id.as_ref().and_then(|id| {
+        dialogues
+            .iter()
+            .position(|rec| record_id(rec) == Some(id.as_str()))
+    });
+
+    if let Some(dlg_index) = existing_index {
+        let mut tree: DialogueTree =
+            serde_json::from_value(dialogues[dlg_index].clone()).map_err(|e| {
+                EditorError::Invalid {
+                    file: Table::Dialogues.file().to_string(),
+                    message: e.to_string(),
+                }
+            })?;
+        if dialogue_sets_flag(&tree, &trigger_flag, true) {
+            return Ok(format!(
+                "Dialogue '{}' for '{}' already triggers combat.",
+                tree.id, npc.name
+            ));
+        }
+        let root_id = tree.root;
+        if let Some(root) = tree.nodes.get_mut(&root_id) {
+            let insert_at = root
+                .choices
+                .iter()
+                .rposition(|c| c.text == "Farewell." && c.target.is_none() && c.actions.is_empty())
+                .unwrap_or(root.choices.len());
+            root.choices.insert(insert_at, combat_choice);
+        }
+        let tree_id = tree.id.clone();
+        dialogues[dlg_index] = serde_json::to_value(&tree).map_err(|e| EditorError::Invalid {
+            file: Table::Dialogues.file().to_string(),
+            message: e.to_string(),
+        })?;
+        project.apply(
+            vec![(
+                DocKey::Table(Table::Dialogues),
+                Some(Value::Array(dialogues)),
+            )],
+            None,
+        );
+        return Ok(format!(
+            "Added combat trigger branch to '{tree_id}' for '{}'.",
+            npc.name
+        ));
+    }
+
+    let taken: Vec<String> = dialogues
+        .iter()
+        .filter_map(record_id)
+        .map(str::to_owned)
+        .collect();
+    let base = format!("{}_dialogue", npc.id.as_str());
+    let new_id = unique_dialogue_id(&base, &taken)?;
+    let mut nodes = BTreeMap::new();
+    nodes.insert(
+        1,
+        plain_node(
+            &format!("{} eyes you warily.", npc.name),
+            vec![combat_choice, farewell_choice()],
+        ),
+    );
+    let tree = DialogueTree {
+        id: new_id.clone(),
+        speaker: npc.name.clone(),
+        root: 1,
+        nodes,
+    };
+    let tree_val = serde_json::to_value(&tree).map_err(|e| EditorError::Invalid {
+        file: Table::Dialogues.file().to_string(),
+        message: e.to_string(),
+    })?;
+    dialogues.push(tree_val);
+
+    npc.dialogue_id = Some(new_id.clone());
+    npcs[npc_index] = serde_json::to_value(&npc).map_err(|e| EditorError::Invalid {
+        file: Table::Npcs.file().to_string(),
+        message: e.to_string(),
+    })?;
+
+    project.apply(
+        vec![
+            (
+                DocKey::Table(Table::Dialogues),
+                Some(Value::Array(dialogues)),
+            ),
+            (DocKey::Table(Table::Npcs), Some(Value::Array(npcs))),
+        ],
+        None,
+    );
+
+    Ok(format!(
+        "Created combat dialogue '{new_id}' for '{}'.",
+        npc.name
+    ))
+}
+
+/// Repairs every NPC with a valid `combat_switch` whose dialogue is missing or
+/// does not set `trigger_flag` to `true`, returning the number of repaired NPCs.
+///
+/// # Errors
+///
+/// Returns [`EditorError`] if any NPC or dialogue record fails
+/// deserialization or repair.
+pub fn repair_all_combat_triggers(project: &mut EditorProject) -> Result<usize, EditorError> {
+    let dialogues: Vec<DialogueTree> = project
+        .records(Table::Dialogues)
+        .iter()
+        .filter_map(|v| serde_json::from_value::<DialogueTree>(v.clone()).ok())
+        .collect();
+
+    let mut indices_to_repair = Vec::new();
+    for (idx, npc_val) in project.records(Table::Npcs).iter().enumerate() {
+        let npc: NpcDefinition =
+            serde_json::from_value(npc_val.clone()).map_err(|e| EditorError::Invalid {
+                file: Table::Npcs.file().to_string(),
+                message: e.to_string(),
+            })?;
+        let Some(sw) = &npc.combat_switch else {
+            continue;
+        };
+        if sw.trigger_flag.trim().is_empty() {
+            continue;
+        }
+        let has_trigger = npc.dialogue_id.as_ref().is_some_and(|dlg_id| {
+            dialogues
+                .iter()
+                .find(|d| &d.id == dlg_id)
+                .is_some_and(|tree| dialogue_sets_flag(tree, &sw.trigger_flag, true))
+        });
+        if !has_trigger {
+            indices_to_repair.push(idx);
+        }
+    }
+
+    let count = indices_to_repair.len();
+    for idx in indices_to_repair {
+        append_combat_trigger_branch(project, idx)?;
+    }
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1118,6 +1333,8 @@ mod tests {
             economy: Default::default(),
             training_fee_base: 0,
             scripts: Default::default(),
+            combat_switch: None,
+            suppress_flag: None,
         })
     }
 
@@ -1474,6 +1691,152 @@ mod tests {
         assert!(!actions.contains(&DialogueAction::OpenTraining(updated_npc.id)));
         assert!(tree.nodes[&1].choices.iter().any(|c| c.text == "Farewell."));
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_dialogue_sets_flag_checks_reachable_nodes_choices_and_check_actions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cases = [
+            (
+                "node_action",
+                r#"(id: "t", speaker: "S", root: 1, nodes: {
+                    1: (text: "Hi", actions: [SetFlag(flag: "go", value: true)], choices: [])
+                })"#,
+                true,
+            ),
+            (
+                "choice_action",
+                r#"(id: "t", speaker: "S", root: 1, nodes: {
+                    1: (text: "Hi", choices: [(text: "Fight", actions: [SetFlag(flag: "go", value: true)])])
+                })"#,
+                true,
+            ),
+            (
+                "check_failure_action",
+                r#"(id: "t", speaker: "S", root: 1, nodes: {
+                    1: (text: "Hi", choices: [(
+                        text: "Bluff",
+                        check: Some((
+                            kind: Stat(attribute: Personality),
+                            dc: 12,
+                            scope: ActiveLeader,
+                            failure_actions: [SetFlag(flag: "go", value: true)],
+                        ))
+                    )])
+                })"#,
+                true,
+            ),
+            (
+                "unreachable_node_ignored",
+                r#"(id: "t", speaker: "S", root: 1, nodes: {
+                    1: (text: "Hi", choices: []),
+                    2: (text: "Orphan", actions: [SetFlag(flag: "go", value: true)], choices: [])
+                })"#,
+                false,
+            ),
+            (
+                "false_value_ignored",
+                r#"(id: "t", speaker: "S", root: 1, nodes: {
+                    1: (text: "Hi", actions: [SetFlag(flag: "go", value: false)], choices: [])
+                })"#,
+                false,
+            ),
+        ];
+
+        for (label, ron_str, expected) in cases {
+            let tree: DialogueTree = ron::from_str(ron_str)?;
+            assert_eq!(dialogue_sets_flag(&tree, "go", true), expected, "{label}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_append_combat_trigger_branch_creates_or_updates_dialogue_atomically()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = EditorProject::open(&test_campaign_dir())?;
+
+        let mut npc = make_npc("bridge_guard", "Bridge Guard", NpcFeatures::default())?;
+        npc.combat_switch = Some(acrux_domain::npc::NpcCombatSwitch {
+            trigger_flag: "bridge_guard_combat_triggered".to_string(),
+            monster_id: ContentId::new("goblin")?,
+            support_monsters: Vec::new(),
+            defeat_flag: Some("bridge_guard_defeated".to_string()),
+            combat_type: acrux_domain::npc::CombatEventType::Boss,
+        });
+        let npc_idx = project.add_record_value(Table::Npcs, serde_json::to_value(&npc)?)?;
+        let initial_dlg_count = project.records(Table::Dialogues).len();
+
+        append_combat_trigger_branch(&mut project, npc_idx)?;
+
+        assert_eq!(
+            project.records(Table::Dialogues).len(),
+            initial_dlg_count + 1
+        );
+        let updated_npc: NpcDefinition =
+            serde_json::from_value(project.records(Table::Npcs)[npc_idx].clone())?;
+        let dlg_id = updated_npc
+            .dialogue_id
+            .as_ref()
+            .ok_or("missing dialogue_id")?;
+        let dlg_val = project
+            .records(Table::Dialogues)
+            .iter()
+            .find(|r| record_id(r) == Some(dlg_id.as_str()))
+            .ok_or("missing dialogue")?;
+        let tree: DialogueTree = serde_json::from_value(dlg_val.clone())?;
+        assert!(dialogue_sets_flag(
+            &tree,
+            "bridge_guard_combat_triggered",
+            true
+        ));
+
+        // Single undo reverses both npcs.ron and dialogues.ron.
+        assert!(project.undo());
+        assert_eq!(project.records(Table::Dialogues).len(), initial_dlg_count);
+        let undone_npc: NpcDefinition =
+            serde_json::from_value(project.records(Table::Npcs)[npc_idx].clone())?;
+        assert!(undone_npc.dialogue_id.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn test_repair_all_combat_triggers_fixes_untriggered_npcs_and_clears_warnings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = EditorProject::open(&test_campaign_dir())?;
+
+        // Add a plain dialogue without SetFlag and an NPC pointing to it.
+        let dlg_val = new_dialogue_from_template(
+            DialogueTemplateKind::SimpleGreeting,
+            "untriggered_dlg",
+            "Rogue",
+        )?;
+        project.add_record_value(Table::Dialogues, dlg_val)?;
+        let mut npc = make_npc("rogue_npc", "Rogue", NpcFeatures::default())?;
+        npc.dialogue_id = Some(ContentId::new("untriggered_dlg")?);
+        npc.combat_switch = Some(acrux_domain::npc::NpcCombatSwitch {
+            trigger_flag: "rogue_combat_triggered".to_string(),
+            monster_id: ContentId::new("goblin")?,
+            support_monsters: Vec::new(),
+            defeat_flag: None,
+            combat_type: acrux_domain::npc::CombatEventType::Normal,
+        });
+        project.add_record_value(Table::Npcs, serde_json::to_value(&npc)?)?;
+
+        let before = super::super::validate::validate_project(&project)?;
+        assert!(
+            before.iter().any(|f| f.is_untriggered_npc_combat_switch),
+            "expected untriggered combat switch warning before repair"
+        );
+
+        let repaired = repair_all_combat_triggers(&mut project)?;
+        assert_eq!(repaired, 1);
+
+        let after = super::super::validate::validate_project(&project)?;
+        assert!(
+            !after.iter().any(|f| f.is_untriggered_npc_combat_switch),
+            "expected untriggered warning to clear after repair"
+        );
         Ok(())
     }
 }

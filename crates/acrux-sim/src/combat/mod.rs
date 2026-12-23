@@ -13,6 +13,7 @@ mod combatant;
 mod finish;
 mod maneuvers;
 mod movement;
+mod npc_switch;
 mod spells;
 mod turns;
 
@@ -29,6 +30,7 @@ use acrux_domain::combat::monster::Cooldowns;
 use acrux_domain::combat::movement::SlopeRules;
 use acrux_domain::combat::turn::TurnResources;
 use acrux_domain::conditions::ActiveCondition;
+use acrux_domain::npc::CombatEventType;
 use acrux_domain::types::{ContentId, EntityUid};
 use acrux_protocol::GameEvent;
 use acrux_protocol::combat::{CombatCommand, CombatEvent, InitiativeSlot};
@@ -53,6 +55,8 @@ pub(crate) struct Encounter {
     pub(crate) order: Vec<InitiativeEntry>,
     pub(crate) current: usize,
     pub(crate) participants: BTreeMap<EntityUid, Participant>,
+    pub(crate) defeat_flag: Option<String>,
+    pub(crate) combat_type: CombatEventType,
 }
 
 /// Combat stats of a bound monster actor.
@@ -85,6 +89,26 @@ impl CombatState {
 }
 
 impl Simulation {
+    /// Whether the party is permitted to flee from the active encounter.
+    ///
+    /// Returns `false` when no combat is active or when the active encounter
+    /// is a [`CombatEventType::Boss`] fight.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_sim::Simulation;
+    ///
+    /// assert!(!Simulation::new(1).can_flee());
+    /// ```
+    #[must_use]
+    pub fn can_flee(&self) -> bool {
+        self.combat
+            .encounter
+            .as_ref()
+            .is_some_and(|e| e.combat_type.allows_flee())
+    }
+
     /// Makes an ambient actor fight as the monster `monster_id` from
     /// `monsters.ron`. Returns `false` when the actor or the definition does
     /// not exist.

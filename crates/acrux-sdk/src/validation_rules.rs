@@ -422,6 +422,65 @@ fn validate_economy(db: &ContentDatabase, rules: &RulesContent, out: &mut Findin
                 refs.condition("service_catalog", c);
             }
         }
+        if let Some(sw) = &npc.combat_switch {
+            refs.monster("combat_switch.monster_id", &sw.monster_id);
+            for support_id in &sw.support_monsters {
+                refs.monster("combat_switch.support_monsters", support_id);
+            }
+        }
+        if let Some(flag) = &npc.suppress_flag
+            && flag.trim().is_empty()
+        {
+            out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                npc_id: npc.id.clone(),
+                reason: "suppress_flag must not be empty".to_string(),
+            });
+        }
+        if let Some(sw) = &npc.combat_switch {
+            if sw.support_monsters.len() > acrux_domain::npc::MAX_SUPPORT_MONSTERS {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: format!(
+                        "support_monsters has {} entries (max {})",
+                        sw.support_monsters.len(),
+                        acrux_domain::npc::MAX_SUPPORT_MONSTERS
+                    ),
+                });
+            }
+            if sw.trigger_flag.trim().is_empty() {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "trigger_flag must not be empty".to_string(),
+                });
+            }
+            if sw
+                .defeat_flag
+                .as_deref()
+                .is_some_and(|f| f.trim().is_empty())
+            {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "defeat_flag must not be empty when set".to_string(),
+                });
+            }
+            if sw.defeat_flag.as_deref() == Some(sw.trigger_flag.as_str()) {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "defeat_flag must differ from trigger_flag".to_string(),
+                });
+            }
+            if let Some(dialogue_id) = &npc.dialogue_id
+                && let Some(tree) = rules.dialogues.get(dialogue_id)
+                && !sw.trigger_flag.trim().is_empty()
+                && !dialogue_ops::dialogue_sets_flag(tree, &sw.trigger_flag, true)
+            {
+                out.push(CampaignValidationError::UntriggeredNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    dialogue_id: dialogue_id.clone(),
+                    trigger_flag: sw.trigger_flag.clone(),
+                });
+            }
+        }
         if let Some(dialogue_id) = &npc.dialogue_id
             && let Some(tree) = rules.dialogues.get(dialogue_id)
             && let ServiceDialogueStatus::MissingActions(missing) =

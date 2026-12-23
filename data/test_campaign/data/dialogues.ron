@@ -76,11 +76,21 @@
                         target: Some(2),
                         conditions: [Race("elf")],
                     ),
+                    (
+                        text: "Draw your weapon!",
+                        actions: [SetFlag(flag: "wayfarer_combat_triggered", value: true)],
+                    ),
                     (text: "Never mind."),
                 ],
             ),
-            2: (text: "Very well. The road is yours."),
-            3: (text: "I do not believe you. Move along."),
+            2: (
+                text: "Very well. The road is yours.",
+                actions: [SetFlag(flag: "wayfarer_pacified", value: true)],
+            ),
+            3: (
+                text: "I do not believe you. Move along.",
+                actions: [SetFlag(flag: "wayfarer_combat_triggered", value: true)],
+            ),
         },
     ),
     (

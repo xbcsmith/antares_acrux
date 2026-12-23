@@ -622,6 +622,7 @@ impl Simulation {
         self.stronghold_tick(advancing, world, &mut events);
         self.start_dialogue_from_events(&mut events);
         self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
+        self.process_npc_combat_switches(world, &mut events);
         self.update_quests(advancing, &mut events);
         events
     }

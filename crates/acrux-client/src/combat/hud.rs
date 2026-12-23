@@ -410,8 +410,13 @@ pub(super) fn update_hint(
                 format!("{} {name}", i + 1)
             })
             .collect();
+        let flee_label = if session.0.can_flee() {
+            "B Flee"
+        } else {
+            "Boss - No Flee"
+        };
         format!(
-            "Round {} - {} | Z Dash, X Disengage, Enter End turn, B Flee | {}",
+            "Round {} - {} | Z Dash, X Disengage, Enter End turn, {flee_label} | {}",
             view.round,
             view.name(uid),
             if spells.is_empty() {

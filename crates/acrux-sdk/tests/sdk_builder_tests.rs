@@ -140,6 +140,8 @@ fn test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings() -> Te
         economy: Default::default(),
         training_fee_base: 0,
         scripts: Default::default(),
+        combat_switch: None,
+        suppress_flag: None,
     };
     let trainer = NpcDefinition {
         id: ContentId::new("master_torin")?,
@@ -158,6 +160,8 @@ fn test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings() -> Te
         economy: Default::default(),
         training_fee_base: 0,
         scripts: Default::default(),
+        combat_switch: None,
+        suppress_flag: None,
     };
 
     let mut npcs = project.records(Table::Npcs).to_vec();
