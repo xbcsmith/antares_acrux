@@ -27,19 +27,26 @@ fn database() -> ContentDatabase {
     }
 }
 
-/// Drops companions, banter, and companion dialogues, which reference party
-/// members these tests remove. Keeps the elder tree that scripts and NPCs use.
+/// Drops companions, banter, and companion-referencing dialogues, which
+/// reference party members these tests remove. Keeps all NPC dialogue trees.
 fn without_party_content(db: &mut ContentDatabase) {
     db.rules.companions = Default::default();
     db.rules.banter = Default::default();
-    let elder = r#"[(id: "elder_greeting", speaker: "Elder", root: 1, nodes: { 1: (
-        text: "hi",
-        conditions: [Script(script_id: "elder_checks", function: "has_pulled_lever")],
-        actions: [Script(script_id: "elder_checks", function: "reward")]) })]"#;
-    match acrux_domain::dialogue::DialogueDatabase::from_ron_str(elder) {
-        Ok(dialogues) => db.rules.dialogues = dialogues,
-        Err(err) => panic!("elder tree must parse: {err}"),
+    let stub_wayfarer = r#"[(id: "wayfarer_challenge", speaker: "Wary Wayfarer", root: 1, nodes: { 1: (text: "hi") })]"#;
+    let stub_tree = match acrux_domain::dialogue::DialogueDatabase::from_ron_str(stub_wayfarer) {
+        Ok(dialogues) => dialogues,
+        Err(err) => panic!("stub wayfarer tree must parse: {err}"),
+    };
+    let mut kept = acrux_domain::dialogue::DialogueDatabase::default();
+    for tree in db.rules.dialogues.iter() {
+        if tree.id.as_str() != "seraphine_confession" && tree.id.as_str() != "wayfarer_challenge" {
+            kept.insert(tree.clone());
+        }
     }
+    for tree in stub_tree.iter() {
+        kept.insert(tree.clone());
+    }
+    db.rules.dialogues = kept;
 }
 
 fn id(value: &str) -> ContentId {

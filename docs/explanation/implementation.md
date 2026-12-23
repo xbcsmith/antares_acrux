@@ -1744,3 +1744,71 @@ templates and GPU vertex skinning:
     baked-in humanoid templates plus procedural presets, and the Model Inspector
     allows switching any existing model's baked-in humanoid template or
     procedural kind in place.
+
+---
+
+## Dialogue Runtime, Test Campaign, Validation, and SDK Editor (Phases 1-5)
+
+### Phase 1: Dialogue Runtime and Client Choice Dispatch
+
+- **Sim Dialogue Engine (`crates/acrux-sim/`)**: Added `ChoiceOutcome`,
+  `start_dialogue`, `choose_dialogue_option`, and `DialogueSession` management
+  supporting node/choice conditions, `ChoiceCheck` skill and attribute rolls,
+  `DialogueAction` side effects (`StartQuest`, `GiveItem`, `TakeItem`,
+  `GiveGold`, `TakeGold`, `SetFlag`, `OpenMerchant`, `OpenTraining`,
+  `OpenSkillTraining`, `OpenInn`, `OpenTemple`), and NPC service transitions.
+- **Client HUD (`crates/acrux-client/`)**: Wired `DialogueUi` with clickable
+  and keyboard-selectable choices (`1`-`9`), skill-check DC/scope badges, and
+  seamless transitions from dialogue actions into merchant, training, skill
+  training, inn, and temple service screens.
+
+### Phase 2: Test Campaign Dialogue Authoring and Integration Tests
+
+- **Test Campaign (`data/test_campaign/`)**: Populated `data/dialogues.ron` and
+  linked `data/npcs.ron` (`elder_maren`, `merchant_bram`, `trainer_valen`,
+  `skill_master_lyra`, `innkeeper_rowan`, `priest_seraphina`, and quest NPCs)
+  with reachable service and branching-check conversations.
+- **Headless Verification**: Added integration tests verifying dialogue flows,
+  skill checks, and service transitions against `data/test_campaign`.
+
+### Phase 3: Headless Dialogue Graph Operations and Campaign Validation
+
+- **Dialogue Operations (`crates/acrux-sdk/src/editor/dialogue_ops.rs`)**:
+  Implemented `DialogueTemplateKind` (`SimpleGreeting`, `BranchingCheck`,
+  `QuestGiver`), `new_dialogue_from_template`, node CRUD (`add_node`,
+  `duplicate_node`, `delete_node_and_retarget`), `analyze_dialogue_graph`
+  (reachability, depths, unreachable nodes, broken targets),
+  `service_dialogue_status`, `create_or_repair_service_dialogue`,
+  `remove_service_actions_for_npc`, and `repair_all_service_dialogues`.
+- **Campaign Validation (`crates/acrux-sdk/src/validation_error.rs`,
+  `validation_rules.rs`)**: Added `MissingDialogueRoot`, `BrokenDialogueTarget`,
+  `UnreachableDialogueNode`, and `MissingNpcServiceAction` checks to
+  `Validator`.
+
+### Phase 4: Dedicated SDK Dialogue Editor (`Table::Dialogues`)
+
+- **Three-Column Dialogue Editor (`crates/acrux-sdk/src/gui/dialogues_tab.rs`,
+  `gui/mod.rs`)**: Replaced the generic record form for `Table::Dialogues` with
+  a three-column editor featuring template creation (`New from Template...`),
+  filtered tree list, node graph diagnostics (reachable/unreachable badges,
+  broken target warnings, depth labels), target node pickers, condition/action
+  editors, `DialoguesState::select_by_id`, and an interactive
+  `ConversationPreview` simulator.
+
+### Phase 5: SDK NPC Service-Dialogue Inspector and Validation Repair
+
+- **NPCs Tab (`crates/acrux-sdk/src/gui/npcs_tab.rs`, `gui/mod.rs`)**: Added
+  a `340.0` px Service Dialogue Inspector beside `Table::Npcs` displaying
+  detected service roles (`Merchant`, `Trainer`, `Skill Trainer (N skills)`,
+  `Innkeeper`, `Priest`), color-coded `ServiceDialogueStatus` indicators,
+  one-click `"Auto-Create Service Dialogue"`, `"Add Missing Service Choices"`,
+  `"Clean Up Disabled Service Choices"`, `"Open in Dialogue Editor"` navigation
+  to `Table::Dialogues`, and an optional per-session
+  `"Auto-create/sync dialogue when toggling service roles"` toggle.
+- **Validation Tab (`crates/acrux-sdk/src/gui/validation_tab.rs`,
+  `editor/validate.rs`)**: Added `is_missing_npc_service_action` tracking on
+  `Finding` and a `"Repair Service Dialogues"` bulk action invoking
+  `dialogue_ops::repair_all_service_dialogues` and refreshing validation.
+- **Integration Test (`crates/acrux-sdk/tests/sdk_builder_tests.rs`)**: Added
+  `test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings`
+  verifying the end-to-end validate, repair, save, and re-validate workflow.

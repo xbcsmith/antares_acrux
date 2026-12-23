@@ -10,9 +10,11 @@ mod area_panels;
 mod area_tab;
 mod audio;
 mod dialogs;
+mod dialogues_tab;
 mod form;
 mod highlight;
 mod models_tab;
+mod npcs_tab;
 mod records;
 mod scripts_tab;
 mod validation_tab;
@@ -68,7 +70,9 @@ impl Tab {
 #[derive(Default)]
 struct TabStates {
     records: records::RecordsState,
+    pub dialogues: dialogues_tab::DialoguesState,
     models: models_tab::ModelsState,
+    npcs: npcs_tab::NpcsState,
     scripts: scripts_tab::ScriptsState,
     areas: area_tab::AreaState,
     validation: validation_tab::ValidationState,
@@ -291,6 +295,7 @@ impl SdkApp {
         let coalesce = coalesce.as_deref();
         let states = &mut self.states;
         let mut playtest = None;
+        let mut open_dialogue = None;
         let status = match self.tab {
             Tab::Table(Table::Models) => {
                 let available = ui.available_size();
@@ -332,6 +337,21 @@ impl SdkApp {
                 });
                 status
             }
+            Tab::Table(Table::Dialogues) => {
+                dialogues_tab::show(ui, project, &mut states.dialogues, coalesce)
+            }
+            Tab::Table(Table::Npcs) => {
+                let outcome = npcs_tab::show(
+                    ui,
+                    project,
+                    &mut states.records,
+                    &mut states.npcs,
+                    &mut self.audio,
+                    coalesce,
+                );
+                open_dialogue = outcome.open_dialogue;
+                outcome.status
+            }
             Tab::Table(table) => records::show(
                 ui,
                 project,
@@ -351,6 +371,14 @@ impl SdkApp {
         };
         if let Some(status) = status {
             self.status = status;
+        }
+        if let Some(dialogue_id) = open_dialogue {
+            if states.dialogues.select_by_id(project, &dialogue_id) {
+                self.tab = Tab::Table(Table::Dialogues);
+                ui.ctx().request_repaint();
+            } else {
+                self.status = format!("Dialogue '{dialogue_id}' was not found");
+            }
         }
         if let Some((area, spawn)) = playtest {
             self.playtest(area, spawn);

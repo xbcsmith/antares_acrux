@@ -5,6 +5,7 @@
         features: (is_merchant: true),
         stock_template: Some("smith_stock"),
         economy: (buy_rate: 0.8, sell_rate: 1.2),
+        dialogue_id: Some("smith_oren_dialogue"),
     ),
     (
         id: "innkeeper_mara",
@@ -13,6 +14,7 @@
         service_catalog: (services: [
             (service_id: "room", cost: 10, effect: Rest, description: "A warm bed"),
         ]),
+        dialogue_id: Some("innkeeper_mara_dialogue"),
     ),
     (
         id: "priest_halden",
@@ -24,12 +26,14 @@
             (service_id: "remove_curse", cost: 100, effect: RemoveCurse),
             (service_id: "resurrect", cost: 250, effect: Resurrect),
         ]),
+        dialogue_id: Some("priest_halden_dialogue"),
     ),
     (
         id: "master_ilse",
         name: "Master Ilse",
         features: (is_trainer: true),
         training_fee_base: 100,
+        dialogue_id: Some("master_ilse_dialogue"),
     ),
     (
         id: "elder_maren",
@@ -42,6 +46,13 @@
         id: "crypt_keeper",
         name: "Crypt Keeper",
         model_id: Some("npc_crypt_keeper"),
+        dialogue_id: Some("crypt_keeper_dialogue"),
         quest_ids: ["crypt_secrets"],
+    ),
+    (
+        id: "wayfarer",
+        name: "Wary Wayfarer",
+        model_id: Some("npc_elder"),
+        dialogue_id: Some("wayfarer_challenge"),
     ),
 ]

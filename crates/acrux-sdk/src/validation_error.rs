@@ -537,6 +537,48 @@ pub enum CampaignValidationError {
         /// Unused script identifier.
         script_id: ContentId,
     },
+    /// A dialogue tree's `root` node ID does not exist in its `nodes` map.
+    #[error("Dialogue '{dialogue_id}' root node {root} does not exist in nodes")]
+    MissingDialogueRoot {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Missing root node identifier.
+        root: u16,
+    },
+    /// A dialogue choice or skill check targets a node ID absent from `nodes`.
+    #[error(
+        "Dialogue '{dialogue_id}' node {from_node} ({slot}) references missing target node {target}"
+    )]
+    BrokenDialogueTarget {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Source node containing the broken reference.
+        from_node: u16,
+        /// Missing target node identifier.
+        target: u16,
+        /// Which field held the target (`choice`, `check.on_success`, or `check.on_failure`).
+        slot: &'static str,
+    },
+    /// A dialogue node exists in `nodes` but is unreachable from `root`.
+    #[error("Dialogue '{dialogue_id}' node {node_id} is unreachable from root")]
+    UnreachableDialogueNode {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Unreachable node identifier.
+        node_id: u16,
+    },
+    /// A service NPC's dialogue omits a reachable action for one or more enabled services.
+    #[error(
+        "NPC '{npc_id}' dialogue '{dialogue_id}' is missing reachable service action(s): {missing_services}"
+    )]
+    MissingNpcServiceAction {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Linked dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Comma-separated labels of missing service actions.
+        missing_services: String,
+    },
 }
 
 impl CampaignValidationError {
@@ -556,7 +598,9 @@ impl CampaignValidationError {
             | Self::OverlappingBuildingPads { .. }
             | Self::MissingProceduralCollider { .. }
             | Self::ProceduralColliderMismatch { .. }
-            | Self::UnreferencedScript { .. } => Severity::Warning,
+            | Self::UnreferencedScript { .. }
+            | Self::UnreachableDialogueNode { .. }
+            | Self::MissingNpcServiceAction { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
@@ -596,7 +640,9 @@ impl CampaignValidationError {
             | Self::InvalidEventName { .. }
             | Self::MissingDialogueFunction { .. }
             | Self::DuplicateCompanionCharacter { .. }
-            | Self::InvalidStrongholdPrerequisite { .. } => Severity::Error,
+            | Self::InvalidStrongholdPrerequisite { .. }
+            | Self::MissingDialogueRoot { .. }
+            | Self::BrokenDialogueTarget { .. } => Severity::Error,
         }
     }
 }

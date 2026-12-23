@@ -4,6 +4,7 @@
 //! Cross-reference and tactical-value validation of the rules databases.
 
 use crate::database::ContentDatabase;
+use crate::editor::dialogue_ops::{self, ServiceDialogueStatus, TargetSlot};
 use crate::validation_error::CampaignValidationError;
 use acrux_domain::areas::AreaDefinition;
 use acrux_domain::dialogue::{CheckKind, DialogueAction, DialogueCondition};
@@ -421,6 +422,22 @@ fn validate_economy(db: &ContentDatabase, rules: &RulesContent, out: &mut Findin
                 refs.condition("service_catalog", c);
             }
         }
+        if let Some(dialogue_id) = &npc.dialogue_id
+            && let Some(tree) = rules.dialogues.get(dialogue_id)
+            && let ServiceDialogueStatus::MissingActions(missing) =
+                dialogue_ops::service_dialogue_status(npc, std::slice::from_ref(tree))
+        {
+            let missing_services = missing
+                .iter()
+                .map(|kind| kind.label())
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(CampaignValidationError::MissingNpcServiceAction {
+                npc_id: npc.id.clone(),
+                dialogue_id: dialogue_id.clone(),
+                missing_services,
+            });
+        }
     }
     for template in rules.stock_templates.iter() {
         let mut refs = Refs {
@@ -489,6 +506,33 @@ fn validate_story(db: &ContentDatabase, rules: &RulesContent, out: &mut Findings
         }
     }
     for tree in rules.dialogues.iter() {
+        let report = dialogue_ops::analyze_dialogue_graph(tree);
+        if report.missing_root {
+            out.push(CampaignValidationError::MissingDialogueRoot {
+                dialogue_id: tree.id.clone(),
+                root: tree.root,
+            });
+        }
+        for broken in report.broken_targets {
+            let slot = match broken.slot {
+                TargetSlot::Choice => "choice",
+                TargetSlot::CheckSuccess => "check.on_success",
+                TargetSlot::CheckFailure => "check.on_failure",
+            };
+            out.push(CampaignValidationError::BrokenDialogueTarget {
+                dialogue_id: tree.id.clone(),
+                from_node: broken.from_node,
+                target: broken.missing_target,
+                slot,
+            });
+        }
+        for node_id in report.unreachable {
+            out.push(CampaignValidationError::UnreachableDialogueNode {
+                dialogue_id: tree.id.clone(),
+                node_id,
+            });
+        }
+
         let mut refs = Refs {
             rules,
             db,

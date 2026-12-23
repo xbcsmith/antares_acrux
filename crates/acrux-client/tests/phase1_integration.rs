@@ -143,6 +143,7 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
             "hill_prowler",
             "hill_scout",
             "meadow_goblin",
+            "meadow_wayfarer",
             "vendor_innkeeper",
             "vendor_priest",
             "vendor_smith",

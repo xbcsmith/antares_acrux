@@ -483,6 +483,16 @@
             yaw_deg: 45.0,
             snap_to_terrain: true,
         ),
+        (
+            id: "meadow_wayfarer",
+            definition_id: Some("wayfarer"),
+            name: "Wary Wayfarer",
+            kind: Npc,
+            model_id: "npc_elder",
+            position: ((3.5, 2.5, -2.5)),
+            yaw_deg: -45.0,
+            snap_to_terrain: true,
+        ),
     ],
     interactables: [
         (

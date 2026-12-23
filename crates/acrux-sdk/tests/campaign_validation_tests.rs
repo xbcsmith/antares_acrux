@@ -4,18 +4,25 @@
 //! Integration tests for campaign loading and cross-reference validation.
 
 use acrux_domain::areas::AreaGenerator;
+use acrux_domain::dialogue::{
+    CheckKind, ChoiceCheck, DialogueAction, DialogueChoice, DialogueDatabase, DialogueNode,
+    DialogueTree, SkillCheckScope,
+};
 use acrux_domain::models::{
     AnimationAction, AnimationClips, ColliderSpec, ModelAssetDef, ModelDatabase, ModelSockets,
 };
+use acrux_domain::npc::{NpcDatabase, NpcDefinition, NpcFeatures};
 use acrux_domain::procedural::{
     ProceduralActorSpec, ProceduralBoulderSpec, ProceduralBuildingSpec, ProceduralModelSpec,
     ProceduralShrubSpec, ProceduralTreeSpec,
 };
+use acrux_domain::stats::Attribute;
 use acrux_domain::types::ContentId;
 use acrux_sdk::{
     CampaignValidationError, ContentDatabase, DatabaseError, Severity, Validator,
     build_rigged_avatar_glb, build_static_mesh_glb,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -945,4 +952,275 @@ fn test_validate_models_procedural_and_glb_override_matrix() {
             .iter()
             .any(|r| r.contains("trees.alpha_cutoff"))
     );
+}
+
+#[test]
+fn test_validate_dialogue_graph_and_service_npc_contracts_returns_expected() {
+    let Ok(tmp) = TempDir::new() else {
+        panic!("failed to create temp dir");
+    };
+    build_minimal_valid_campaign(tmp.path());
+
+    let Ok(dlg_id) = ContentId::new("test_dialogue") else {
+        panic!("valid dialogue id");
+    };
+    let Ok(npc_id) = ContentId::new("service_npc") else {
+        panic!("valid npc id");
+    };
+
+    let plain_node =
+        |text: &str, choices: Vec<DialogueChoice>, actions: Vec<DialogueAction>| DialogueNode {
+            text: text.to_string(),
+            speaker: None,
+            conditions: Vec::new(),
+            actions,
+            choices,
+        };
+    let plain_choice =
+        |text: &str, target: Option<u16>, actions: Vec<DialogueAction>| DialogueChoice {
+            text: text.to_string(),
+            target,
+            conditions: Vec::new(),
+            actions,
+            check: None,
+        };
+
+    // 1. Missing root -> Error
+    let mut missing_root_nodes = BTreeMap::new();
+    missing_root_nodes.insert(1, plain_node("Orphaned.", vec![], vec![]));
+    let missing_root_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Elder".to_string(),
+        root: 99,
+        nodes: missing_root_nodes,
+    };
+
+    // 2. Broken choice target -> Error
+    let mut broken_choice_nodes = BTreeMap::new();
+    broken_choice_nodes.insert(
+        1,
+        plain_node(
+            "Hello.",
+            vec![plain_choice("Go to missing.", Some(42), vec![])],
+            vec![],
+        ),
+    );
+    let broken_choice_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Elder".to_string(),
+        root: 1,
+        nodes: broken_choice_nodes,
+    };
+
+    // 3. Broken check failure target -> Error
+    let mut broken_check_nodes = BTreeMap::new();
+    broken_check_nodes.insert(
+        1,
+        plain_node(
+            "State your business.",
+            vec![DialogueChoice {
+                text: "Persuade.".to_string(),
+                target: None,
+                conditions: Vec::new(),
+                actions: vec![],
+                check: Some(ChoiceCheck {
+                    kind: CheckKind::Stat {
+                        attribute: Attribute::Personality,
+                    },
+                    dc: 10,
+                    scope: SkillCheckScope::BestInParty,
+                    on_success: Some(2),
+                    on_failure: Some(77),
+                    success_actions: vec![],
+                    failure_actions: vec![],
+                }),
+            }],
+            vec![],
+        ),
+    );
+    broken_check_nodes.insert(2, plain_node("Pass.", vec![], vec![]));
+    let broken_check_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Guard".to_string(),
+        root: 1,
+        nodes: broken_check_nodes,
+    };
+
+    // 4. Unreachable node -> Warning
+    let mut unreachable_nodes = BTreeMap::new();
+    unreachable_nodes.insert(1, plain_node("Root.", vec![], vec![]));
+    unreachable_nodes.insert(2, plain_node("Unreachable.", vec![], vec![]));
+    let unreachable_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Elder".to_string(),
+        root: 1,
+        nodes: unreachable_nodes,
+    };
+
+    // 5. Merchant NPC with dialogue missing OpenMerchant -> Warning
+    let mut plain_nodes = BTreeMap::new();
+    plain_nodes.insert(
+        1,
+        plain_node(
+            "Welcome.",
+            vec![plain_choice("Farewell.", None, vec![])],
+            vec![],
+        ),
+    );
+    let plain_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Merchant".to_string(),
+        root: 1,
+        nodes: plain_nodes,
+    };
+    let merchant_npc = NpcDefinition {
+        id: npc_id.clone(),
+        name: "Merchant".to_string(),
+        description: String::new(),
+        model_id: None,
+        dialogue_id: Some(dlg_id.clone()),
+        quest_ids: Vec::new(),
+        faction: None,
+        features: NpcFeatures {
+            is_merchant: true,
+            ..NpcFeatures::default()
+        },
+        stock_template: None,
+        service_catalog: Default::default(),
+        economy: Default::default(),
+        training_fee_base: 0,
+        scripts: Default::default(),
+    };
+
+    // 6. Trainer NPC with dialogue containing OpenTraining -> clean
+    let mut trainer_nodes = BTreeMap::new();
+    trainer_nodes.insert(
+        1,
+        plain_node(
+            "Ready to train?",
+            vec![plain_choice(
+                "Train me.",
+                None,
+                vec![DialogueAction::OpenTraining(npc_id.clone())],
+            )],
+            vec![],
+        ),
+    );
+    let trainer_tree = DialogueTree {
+        id: dlg_id.clone(),
+        speaker: "Trainer".to_string(),
+        root: 1,
+        nodes: trainer_nodes,
+    };
+    let trainer_npc = NpcDefinition {
+        id: npc_id,
+        name: "Trainer".to_string(),
+        description: String::new(),
+        model_id: None,
+        dialogue_id: Some(dlg_id),
+        quest_ids: Vec::new(),
+        faction: None,
+        features: NpcFeatures {
+            is_trainer: true,
+            ..NpcFeatures::default()
+        },
+        stock_template: None,
+        service_catalog: Default::default(),
+        economy: Default::default(),
+        training_fee_base: 0,
+        scripts: Default::default(),
+    };
+
+    type DialogueValidationCase<'a> = (
+        &'a str,
+        DialogueTree,
+        Vec<NpcDefinition>,
+        Vec<(&'a str, Severity)>,
+    );
+
+    let cases: Vec<DialogueValidationCase<'_>> = vec![
+        (
+            "missing_root",
+            missing_root_tree,
+            vec![],
+            vec![
+                ("missing_root", Severity::Error),
+                ("unreachable_node", Severity::Warning),
+            ],
+        ),
+        (
+            "broken_choice_target",
+            broken_choice_tree,
+            vec![],
+            vec![("broken_target:choice", Severity::Error)],
+        ),
+        (
+            "broken_check_failure_target",
+            broken_check_tree,
+            vec![],
+            vec![("broken_target:check.on_failure", Severity::Error)],
+        ),
+        (
+            "unreachable_node",
+            unreachable_tree,
+            vec![],
+            vec![("unreachable_node", Severity::Warning)],
+        ),
+        (
+            "merchant_missing_open_merchant",
+            plain_tree,
+            vec![merchant_npc],
+            vec![("missing_npc_service:Merchant", Severity::Warning)],
+        ),
+        (
+            "trainer_with_open_training",
+            trainer_tree,
+            vec![trainer_npc],
+            vec![],
+        ),
+    ];
+
+    let Ok(base_db) = ContentDatabase::load_campaign(tmp.path()) else {
+        panic!("failed to load minimal campaign");
+    };
+
+    for (label, tree, npcs, expected) in cases {
+        let Ok(npc_ron) = ron::to_string(&npcs) else {
+            panic!("failed to serialize npcs for {label}");
+        };
+        let Ok(npc_db) = NpcDatabase::from_ron(&npc_ron) else {
+            panic!("failed to parse npcs for {label}");
+        };
+        let mut db = base_db.clone();
+        db.rules.dialogues = DialogueDatabase::default();
+        db.rules.dialogues.insert(tree);
+        db.rules.npcs = npc_db;
+        let found = Validator::new(&db).validate_rules();
+        let actual: Vec<(String, Severity)> = found
+            .iter()
+            .map(|f| {
+                let tag = match f {
+                    CampaignValidationError::MissingDialogueRoot { .. } => {
+                        "missing_root".to_string()
+                    }
+                    CampaignValidationError::BrokenDialogueTarget { slot, .. } => {
+                        format!("broken_target:{slot}")
+                    }
+                    CampaignValidationError::UnreachableDialogueNode { .. } => {
+                        "unreachable_node".to_string()
+                    }
+                    CampaignValidationError::MissingNpcServiceAction {
+                        missing_services, ..
+                    } => format!("missing_npc_service:{missing_services}"),
+                    other => panic!("unexpected finding for {label}: {other:?}"),
+                };
+                (tag, f.severity())
+            })
+            .collect();
+        let expected_owned: Vec<(String, Severity)> = expected
+            .into_iter()
+            .map(|(t, s)| (t.to_string(), s))
+            .collect();
+        assert_eq!(actual, expected_owned, "case '{label}' produced {found:?}");
+    }
 }

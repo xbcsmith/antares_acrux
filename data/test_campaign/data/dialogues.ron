@@ -102,4 +102,100 @@
             2: (text: "Thank you. That means more than you know."),
         },
     ),
+    (
+        id: "smith_oren_dialogue",
+        speaker: "Oren the Smith",
+        root: 1,
+        nodes: {
+            1: (
+                text: "The forge burns hot today. Need steel, or repairs?",
+                choices: [
+                    (text: "Show me what you have forged.", actions: [OpenMerchant("smith_oren")]),
+                    (text: "Tell me about your craft.", target: Some(2)),
+                    (text: "Farewell."),
+                ],
+            ),
+            2: (
+                text: "Good iron is hard to come by with goblins raiding the road. Bring me coin and I will keep your blades sharp.",
+                choices: [
+                    (text: "Let me see your wares.", actions: [OpenMerchant("smith_oren")]),
+                    (text: "Farewell."),
+                ],
+            ),
+        },
+    ),
+    (
+        id: "innkeeper_mara_dialogue",
+        speaker: "Mara",
+        root: 1,
+        nodes: {
+            1: (
+                text: "Welcome to the hearth. Tired feet or hungry bellies?",
+                choices: [
+                    (text: "We need rooms or lodging.", actions: [OpenInn("innkeeper_mara")]),
+                    (text: "Heard any rumors on the road?", target: Some(2)),
+                    (text: "Farewell."),
+                ],
+            ),
+            2: (
+                text: "Travelers say goblins have been spotted near the hill, and a wary wayfarer watches the east road.",
+                choices: [
+                    (text: "We could use a room after all.", actions: [OpenInn("innkeeper_mara")]),
+                    (text: "Farewell."),
+                ],
+            ),
+        },
+    ),
+    (
+        id: "priest_halden_dialogue",
+        speaker: "Brother Halden",
+        root: 1,
+        nodes: {
+            1: (
+                text: "May the Light steady your steps. Are any among you wounded?",
+                choices: [
+                    (text: "We seek healing and blessings.", actions: [OpenTemple("priest_halden")]),
+                    (text: "Tell me of the shrine's blessings.", target: Some(2)),
+                    (text: "Farewell."),
+                ],
+            ),
+            2: (
+                text: "Our sanctuary mends flesh, purges poison, and lifts dark curses for those who offer a tithe.",
+                choices: [
+                    (text: "Tend to our wounds, then.", actions: [OpenTemple("priest_halden")]),
+                    (text: "Farewell."),
+                ],
+            ),
+        },
+    ),
+    (
+        id: "master_ilse_dialogue",
+        speaker: "Master Ilse",
+        root: 1,
+        nodes: {
+            1: (
+                text: "Discipline separates survivors from corpses. Ready to drill?",
+                choices: [
+                    (text: "Train our party.", actions: [OpenTraining("master_ilse")]),
+                    (text: "Tutor us in spells and craft.", actions: [OpenSkillTraining("master_ilse")]),
+                    (text: "Farewell."),
+                ],
+            ),
+        },
+    ),
+    (
+        id: "crypt_keeper_dialogue",
+        speaker: "Crypt Keeper",
+        root: 1,
+        nodes: {
+            1: (
+                text: "The stones below stir with restless dead. Dare you uncover what lies sealed beneath?",
+                choices: [
+                    (text: "We will investigate the crypt.", target: Some(2), actions: [StartQuest("crypt_secrets")]),
+                    (text: "Not today."),
+                ],
+            ),
+            2: (text: "Then tread carefully. The old seals weaken by the hour."),
+        },
+    ),
 ]

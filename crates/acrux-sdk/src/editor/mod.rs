@@ -9,6 +9,7 @@
 //! `egui`, so they are testable headlessly and usable from tools.
 
 pub mod area;
+pub mod dialogue_ops;
 pub mod document;
 pub mod gltf_info;
 pub mod history;

@@ -4,13 +4,18 @@
 //! The Campaign Builder's headless end-to-end path: create, edit terrain,
 //! script, validate, save, package, install, and load.
 
+use acrux_domain::npc::{NpcDefinition, NpcFeatures};
+use acrux_domain::types::ContentId;
 use acrux_sdk::database::ContentDatabase;
-use acrux_sdk::editor::document::DocKey;
+use acrux_sdk::editor::dialogue_ops::{
+    DialogueTemplateKind, new_dialogue_from_template, repair_all_service_dialogues,
+};
+use acrux_sdk::editor::document::{DocKey, Table};
 use acrux_sdk::editor::validate::validate_project;
 use acrux_sdk::editor::wizard::{Template, create_and_bind};
 use acrux_sdk::editor::{EditorProject, area, preview};
 use acrux_sdk::packager::CampaignPackager;
-use acrux_sdk::{CampaignSpec, init_campaign};
+use acrux_sdk::{CampaignSpec, CampaignValidationError, Validator, init_campaign};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -87,5 +92,131 @@ fn test_new_campaign_edited_in_builder_packages_installs_and_loads() -> TestResu
         std::fs::read_to_string(installed.join("scripts/peddler.rhai"))?,
         std::fs::read_to_string(root.join("scripts/peddler.rhai"))?
     );
+    Ok(())
+}
+
+#[test]
+fn test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("service_repair");
+    let spec = CampaignSpec {
+        id: "service_repair".to_string(),
+        name: "Service Repair".to_string(),
+        author: "Tester".to_string(),
+    };
+    init_campaign(&root, &spec)?;
+
+    let mut project = EditorProject::open(&root)?;
+
+    let merchant_dlg = new_dialogue_from_template(
+        DialogueTemplateKind::SimpleGreeting,
+        "merchant_greet",
+        "Merchant Mara",
+    )?;
+    let trainer_dlg = new_dialogue_from_template(
+        DialogueTemplateKind::SimpleGreeting,
+        "trainer_greet",
+        "Master Torin",
+    )?;
+
+    let mut dialogues = project.records(Table::Dialogues).to_vec();
+    dialogues.push(merchant_dlg);
+    dialogues.push(trainer_dlg);
+
+    let merchant = NpcDefinition {
+        id: ContentId::new("merchant_mara")?,
+        name: "Merchant Mara".to_string(),
+        description: String::new(),
+        model_id: None,
+        dialogue_id: Some(ContentId::new("merchant_greet")?),
+        quest_ids: Vec::new(),
+        faction: None,
+        features: NpcFeatures {
+            is_merchant: true,
+            ..NpcFeatures::default()
+        },
+        stock_template: None,
+        service_catalog: Default::default(),
+        economy: Default::default(),
+        training_fee_base: 0,
+        scripts: Default::default(),
+    };
+    let trainer = NpcDefinition {
+        id: ContentId::new("master_torin")?,
+        name: "Master Torin".to_string(),
+        description: String::new(),
+        model_id: None,
+        dialogue_id: Some(ContentId::new("trainer_greet")?),
+        quest_ids: Vec::new(),
+        faction: None,
+        features: NpcFeatures {
+            is_trainer: true,
+            ..NpcFeatures::default()
+        },
+        stock_template: None,
+        service_catalog: Default::default(),
+        economy: Default::default(),
+        training_fee_base: 0,
+        scripts: Default::default(),
+    };
+
+    let mut npcs = project.records(Table::Npcs).to_vec();
+    npcs.push(serde_json::to_value(&merchant)?);
+    npcs.push(serde_json::to_value(&trainer)?);
+
+    project.apply(
+        vec![
+            (
+                DocKey::Table(Table::Dialogues),
+                Some(serde_json::Value::Array(dialogues)),
+            ),
+            (
+                DocKey::Table(Table::Npcs),
+                Some(serde_json::Value::Array(npcs)),
+            ),
+        ],
+        None,
+    );
+    project.save()?;
+
+    let db_before = ContentDatabase::load_campaign(&root)?;
+    let findings_before = Validator::new(&db_before).validate_all();
+    let service_findings_before: Vec<_> = findings_before
+        .iter()
+        .filter(|f| matches!(f, CampaignValidationError::MissingNpcServiceAction { .. }))
+        .collect();
+    assert_eq!(
+        service_findings_before.len(),
+        2,
+        "expected 2 MissingNpcServiceAction findings before repair, got {findings_before:?}"
+    );
+    assert!(
+        validate_project(&project)?
+            .iter()
+            .any(|f| f.is_missing_npc_service_action),
+        "expected validate_project to flag MissingNpcServiceAction"
+    );
+
+    let repaired = repair_all_service_dialogues(&mut project)?;
+    assert_eq!(repaired, 2);
+    project.save()?;
+
+    let db_after = ContentDatabase::load_campaign(&root)?;
+    let findings_after = Validator::new(&db_after).validate_all();
+    let service_findings_after: Vec<_> = findings_after
+        .iter()
+        .filter(|f| matches!(f, CampaignValidationError::MissingNpcServiceAction { .. }))
+        .collect();
+    assert!(
+        service_findings_after.is_empty(),
+        "expected 0 MissingNpcServiceAction findings after repair, got {service_findings_after:?}"
+    );
+    assert!(
+        !validate_project(&project)?
+            .iter()
+            .any(|f| f.is_missing_npc_service_action),
+        "expected validate_project to report 0 MissingNpcServiceAction findings after repair"
+    );
+
     Ok(())
 }

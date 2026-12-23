@@ -272,6 +272,7 @@ fn test_screens_interaction_with_npc_opens_first_service_screen() {
         .party()
         .expect("party")
         .lead_member_uid();
+    // `priest_halden` has a dialogue, so interacting defers to conversation first.
     app.world_mut()
         .write_message(SimEvent(GameEvent::Interacted {
             actor_uid: actor,
@@ -279,6 +280,16 @@ fn test_screens_interaction_with_npc_opens_first_service_screen() {
             kind: acrux_domain::interaction::InteractableKind::Npc,
             name: "Brother Halden".to_string(),
         }));
+    app.update();
+    assert_eq!(app.world().resource::<ScreenState>().stack.top(), None);
+
+    // Selecting the temple service choice emits `ServiceRequested` and opens the screen.
+    app.world_mut().write_message(SimEvent(GameEvent::Script(
+        acrux_protocol::script::ScriptNotice::ServiceRequested {
+            npc_id: id("priest_halden"),
+            service: acrux_protocol::script::ServiceKind::Temple,
+        },
+    )));
     app.update();
     let state = app.world().resource::<ScreenState>();
     assert_eq!(

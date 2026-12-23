@@ -20,6 +20,7 @@ use acrux_protocol::GameCommand;
 use acrux_protocol::ScriptNotice;
 use acrux_protocol::combat::{CombatCommand, CombatEvent};
 use acrux_protocol::economy::EconomyCommand;
+use acrux_protocol::script::ServiceKind;
 use acrux_protocol::stronghold::StrongholdEvent;
 use acrux_script::ScriptLibrary;
 use std::collections::BTreeMap;
@@ -665,4 +666,53 @@ fn test_apply_dialogue_actions_with_mixed_actions_applies_or_rejects() {
         .filter(|e| matches!(e, GameEvent::CommandRejected { .. }))
         .count();
     assert_eq!(rejections, 1);
+}
+
+#[test]
+fn test_dialogue_service_actions_emit_expected_service_kind() {
+    let mut fx = Fx::new(1, "probe", &[]);
+    let cases = [
+        (
+            "OpenInn",
+            DialogueAction::OpenInn(id("innkeeper_mara")),
+            id("innkeeper_mara"),
+            ServiceKind::Inn,
+        ),
+        (
+            "OpenMerchant",
+            DialogueAction::OpenMerchant(id("smith_oren")),
+            id("smith_oren"),
+            ServiceKind::Merchant,
+        ),
+        (
+            "OpenTemple",
+            DialogueAction::OpenTemple(id("priest_halden")),
+            id("priest_halden"),
+            ServiceKind::Temple,
+        ),
+        (
+            "OpenTraining",
+            DialogueAction::OpenTraining(id("master_ilse")),
+            id("master_ilse"),
+            ServiceKind::Training,
+        ),
+        (
+            "OpenSkillTraining",
+            DialogueAction::OpenSkillTraining(id("master_ilse")),
+            id("master_ilse"),
+            ServiceKind::Training,
+        ),
+    ];
+
+    for (label, action, expected_npc, expected_service) in cases {
+        let events = fx.sim.apply_dialogue_actions(&[action]);
+        assert_eq!(
+            events,
+            vec![GameEvent::Script(ScriptNotice::ServiceRequested {
+                npc_id: expected_npc,
+                service: expected_service,
+            })],
+            "{label}"
+        );
+    }
 }

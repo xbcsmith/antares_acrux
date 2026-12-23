@@ -372,6 +372,8 @@ impl EditorProject {
     ///
     /// For [`Table::Models`], defaults to a baked-in humanoid template model so
     /// new entries are immediately previewable without requiring a `.glb` file.
+    /// For [`Table::Dialogues`], defaults to a [`DialogueTemplateKind::SimpleGreeting`]
+    /// tree with root node `1` so new entries pass validation immediately.
     ///
     /// # Errors
     ///
@@ -380,6 +382,13 @@ impl EditorProject {
         let default_record = if table == Table::Models {
             super::model_templates::new_from_humanoid_template(
                 acrux_domain::procedural::HumanoidTemplate::MaleRegular,
+            )
+            .unwrap_or_else(|_| table.shape().default_value())
+        } else if table == Table::Dialogues {
+            super::dialogue_ops::new_dialogue_from_template(
+                super::dialogue_ops::DialogueTemplateKind::SimpleGreeting,
+                "new_dialogue",
+                "Speaker",
             )
             .unwrap_or_else(|_| table.shape().default_value())
         } else {
