@@ -207,21 +207,21 @@ validates, maps, or decides):
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `Sex`, `CharacterProfile`, and `CharacterLore` types with `///` docs and
-      runnable doctests in `crates/acrux-domain/src/character.rs`
-- [ ] `PartyMemberDef`, `CharactersFile`, `PartyDefinition`, `Character`,
+- [x] `Sex`, `CharacterProfile`, and `CharacterLore` types with `///` docs and
+      runnable doctests in `crates/acrux-domain/src/character.rs` (completed)
+- [x] `PartyMemberDef`, `CharactersFile`, `PartyDefinition`, `Character`,
       `Party::spawn`, `Party::attach_sheets`, and `PartyDefinition::load_lore`
       updated in `crates/acrux-domain/src/party.rs` with per-character
-      `starting_gold` and `starting_gems`
-- [ ] `BuildCommand::CreateCharacter`, `point_buy::create_character`,
-      `acrux-sim/src/builds.rs`, and `acrux-sim/src/recruiting.rs` updated
-- [ ] Hardcoded `Alignment::Neutral` equip-check bug fixed in
+      `starting_gold` and `starting_gems` (completed)
+- [x] `BuildCommand::CreateCharacter`, `point_buy::create_character`,
+      `acrux-sim/src/builds.rs`, and `acrux-sim/src/recruiting.rs` updated (completed)
+- [x] Hardcoded `Alignment::Neutral` equip-check bug fixed in
       `crates/acrux-sim/src/economy/items.rs` and
-      `crates/acrux-client/src/screens/view_items.rs`
-- [ ] `ContentDatabase::load_campaign` resolves character lore in
-      `crates/acrux-sdk/src/database.rs`
-- [ ] Unit tests covering parsing, lore path security, alignment equip
-      restrictions, and per-character / recruit purse accounting passing
+      `crates/acrux-client/src/screens/view_items.rs` (completed)
+- [x] `ContentDatabase::load_campaign` resolves character lore in
+      `crates/acrux-sdk/src/database.rs` (completed)
+- [x] Unit tests covering parsing, lore path security, alignment equip
+      restrictions, and per-character / recruit purse accounting passing (completed)
 
 #### 1.6 Success Criteria
 
@@ -332,15 +332,15 @@ fields and assets:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `MEMBER`, `PARTY`, `CHARACTER_PROFILE`, `CHARACTER_LORE`, and
+- [x] `MEMBER`, `PARTY`, `CHARACTER_PROFILE`, `CHARACTER_LORE`, and
       `Table::Party` updated in `crates/acrux-sdk/src/editor/schema/world.rs`
-      and `crates/acrux-sdk/src/editor/document.rs`
-- [ ] `validate_party` extended to validate `recruits`, `portrait_path`, and
+      and `crates/acrux-sdk/src/editor/document.rs` (completed)
+- [x] `validate_party` extended to validate `recruits`, `portrait_path`, and
       `lore_file` in `crates/acrux-sdk/src/validation_session.rs` and
-      `crates/acrux-sdk/src/validation_error.rs`
-- [ ] `crates/acrux-sdk/templates/characters.ron` and `data/test_campaign/`
-      fixtures updated with per-character currency, portraits, and lore files
-- [ ] Table-driven SDK validation and document round-trip tests passing
+      `crates/acrux-sdk/src/validation_error.rs` (completed)
+- [x] `crates/acrux-sdk/templates/characters.ron` and `data/test_campaign/`
+      fixtures updated with per-character currency, portraits, and lore files (completed)
+- [x] Table-driven SDK validation and document round-trip tests passing (completed)
 
 #### 2.6 Success Criteria
 
@@ -488,21 +488,21 @@ portraits visually, preview the 3D game model, and author lore inline:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `image` crate (png/jpeg/webp only) added behind `acrux-sdk` `gui` feature
-      and verified clean with `cargo audit --deny warnings`
-- [ ] `crates/acrux-sdk/src/gui/portrait_picker.rs` implemented with modal
+- [x] `image` crate (png/jpeg/webp only) added behind `acrux-sdk` `gui` feature
+      and verified clean with `cargo audit --deny warnings` (completed)
+- [x] `crates/acrux-sdk/src/gui/portrait_picker.rs` implemented with modal
       thumbnail grid picker window, search filter, refresh, and external image
-      import into `assets/portraits/`
-- [ ] Shared 3D preview helper extracted to
+      import into `assets/portraits/` (completed)
+- [x] Shared 3D preview helper extracted to
       `crates/acrux-sdk/src/gui/model_preview.rs` and used by both
-      `models_tab.rs` and `characters_tab.rs`
-- [ ] `crates/acrux-sdk/src/gui/characters_tab.rs` implemented with HUD portrait
+      `models_tab.rs` and `characters_tab.rs` (completed)
+- [x] `crates/acrux-sdk/src/gui/characters_tab.rs` implemented with HUD portrait
       preview + picker launch, 3D game-model preview, and inline external Lore
-      editor
-- [ ] `crates/acrux-sdk/src/gui/mod.rs` wired to render `Table::Party` via
-      `characters_tab::show` and save dirty lore buffers
-- [ ] Unit tests for portrait directory scanning, import path resolution, and
-      lore file round-trips passing
+      editor (completed)
+- [x] `crates/acrux-sdk/src/gui/mod.rs` wired to render `Table::Party` via
+      `characters_tab::show` and save dirty lore buffers (completed)
+- [x] Unit tests for portrait directory scanning, import path resolution, and
+      lore file round-trips passing (completed)
 
 #### 3.6 Success Criteria
 
@@ -612,15 +612,15 @@ Expose HUD portrait images, character sex, alignment, description, and lore in
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `crates/acrux-client/src/hud/portraits.rs` renders `ImageNode` portraits
-      with `portrait_color` fallback and legible hotkey overlay
-- [ ] `CreationDraft`, `CreationEdit`, `draw_build.rs`, and `state.rs` support
-      `sex` and `description` during character creation
-- [ ] `SheetSummary`, `view_items.rs`, `draw_inventory.rs`, and `state.rs`
+- [x] `crates/acrux-client/src/hud/portraits.rs` renders `ImageNode` portraits
+      with `portrait_color` fallback and legible hotkey overlay (completed)
+- [x] `CreationDraft`, `CreationEdit`, `draw_build.rs`, and `state.rs` support
+      `sex` and `description` during character creation (completed)
+- [x] `SheetSummary`, `view_items.rs`, `draw_inventory.rs`, and `state.rs`
       display `sex`, `alignment`, `description`, and the `Stats` / `Bio` lore
-      panel
-- [ ] Client unit tests for HUD fallback, creation draft, alignment equip
-      preview, and sheet view-model passing
+      panel (completed)
+- [x] Client unit tests for HUD fallback, creation draft, alignment equip
+      preview, and sheet view-model passing (completed)
 
 #### 4.6 Success Criteria
 
@@ -740,17 +740,17 @@ author and maintain separate 2D full-body portrait illustrations:
 Rule: As each deliverable is completed, update its checkbox from `- [ ]` to
 `- [x]` and append `(completed)`.
 
-- [ ] `crates/acrux-client/src/screens/portrait_studio.rs` implemented with
+- [x] `crates/acrux-client/src/screens/portrait_studio.rs` implemented with
       isolated `RenderLayers::layer(31)` camera, offscreen `Image` target,
-      lighting, equipment-synced 3D mannequin, and layer propagation
-- [ ] `crates/acrux-client/src/screens/egui_system.rs` and
+      lighting, equipment-synced 3D mannequin, and layer propagation (completed)
+- [x] `crates/acrux-client/src/screens/egui_system.rs` and
       `crates/acrux-client/src/screens/draw_inventory.rs` upgraded to 3-column
       Character Sheet layout with interactive 3D full-model portrait and
-      headless fallback
-- [ ] Pure unit tests for mannequin rebuild detection, camera framing, and
-      portrait rotation action passing
-- [ ] `docs/explanation/implementation.md` updated and passing `markdownlint`
-      and `prettier`
+      headless fallback (completed)
+- [x] Pure unit tests for mannequin rebuild detection, camera framing, and
+      portrait rotation action passing (completed)
+- [x] `docs/explanation/implementation.md` updated and passing `markdownlint`
+      and `prettier` (completed)
 
 #### 5.6 Success Criteria
 

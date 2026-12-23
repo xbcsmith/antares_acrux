@@ -7,7 +7,7 @@
 //! so the classic table applies: scores `8..=15`, 27 points, where 8 to 13
 //! cost `score - 8`, 14 costs 7, and 15 costs 9.
 
-use crate::character::CharacterSheet;
+use crate::character::{CharacterSheet, Sex};
 use crate::classes::ClassDefinition;
 use crate::items::types::Alignment;
 use crate::levels::LevelDatabase;
@@ -187,6 +187,7 @@ impl PointBuyRules {
 /// # Examples
 ///
 /// ```
+/// use acrux_domain::character::Sex;
 /// use acrux_domain::classes::ClassDatabase;
 /// use acrux_domain::items::types::Alignment;
 /// use acrux_domain::levels::LevelDatabase;
@@ -201,8 +202,9 @@ impl PointBuyRules {
 /// let race = races.iter().next().ok_or("race")?;
 /// let hero = create_character(ContentId::new("ada")?, "Ada", class, race,
 ///     &Stats::default(), &PointBuyRules::default(), Alignment::default(),
-///     &LevelDatabase::default())?;
+///     Sex::Female, &LevelDatabase::default())?;
 /// assert_eq!(hero.stats.endurance.base, 12);
+/// assert_eq!(hero.sex, Sex::Female);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[allow(clippy::too_many_arguments)] // Identity, build, point-buy rules, and the campaign rules are all inputs.
@@ -214,6 +216,7 @@ pub fn create_character(
     allocation: &Stats,
     rules: &PointBuyRules,
     alignment: Alignment,
+    sex: Sex,
     levels: &LevelDatabase,
 ) -> Result<CharacterSheet, PointBuyError> {
     rules.validate_allocation(allocation)?;
@@ -223,6 +226,7 @@ pub fn create_character(
     }
     let mut sheet = CharacterSheet::create_with(id, name, class, race, stats, levels);
     sheet.alignment = alignment;
+    sheet.sex = sex;
     Ok(sheet)
 }
 
@@ -299,8 +303,10 @@ mod tests {
             &stats([8, 8, 8, 14, 8, 8, 8]),
             &rules,
             Alignment::default(),
+            Sex::Female,
             &LevelDatabase::default(),
         )?;
+        assert_eq!(hero.sex, Sex::Female);
         assert_eq!(
             (hero.stats.endurance.base, hero.stats.endurance.current),
             (16, 16)
@@ -315,6 +321,7 @@ mod tests {
             &stats([15; 7]),
             &rules,
             Alignment::default(),
+            Sex::Male,
             &LevelDatabase::default(),
         );
         assert!(matches!(over, Err(PointBuyError::OverBudget { .. })));

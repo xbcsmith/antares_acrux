@@ -6,9 +6,11 @@
 //! These read domain data and produce plain rows; drawing them is the job of
 //! the `draw_*` modules, so every flag a button depends on is testable here.
 
+use acrux_domain::character::{CharacterLore, Sex};
 use acrux_domain::inventory::{EquipSlot, Inventory};
+use acrux_domain::items::types::Alignment;
 use acrux_domain::items::{
-    Alignment, Item, ItemDatabase, ItemType, Wearer, armor_class_bonus, can_equip, slot_for,
+    Item, ItemDatabase, ItemType, Wearer, armor_class_bonus, can_equip, slot_for,
 };
 use acrux_domain::party::Character;
 use acrux_domain::proficiency::effective_proficiencies;
@@ -107,6 +109,16 @@ pub struct SheetSummary {
     pub name: String,
     /// Class and race, such as `"Human Knight"`.
     pub title: String,
+    /// Biological sex / gender presentation.
+    pub sex: Sex,
+    /// Moral alignment.
+    pub alignment: Alignment,
+    /// Compact one-line character description.
+    pub description: String,
+    /// Explicit campaign-relative HUD portrait image path.
+    pub portrait_path: Option<String>,
+    /// Resolved external character lore, if any.
+    pub lore: Option<CharacterLore>,
     /// Level.
     pub level: u32,
     /// Experience.
@@ -201,7 +213,7 @@ pub fn equip_status(
         item,
         Wearer {
             proficiencies: &proficiencies,
-            alignment: Alignment::default(),
+            alignment: sheet.alignment,
             forbidden_tags: &forbidden_tags,
         },
     )
@@ -284,6 +296,11 @@ pub fn sheet_summary(character: &Character, rules: &RulesContent) -> Option<Shee
     Some(SheetSummary {
         name: character.name.clone(),
         title: format!("{race} {class}"),
+        sex: character.sex,
+        alignment: sheet.alignment,
+        description: character.description.clone(),
+        portrait_path: character.portrait_path.clone(),
+        lore: character.lore.clone(),
         level: sheet.level,
         experience: sheet.experience,
         next_level_xp: rules.levels.xp_for_level(&sheet.class_id, sheet.level + 1),
@@ -358,5 +375,103 @@ mod tests {
         }
         assert_eq!(view.slots.len(), 7);
         assert!(view.summary.is_some());
+    }
+
+    #[test]
+    fn test_inventory_view_populates_identity_alignment_description_and_lore() {
+        let rules = rules();
+        let campaign_root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+        let mut def = crate::screens::test_support::test_party_definition();
+        def.load_lore(&campaign_root)
+            .expect("test campaign lore loads");
+        let mut party =
+            acrux_domain::party::Party::spawn(&def, acrux_domain::types::WorldPos::ZERO, 0.0)
+                .expect("party spawns");
+        party.attach_sheets(&def, &rules).expect("sheets attach");
+
+        let roland = party.lead();
+        let view = inventory_view(roland, &rules).expect("roland has a sheet");
+        let summary = view.summary.expect("roland has a summary");
+        assert_eq!(summary.sex, Sex::Male);
+        assert_eq!(summary.alignment, Alignment::Good);
+        assert!(!summary.description.is_empty());
+        assert_eq!(
+            summary.portrait_path.as_deref(),
+            Some("assets/portraits/roland.png")
+        );
+        let lore = summary.lore.expect("roland has lore");
+        assert!(!lore.backstory.is_empty());
+    }
+
+    #[test]
+    fn test_equip_status_enforces_character_alignment_restrictions() {
+        let rules = rules();
+        let mut party = test_party(&rules);
+        let items = ItemDatabase::from_ron(
+            r#"[
+                (
+                    id: "holy_blade",
+                    name: "Holy Blade",
+                    item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee)),
+                    alignment_restriction: Some(GoodOnly),
+                    base_cost: 100
+                ),
+                (
+                    id: "dark_blade",
+                    name: "Dark Blade",
+                    item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee)),
+                    alignment_restriction: Some(EvilOnly),
+                    base_cost: 100
+                ),
+                (
+                    id: "plain_blade",
+                    name: "Plain Blade",
+                    item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee)),
+                    base_cost: 50
+                )
+            ]"#,
+        )
+        .expect("valid alignment test items");
+
+        let holy = items
+            .get(&ContentId::new("holy_blade").expect("slug"))
+            .expect("holy_blade");
+        let dark = items
+            .get(&ContentId::new("dark_blade").expect("slug"))
+            .expect("dark_blade");
+        let plain = items
+            .get(&ContentId::new("plain_blade").expect("slug"))
+            .expect("plain_blade");
+
+        let lead_uid = party.lead_member_uid();
+        let cases = [
+            (Alignment::Good, true, false, true),
+            (Alignment::Neutral, false, false, true),
+            (Alignment::Evil, false, true, true),
+        ];
+        for (alignment, can_holy, can_dark, can_plain) in cases {
+            let knight = party
+                .members_mut()
+                .iter_mut()
+                .find(|m| m.uid == lead_uid)
+                .expect("lead");
+            knight.sheet.as_mut().expect("sheet").alignment = alignment;
+            assert_eq!(
+                equip_status(holy, knight, &rules).is_ok(),
+                can_holy,
+                "{alignment:?} holy"
+            );
+            assert_eq!(
+                equip_status(dark, knight, &rules).is_ok(),
+                can_dark,
+                "{alignment:?} dark"
+            );
+            assert_eq!(
+                equip_status(plain, knight, &rules).is_ok(),
+                can_plain,
+                "{alignment:?} plain"
+            );
+        }
     }
 }

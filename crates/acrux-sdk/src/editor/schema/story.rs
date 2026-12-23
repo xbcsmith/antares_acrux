@@ -118,7 +118,7 @@ pub static QUEST_RECORD: Shape = Shape::Struct(&[
     ("main_quest", &NO),
 ]);
 
-static ALIGNMENT: Shape = Shape::Choice(&["Good", "Neutral", "Evil"]);
+pub static ALIGNMENT: Shape = Shape::Choice(&["Good", "Neutral", "Evil"]);
 pub(crate) static SCOPE: Shape = Shape::Choice(&[
     "ActiveLeader",
     "BestInParty",

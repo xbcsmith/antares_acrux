@@ -5,52 +5,21 @@
 //! socket and clip mapping, procedural previews, and scale/yaw normalization.
 
 use super::form::{combo, label, slugify};
+use super::model_preview::{ModelPreviewCache, render_model_viewport};
 use super::records::RecordsState;
-use super::viewport::{self, Mark};
 use crate::editor::EditorProject;
 use crate::editor::document::{Table, record_id};
-use crate::editor::gltf_info::{self, ACTIONS, GlbInfo, SOCKETS};
+use crate::editor::gltf_info::{self, ACTIONS, SOCKETS};
 use crate::editor::model_templates;
-use crate::editor::preview::PreviewMesh;
 use crate::editor::view3d::OrbitCamera;
 use acrux_domain::models::AnimationAction;
-use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::procedural::{BodyPlan, HumanoidTemplate, ProceduralModelSpec};
-use acrux_terrain::{
-    ProcLod, build_actor_rig_with_template, build_static_ahmt_mesh, generate_procedural_object,
-    parse_humanoid_template,
-};
-use egui::Color32;
+use acrux_domain::procedural::{HumanoidTemplate, ProceduralModelSpec};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::SystemTime;
-
-/// Height of the reference figure in meters.
-const REFERENCE_HEIGHT_M: f32 = 1.8;
-
-type Inspected = (String, Option<SystemTime>, Result<GlbInfo, String>);
-type ProcCache = (
-    ProceduralModelSpec,
-    u8,
-    AnimationAction,
-    u32,
-    PreviewMesh,
-    usize,
-    usize,
-);
-
-type AhmtCache = (
-    String,
-    Option<SystemTime>,
-    Result<(PreviewMesh, usize, usize), String>,
-);
 
 /// Inspector cache and preview camera.
 pub struct ModelsState {
-    inspected: Option<Inspected>,
-    proc_preview: Option<ProcCache>,
-    ahmt_preview: Option<AhmtCache>,
+    cache: ModelPreviewCache,
     preview_variant: u8,
     preview_action: AnimationAction,
     preview_phase: f32,
@@ -60,9 +29,7 @@ pub struct ModelsState {
 impl Default for ModelsState {
     fn default() -> Self {
         Self {
-            inspected: None,
-            proc_preview: None,
-            ahmt_preview: None,
+            cache: ModelPreviewCache::default(),
             preview_variant: 0,
             preview_action: AnimationAction::Idle,
             preview_phase: 0.0,
@@ -74,116 +41,6 @@ impl Default for ModelsState {
             },
         }
     }
-}
-
-impl ModelsState {
-    /// The parsed file, re-read when its path or modification time changes.
-    fn info(&mut self, root: &Path, glb_path: &str) -> &Result<GlbInfo, String> {
-        let full = validate_campaign_relative_path(root, glb_path).map_err(|e| e.to_string());
-        let modified = full
-            .as_ref()
-            .ok()
-            .and_then(|p| std::fs::metadata(p).ok())
-            .and_then(|m| m.modified().ok());
-        let fresh = matches!(&self.inspected, Some((p, m, _)) if p == glb_path && *m == modified);
-        if !fresh {
-            let result = full.and_then(|p| gltf_info::inspect(&p).map_err(|e| e.to_string()));
-            self.inspected = Some((glb_path.to_string(), modified, result));
-        }
-        &self
-            .inspected
-            .get_or_insert_with(|| (glb_path.to_string(), modified, Err(String::new())))
-            .2
-    }
-}
-
-/// Generates and caches the procedural preview mesh, triangle count, and submesh count.
-fn procedural_preview<'a>(
-    cache: &'a mut Option<ProcCache>,
-    campaign_root: &Path,
-    preview_variant: u8,
-    preview_action: AnimationAction,
-    preview_phase: f32,
-    spec: &ProceduralModelSpec,
-) -> (&'a PreviewMesh, usize, usize) {
-    let max_var = spec.variant_count().saturating_sub(1);
-    let variant = preview_variant.min(max_var);
-    let (action, phase_bits) = if matches!(spec, ProceduralModelSpec::Actor(_)) {
-        (preview_action, preview_phase.to_bits())
-    } else {
-        (AnimationAction::Idle, 0)
-    };
-    let fresh = matches!(
-        cache,
-        Some((cached_spec, cached_var, cached_action, cached_phase, ..))
-            if cached_spec == spec
-                && *cached_var == variant
-                && *cached_action == action
-                && *cached_phase == phase_bits
-    );
-    if !fresh {
-        let (mesh, triangles, submeshes) = match spec {
-            ProceduralModelSpec::Actor(actor) => {
-                let custom_tmpl = match &actor.body_plan {
-                    BodyPlan::Biped(biped) => biped
-                        .template_path
-                        .as_deref()
-                        .filter(|p| !p.trim().is_empty())
-                        .and_then(|rel| validate_campaign_relative_path(campaign_root, rel).ok())
-                        .and_then(|p| std::fs::read(p).ok())
-                        .and_then(|bytes| parse_humanoid_template(&bytes).ok()),
-                    _ => None,
-                };
-                let rig = build_actor_rig_with_template(
-                    actor,
-                    variant,
-                    ProcLod::Lod0,
-                    custom_tmpl.as_ref(),
-                );
-                let mesh =
-                    PreviewMesh::from_actor_rig(&rig, &actor.body_plan, action, preview_phase);
-                let triangles = mesh.triangles.len();
-                let submeshes = rig
-                    .bones
-                    .iter()
-                    .flat_map(|b| &b.mesh.submeshes)
-                    .chain(rig.skinned_mesh.iter().flat_map(|m| &m.submeshes))
-                    .filter(|s| !s.indices.is_empty())
-                    .map(|s| s.surface)
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                (mesh, triangles, submeshes)
-            }
-            other => {
-                let generated = generate_procedural_object(other, variant, ProcLod::Lod0);
-                let triangles = generated.triangle_count();
-                let submeshes = generated.submeshes.len();
-                let mesh = PreviewMesh::from_proc_object(&generated);
-                (mesh, triangles, submeshes)
-            }
-        };
-        *cache = Some((
-            spec.clone(),
-            variant,
-            action,
-            phase_bits,
-            mesh,
-            triangles,
-            submeshes,
-        ));
-    }
-    let (_, _, _, _, mesh, triangles, submeshes) = cache.get_or_insert_with(|| {
-        (
-            spec.clone(),
-            variant,
-            action,
-            phase_bits,
-            PreviewMesh::default(),
-            0,
-            0,
-        )
-    });
-    (mesh, *triangles, *submeshes)
 }
 
 /// Copies a chosen `.glb` into `assets/models/` and returns its relative path.
@@ -450,14 +307,14 @@ pub fn inspector(
         return top_status;
     }
 
-    match state.info(project.root(), &path) {
+    match state.cache.glb_info(project.root(), &path) {
         Ok(info) => {
             let info = info.clone();
             egui::ScrollArea::vertical()
                 .id_salt("model_inspector")
                 .auto_shrink([true, false])
                 .show(ui, |ui| {
-                    preview(ui, &mut state.camera, &info.mesh, &record);
+                    render_model_viewport(ui, &mut state.camera, &info.mesh, &record, 260.0, true);
                     if ui
                         .button("Map sockets and clips automatically")
                         .on_hover_text("Match bone and clip names")
@@ -530,37 +387,13 @@ fn ahmt_inspector(
     record: &Value,
 ) -> Option<String> {
     ui.strong("AHMT Template");
-    let full =
-        validate_campaign_relative_path(project.root(), ahmt_path).map_err(|e| e.to_string());
-    let modified = full
-        .as_ref()
-        .ok()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok());
-    let fresh = matches!(
-        &state.ahmt_preview,
-        Some((p, m, _)) if p == ahmt_path && *m == modified
-    );
-    if !fresh {
-        let loaded = full.and_then(|p| {
-            let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
-            let tmpl = parse_humanoid_template(&bytes).map_err(|e| e.to_string())?;
-            let obj = build_static_ahmt_mesh(&tmpl, REFERENCE_HEIGHT_M, ProcLod::Lod0);
-            let tris = obj.triangle_count();
-            let bones = tmpl.bones.len();
-            Ok((PreviewMesh::from_proc_object(&obj), tris, bones))
-        });
-        state.ahmt_preview = Some((ahmt_path.to_string(), modified, loaded));
-    }
-    if let Some((_, _, result)) = &state.ahmt_preview {
-        match result {
-            Ok((mesh, tris, bones)) => {
-                preview(ui, &mut state.camera, mesh, record);
-                ui.label(format!("{tris} triangles, {bones} bones"));
-            }
-            Err(err) => {
-                ui.colored_label(ui.visuals().error_fg_color, err.as_str());
-            }
+    match state.cache.ahmt_preview(project.root(), ahmt_path) {
+        Ok((mesh, tris, bones)) => {
+            render_model_viewport(ui, &mut state.camera, mesh, record, 260.0, true);
+            ui.label(format!("{tris} triangles, {bones} bones"));
+        }
+        Err(err) => {
+            ui.colored_label(ui.visuals().error_fg_color, err.as_str());
         }
     }
     None
@@ -592,15 +425,14 @@ fn procedural_inspector(
             if let Err(reason) = spec.validate() {
                 ui.colored_label(ui.visuals().error_fg_color, reason);
             } else {
-                let (mesh, triangles, submeshes) = procedural_preview(
-                    &mut state.proc_preview,
+                let (mesh, triangles, submeshes) = state.cache.procedural_preview(
                     project.root(),
                     state.preview_variant,
                     state.preview_action,
                     state.preview_phase,
                     &spec,
                 );
-                preview(ui, &mut state.camera, mesh, &record);
+                render_model_viewport(ui, &mut state.camera, mesh, &record, 260.0, true);
                 if spec.variant_count() > 1 {
                     let max_var = spec.variant_count().saturating_sub(1);
                     let mut variant = state.preview_variant.min(max_var);
@@ -690,42 +522,4 @@ fn mapping(ui: &mut egui::Ui, record: &mut Value, field: &str, slots: &[&str], n
                 });
             }
         });
-}
-
-/// The mesh with the record's normalization beside a 1.8 m reference.
-fn preview(ui: &mut egui::Ui, camera: &mut OrbitCamera, mesh: &PreviewMesh, record: &Value) {
-    let number = |v: &Value, or: f32| v.as_f64().map_or(or, |v| v as f32);
-    let uniform = number(&record["scale"], 1.0);
-    let scale: [f32; 3] = std::array::from_fn(|i| uniform * number(&record["axis_scale"][i], 1.0));
-    let yaw = number(&record["yaw_offset_deg"], 0.0).to_radians();
-    let mut shown = PreviewMesh::default();
-    shown.append(
-        mesh,
-        [0.0, number(&record["y_offset"], 0.0), 0.0],
-        yaw,
-        scale,
-    );
-    let (low, high) = shown.bounds();
-    let reference = PreviewMesh::block([0.25, REFERENCE_HEIGHT_M / 2.0, 0.15], [0.5, 0.55, 0.65]);
-    let beside = (high[0] + 0.8).max(1.0);
-    shown.append(&reference, [beside, 0.0, 0.0], 0.0, [1.0; 3]);
-
-    let width = ui.available_width().max(200.0);
-    let (rect, _) = viewport::allocate(ui, camera, egui::vec2(width, 260.0));
-    let marks = [
-        Mark::Line(viewport::circle([0.0; 3], 1.0), Color32::DARK_GRAY),
-        Mark::Line(vec![[0.0; 3], [0.0, 0.0, 1.5]], Color32::LIGHT_BLUE),
-        Mark::Point(
-            [beside, REFERENCE_HEIGHT_M, 0.0],
-            Color32::GRAY,
-            "1.8 m".into(),
-        ),
-    ];
-    viewport::paint(ui, rect, camera, &[(&shown, 255)], &marks);
-    ui.label(format!(
-        "Size {:.2} x {:.2} x {:.2} m (blue line is +Z forward)",
-        high[0] - low[0],
-        high[1] - low[1],
-        high[2] - low[2]
-    ));
 }

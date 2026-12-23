@@ -485,19 +485,16 @@ mod tests {
 
     #[test]
     fn test_sections_split_tabs_list_record_fields_only() {
-        let cases = [
-            (Table::Party, vec!["characters"]),
-            (
-                Table::Stronghold,
-                vec![
-                    "building_slots",
-                    "specialists",
-                    "missions",
-                    "recipes",
-                    "sieges",
-                ],
-            ),
-        ];
+        let cases = [(
+            Table::Stronghold,
+            vec![
+                "building_slots",
+                "specialists",
+                "missions",
+                "recipes",
+                "sieges",
+            ],
+        )];
         for (table, expected) in cases {
             let names: Vec<_> = sections(table).into_iter().map(|(n, _)| n).collect();
             assert_eq!(names, expected, "{table:?}");

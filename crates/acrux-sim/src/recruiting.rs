@@ -36,14 +36,18 @@ impl Simulation {
         events: &mut Vec<GameEvent>,
     ) -> Result<(), String> {
         let lodged = self.lodgers.iter().position(|l| &l.member.id == id);
-        let member = match lodged {
-            Some(index) => self.lodgers[index].member.clone(),
+        let (member, starting_gold, starting_gems) = match lodged {
+            Some(index) => (self.lodgers[index].member.clone(), 0, 0),
             None => match self.stronghold.benched(id) {
-                Some(member) => member.clone(),
+                Some(member) => (member.clone(), 0, 0),
                 None => self.new_recruit(id)?,
             },
         };
         self.add_traveller(member, events)?;
+        if let Some(party) = self.party.as_mut() {
+            party.gold = party.gold.saturating_add(u64::from(starting_gold));
+            party.gems = party.gems.saturating_add(starting_gems);
+        }
         if let Some(index) = lodged {
             self.lodgers.remove(index);
         }
@@ -61,7 +65,7 @@ impl Simulation {
         {
             return Err(format!("'{id}' is already waiting"));
         }
-        let member = self.new_recruit(id)?;
+        let (member, _, _) = self.new_recruit(id)?;
         self.lodgers.push(Lodger {
             innkeeper_id: innkeeper.clone(),
             member,
@@ -107,8 +111,9 @@ impl Simulation {
         Ok(())
     }
 
-    /// Builds a character from the campaign recruit list.
-    fn new_recruit(&self, id: &ContentId) -> Result<Character, String> {
+    /// Builds a character from the campaign recruit list, returning the
+    /// spawned character and its one-time starting gold and gems.
+    fn new_recruit(&self, id: &ContentId) -> Result<(Character, u32, u32), String> {
         let party = self.party.as_ref().ok_or("there is no party")?;
         if party.members().iter().any(|m| &m.id == id) {
             return Err(format!("'{id}' is already in the party"));
@@ -123,17 +128,15 @@ impl Simulation {
             .find(|m| &m.id == id)
             .ok_or_else(|| format!("'{id}' cannot be recruited"))?;
         let alone = PartyDefinition {
-            starting_gold: 0,
             members: vec![def.clone()],
             recruits: Vec::new(),
-            starting_gems: 0,
         };
         let mut built =
             Party::spawn(&alone, party.lead().position, 0.0).map_err(|e| e.to_string())?;
         built
             .attach_sheets(&alone, &self.rules)
             .map_err(|e| e.to_string())?;
-        Ok(built.lead().clone())
+        Ok((built.lead().clone(), def.starting_gold, def.starting_gems))
     }
 
     fn add_traveller(

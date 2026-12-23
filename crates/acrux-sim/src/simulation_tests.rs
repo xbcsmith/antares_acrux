@@ -13,10 +13,13 @@ use acrux_nav::formation::slot_position;
 
 fn definition(count: usize) -> PartyDefinition {
     let members = (0..count)
-        .map(|i| format!(r#"(id: "m{i}", name: "M{i}", model_id: "hero_knight")"#))
+        .map(|i| {
+            let gold = if i == 0 { 10 } else { 0 };
+            format!(r#"(id: "m{i}", name: "M{i}", model_id: "hero_knight", starting_gold: {gold})"#)
+        })
         .collect::<Vec<_>>()
         .join(",");
-    let Ok(def) = ron::from_str(&format!("(starting_gold: 10, members: [{members}])")) else {
+    let Ok(def) = ron::from_str(&format!("(members: [{members}])")) else {
         panic!("valid party RON");
     };
     def
@@ -273,7 +276,7 @@ fn test_travel_between_areas_costs_the_campaign_travel_minutes()
 fn test_respawn_keeps_gold() {
     let mut sim = sim_with_party(2);
     let mut def = definition(2);
-    def.starting_gold = 999;
+    def.members[0].starting_gold = 999;
     assert!(
         sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
             .is_ok()
@@ -496,4 +499,54 @@ fn test_door_interaction_respects_lock_and_occupied_doorway() {
             .any(|e| matches!(e, GameEvent::DoorStateChanged { .. }));
         assert_eq!(changed, initial.open != open, "{initial:?}");
     }
+}
+
+#[test]
+fn test_recruit_grants_starting_purse_once_not_on_inn_rejoin()
+-> Result<(), Box<dyn std::error::Error>> {
+    let def = PartyDefinition::from_ron(
+        r#"(characters: [
+            (id: "lead", name: "Lead", model_id: "hero_knight", in_party: true, starting_gold: 10, starting_gems: 1),
+            (id: "ally", name: "Ally", model_id: "hero_knight", in_party: false, starting_gold: 35, starting_gems: 4),
+        ])"#,
+    )?;
+    let rules = acrux_domain::rules::RulesContent {
+        npcs: acrux_domain::npc::NpcDatabase::from_ron(
+            r#"[(id: "inn", name: "Inn", features: (is_innkeeper: true))]"#,
+        )?,
+        ..Default::default()
+    };
+    let mut sim = Simulation::new(7);
+    sim.set_rules(rules);
+    sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)?;
+
+    assert_eq!(sim.party().map(|p| (p.gold, p.gems)), Some((10, 1)));
+    let ally_id = ContentId::new("ally")?;
+    let mut events = Vec::new();
+    sim.recruit(&ally_id, &mut events)?;
+    assert_eq!(sim.party().map(|p| (p.gold, p.gems)), Some((45, 5)));
+
+    let ally_uid = sim
+        .party()
+        .ok_or("party")?
+        .members()
+        .iter()
+        .find(|m| m.id == ally_id)
+        .ok_or("ally in party")?
+        .uid;
+    let inn_id = ContentId::new("inn")?;
+    sim.step(GameCommand::Economy(
+        acrux_protocol::economy::EconomyCommand::LeaveAtInn {
+            npc_id: inn_id.clone(),
+            member: ally_uid,
+        },
+    ));
+    sim.step(GameCommand::Economy(
+        acrux_protocol::economy::EconomyCommand::JoinFromInn {
+            npc_id: inn_id,
+            character_id: ally_id,
+        },
+    ));
+    assert_eq!(sim.party().map(|p| (p.gold, p.gems)), Some((45, 5)));
+    Ok(())
 }

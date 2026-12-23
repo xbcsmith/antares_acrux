@@ -220,3 +220,45 @@ fn test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings() -> Te
 
     Ok(())
 }
+
+#[test]
+fn test_party_document_round_trips_new_character_fields() -> Result<(), Box<dyn std::error::Error>>
+{
+    let ron_text = r#"(
+        characters: [
+            (
+                id: "ada",
+                name: "Ada",
+                sex: Female,
+                alignment: Good,
+                model_id: "hero",
+                max_hp: 24,
+                portrait_color: (0.2, 0.4, 0.6),
+                portrait_path: Some("assets/portraits/ada.png"),
+                description: "Shield-maiden of the borderlands.",
+                lore_file: Some("data/lore/ada.ron"),
+                starting_gold: 75,
+                starting_gems: 3,
+                in_party: true,
+            ),
+        ],
+    )"#;
+
+    let value = Table::Party.parse(ron_text)?;
+    let rendered = Table::Party.render(&value)?;
+    let reparsed = Table::Party.parse(&rendered)?;
+    assert_eq!(value, reparsed);
+
+    let first = reparsed
+        .as_array()
+        .and_then(|arr| arr.first())
+        .ok_or("expected first character")?;
+    assert_eq!(first["sex"], "Female");
+    assert_eq!(first["alignment"], "Good");
+    assert_eq!(first["portrait_path"], "assets/portraits/ada.png");
+    assert_eq!(first["description"], "Shield-maiden of the borderlands.");
+    assert_eq!(first["lore_file"], "data/lore/ada.ron");
+    assert_eq!(first["starting_gold"], 75);
+    assert_eq!(first["starting_gems"], 3);
+    Ok(())
+}

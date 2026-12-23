@@ -9,12 +9,15 @@ mod area_marks;
 mod area_panels;
 mod area_tab;
 mod audio;
+mod characters_tab;
 mod dialogs;
 mod dialogues_tab;
 mod form;
 mod highlight;
+mod model_preview;
 mod models_tab;
 mod npcs_tab;
+mod portrait_picker;
 mod records;
 mod scripts_tab;
 mod validation_tab;
@@ -70,6 +73,7 @@ impl Tab {
 #[derive(Default)]
 struct TabStates {
     records: records::RecordsState,
+    characters: characters_tab::CharactersState,
     pub dialogues: dialogues_tab::DialoguesState,
     models: models_tab::ModelsState,
     npcs: npcs_tab::NpcsState,
@@ -131,9 +135,17 @@ impl SdkApp {
         let Some(project) = &mut self.project else {
             return false;
         };
+        let lore_saved = match self.states.characters.flush_dirty_lore(project.root()) {
+            Ok(saved) => saved,
+            Err(err) => {
+                self.status = format!("Save failed: {err}");
+                return false;
+            }
+        };
         match project.save() {
             Ok(written) => {
-                self.status = format!("Saved {} file(s)", written.len());
+                let total = written.len() + usize::from(lore_saved);
+                self.status = format!("Saved {total} file(s)");
                 true
             }
             Err(err) => {
@@ -145,6 +157,7 @@ impl SdkApp {
 
     fn is_dirty(&self) -> bool {
         self.project.as_ref().is_some_and(EditorProject::is_dirty)
+            || self.states.characters.is_lore_dirty()
     }
 
     /// Runs `action` now, or after asking about unsaved changes.
@@ -337,6 +350,13 @@ impl SdkApp {
                 });
                 status
             }
+            Tab::Table(Table::Party) => characters_tab::show(
+                ui,
+                project,
+                &mut states.records,
+                &mut states.characters,
+                coalesce,
+            ),
             Tab::Table(Table::Dialogues) => {
                 dialogues_tab::show(ui, project, &mut states.dialogues, coalesce)
             }

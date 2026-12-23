@@ -252,6 +252,26 @@ pub enum CampaignValidationError {
         /// Validation failure explanation.
         reason: String,
     },
+    /// A party member's `portrait_path` is unsafe, missing, or uses an unsupported image extension.
+    #[error("Party member '{member_id}' has invalid portrait '{path}': {reason}")]
+    InvalidCharacterPortrait {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Configured campaign-relative portrait path.
+        path: String,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A party member's `lore_file` is unsafe, missing, or fails RON parsing.
+    #[error("Party member '{member_id}' has invalid lore file '{path}': {reason}")]
+    InvalidCharacterLore {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Configured campaign-relative lore path.
+        path: String,
+        /// Validation failure explanation.
+        reason: String,
+    },
     /// A party member's model maps no clip for a locomotion action.
     #[error(
         "Party member '{member_id}' model '{model_id}' has no '{action:?}' animation clip mapped"
@@ -642,7 +662,9 @@ impl CampaignValidationError {
             | Self::DuplicateCompanionCharacter { .. }
             | Self::InvalidStrongholdPrerequisite { .. }
             | Self::MissingDialogueRoot { .. }
-            | Self::BrokenDialogueTarget { .. } => Severity::Error,
+            | Self::BrokenDialogueTarget { .. }
+            | Self::InvalidCharacterPortrait { .. }
+            | Self::InvalidCharacterLore { .. } => Severity::Error,
         }
     }
 }

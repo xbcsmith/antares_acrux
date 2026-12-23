@@ -6,10 +6,11 @@
 //! This is the subset of the Phase 0 character model that spatial play needs.
 //! Attributes, classes, and inventory are added by the later domain port.
 
-use crate::character::CharacterSheet;
+use crate::character::{CharacterLore, CharacterSheet, Sex};
 use crate::conditions::ActiveCondition;
 use crate::inventory::{EquipSlot, InventorySlot};
-use crate::items::{ItemDatabase, slot_for};
+use crate::items::{Alignment, ItemDatabase, slot_for};
+use crate::path_security::validate_campaign_relative_path;
 use crate::rules::RulesContent;
 use crate::stats::Stats;
 use crate::types::{ContentId, EntityUid, WorldPos};
@@ -69,18 +70,36 @@ pub struct PartyMemberDef {
     /// ones that do not can be recruited in the world.
     #[serde(default)]
     pub in_party: bool,
+    /// Character sex.
+    #[serde(default)]
+    pub sex: Sex,
+    /// Moral alignment.
+    #[serde(default)]
+    pub alignment: Alignment,
+    /// Explicit campaign-relative HUD portrait image path (e.g. `"assets/portraits/roland.png"`).
+    #[serde(default)]
+    pub portrait_path: Option<String>,
+    /// Compact one-line character description.
+    #[serde(default)]
+    pub description: String,
+    /// Explicit campaign-relative external lore RON file path (e.g. `"data/lore/roland.ron"`).
+    #[serde(default)]
+    pub lore_file: Option<String>,
+    /// Resolved character lore loaded from `lore_file` at campaign load time.
+    #[serde(skip)]
+    pub lore: Option<CharacterLore>,
+    /// Gold this character brings to the party purse on game start or initial recruitment.
+    #[serde(default)]
+    pub starting_gold: u32,
+    /// Gems this character brings to the party purse on game start or initial recruitment.
+    #[serde(default)]
+    pub starting_gems: u32,
 }
 
 /// Every character of a campaign as `data/characters.ron` stores them: one
 /// list, where `in_party` marks the starting party.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CharactersFile {
-    /// Shared party gold.
-    #[serde(default)]
-    pub starting_gold: u64,
-    /// Shared party gems at the start.
-    #[serde(default)]
-    pub starting_gems: u32,
     /// Every character. Those with `in_party` set, in order, are the starting
     /// party and the first is the initial Lead Character.
     pub characters: Vec<PartyMemberDef>,
@@ -108,12 +127,7 @@ impl CharactersFile {
             .characters
             .into_iter()
             .partition(|character| character.in_party);
-        PartyDefinition {
-            starting_gold: self.starting_gold,
-            starting_gems: self.starting_gems,
-            members,
-            recruits,
-        }
+        PartyDefinition { members, recruits }
     }
 
     /// Joins a party definition into one list, starting party first.
@@ -143,11 +157,7 @@ impl CharactersFile {
         };
         let mut characters = flagged(definition.members, true);
         characters.extend(flagged(definition.recruits, false));
-        Self {
-            starting_gold: definition.starting_gold,
-            starting_gems: definition.starting_gems,
-            characters,
-        }
+        Self { characters }
     }
 }
 
@@ -155,12 +165,6 @@ impl CharactersFile {
 /// Built from [`CharactersFile`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartyDefinition {
-    /// Shared party gold.
-    #[serde(default)]
-    pub starting_gold: u64,
-    /// Shared party gems at the start.
-    #[serde(default)]
-    pub starting_gems: u32,
     /// `1..=6` members; the first is the initial Lead Character.
     pub members: Vec<PartyMemberDef>,
     /// Companions who are not travelling yet; dialogue recruits them.
@@ -218,6 +222,16 @@ pub enum PartyError {
     /// Failed to parse the party file.
     #[error("Failed to parse party RON: {0}")]
     Parse(#[from] ron::error::SpannedError),
+    /// Failed to validate or load a member's external lore file.
+    #[error("Failed to load lore '{path}' for character '{member}': {reason}")]
+    Lore {
+        /// Member id.
+        member: ContentId,
+        /// Configured lore file path.
+        path: String,
+        /// Failure reason.
+        reason: String,
+    },
 }
 
 impl PartyDefinition {
@@ -232,7 +246,7 @@ impl PartyDefinition {
     /// ```
     /// use acrux_domain::party::{PartyDefinition, PartyError};
     ///
-    /// let empty = PartyDefinition { starting_gold: 0, starting_gems: 0, members: Vec::new(), recruits: Vec::new() };
+    /// let empty = PartyDefinition { members: Vec::new(), recruits: Vec::new() };
     /// assert!(matches!(empty.validate(), Err(PartyError::InvalidSize(0))));
     /// ```
     pub fn validate(&self) -> Result<(), PartyError> {
@@ -302,6 +316,50 @@ impl PartyDefinition {
                 .map(|older| CharactersFile::from_definition(older).into_definition())
                 .map_err(|_| PartyError::Parse(current)),
         }
+    }
+
+    /// Resolves external [`CharacterLore`] files for every starting member and
+    /// recruit that specifies `lore_file` under `campaign_root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PartyError::Lore`] if any `lore_file` path is unsafe, missing,
+    /// or fails RON parsing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::party::PartyDefinition;
+    /// use std::path::Path;
+    ///
+    /// let mut def: PartyDefinition = ron::from_str(
+    ///     r#"(members: [(id: "a", name: "Ada", model_id: "hero")])"#,
+    /// ).expect("valid RON");
+    /// def.load_lore(Path::new(".")).expect("no lore_file to load");
+    /// assert!(def.members[0].lore.is_none());
+    /// ```
+    pub fn load_lore(&mut self, campaign_root: &Path) -> Result<(), PartyError> {
+        for member in self.members.iter_mut().chain(&mut self.recruits) {
+            let Some(rel_path) = member.lore_file.as_deref() else {
+                member.lore = None;
+                continue;
+            };
+            let resolved =
+                validate_campaign_relative_path(campaign_root, rel_path).map_err(|e| {
+                    PartyError::Lore {
+                        member: member.id.clone(),
+                        path: rel_path.to_string(),
+                        reason: e.to_string(),
+                    }
+                })?;
+            let lore = CharacterLore::load_from_file(&resolved).map_err(|e| PartyError::Lore {
+                member: member.id.clone(),
+                path: rel_path.to_string(),
+                reason: e.to_string(),
+            })?;
+            member.lore = Some(lore);
+        }
+        Ok(())
     }
 }
 
@@ -378,6 +436,18 @@ pub struct Character {
     /// Conditions currently affecting this member.
     #[serde(default)]
     pub conditions: Vec<ActiveCondition>,
+    /// Character sex.
+    #[serde(default)]
+    pub sex: Sex,
+    /// Explicit campaign-relative HUD portrait image path.
+    #[serde(default)]
+    pub portrait_path: Option<String>,
+    /// Compact one-line character description.
+    #[serde(default)]
+    pub description: String,
+    /// Resolved character lore.
+    #[serde(default)]
+    pub lore: Option<CharacterLore>,
 }
 
 /// The active party and which member is currently led by the player.
@@ -476,6 +546,8 @@ impl Party {
                     .unwrap_or_else(|| rules.levels.system.stats.default_stats()),
                 &rules.levels,
             );
+            sheet.sex = def.sex;
+            sheet.alignment = def.alignment;
             for item_id in class.starting_items.iter().chain(&def.starting_items) {
                 // A full backpack only drops the surplus starting kit.
                 if sheet.inventory.add(item_id.clone(), 0).is_err() {
@@ -558,17 +630,28 @@ impl Party {
                 stealth_modifier: def.stealth_modifier,
                 sheet: None,
                 conditions: Vec::new(),
+                sex: def.sex,
+                portrait_path: def.portrait_path.clone(),
+                description: def.description.clone(),
+                lore: def.lore.clone(),
             })
             .collect();
         let lead_member_uid = members
             .first()
             .map(|m| m.uid)
             .ok_or(PartyError::InvalidSize(0))?;
+        let gold = definition.members.iter().fold(0_u64, |acc, m| {
+            acc.saturating_add(u64::from(m.starting_gold))
+        });
+        let gems = definition
+            .members
+            .iter()
+            .fold(0_u32, |acc, m| acc.saturating_add(m.starting_gems));
         Ok(Self {
             members,
             lead_member_uid,
-            gold: definition.starting_gold,
-            gems: definition.starting_gems,
+            gold,
+            gems,
         })
     }
 
@@ -873,13 +956,19 @@ mod tests {
                     starting_items: Vec::new(),
                     known_spells: Vec::new(),
                     in_party: true,
+                    sex: Sex::default(),
+                    alignment: Alignment::default(),
+                    portrait_path: None,
+                    description: String::new(),
+                    lore_file: None,
+                    lore: None,
+                    starting_gold: if i == 0 { 50 } else { 0 },
+                    starting_gems: 0,
                 })
             })
             .collect();
         PartyDefinition {
             recruits: Vec::new(),
-            starting_gems: 0,
-            starting_gold: 50,
             members,
         }
     }
@@ -955,19 +1044,105 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let old = r#"(
-            starting_gold: 7,
-            members: [(id: "a", name: "A", model_id: "m")],
+            members: [(id: "a", name: "A", model_id: "m", starting_gold: 7)],
             recruits: [(id: "b", name: "B", model_id: "m")],
         )"#;
         std::fs::write(dir.path().join("party.ron"), old)?;
         assert!(migrate_party_file(dir.path())?);
         let party = PartyDefinition::load_from_file(&dir.path().join("characters.ron"))?;
-        assert_eq!(party.starting_gold, 7);
+        assert_eq!(party.members[0].starting_gold, 7);
         assert_eq!(party.members[0].id.as_str(), "a");
         assert_eq!(party.recruits[0].id.as_str(), "b");
         assert!(dir.path().join("party.ron.old").is_file());
         assert!(!dir.path().join("party.ron").exists());
         assert!(!migrate_party_file(dir.path())?, "nothing left to convert");
+        Ok(())
+    }
+
+    #[test]
+    fn test_party_spawn_and_attach_sheets_propagates_identity_alignment_and_purse()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign/data");
+        let rules = RulesContent::load_from_dir(&data)?;
+        let def = PartyDefinition::from_ron(
+            r#"(characters: [
+                (
+                    id: "a",
+                    name: "Ada",
+                    model_id: "hero",
+                    in_party: true,
+                    sex: Female,
+                    alignment: Good,
+                    portrait_path: Some("assets/portraits/ada.png"),
+                    description: "Paladin of the gate",
+                    class_id: Some("knight"),
+                    race_id: Some("human"),
+                    starting_gold: 75,
+                    starting_gems: 3,
+                ),
+                (
+                    id: "b",
+                    name: "Bo",
+                    model_id: "hero",
+                    in_party: true,
+                    sex: Other,
+                    alignment: Evil,
+                    class_id: Some("knight"),
+                    race_id: Some("human"),
+                    starting_gold: 45,
+                    starting_gems: 2,
+                ),
+            ])"#,
+        )?;
+        let mut party = Party::spawn(&def, WorldPos::ZERO, 0.0)?;
+        party.attach_sheets(&def, &rules)?;
+        assert_eq!(party.gold, 120);
+        assert_eq!(party.gems, 5);
+        let ada = &party.members()[0];
+        assert_eq!(ada.sex, Sex::Female);
+        assert_eq!(
+            ada.portrait_path.as_deref(),
+            Some("assets/portraits/ada.png")
+        );
+        assert_eq!(ada.description, "Paladin of the gate");
+        let ada_sheet = ada.sheet.as_ref().ok_or("ada sheet")?;
+        assert_eq!(ada_sheet.sex, Sex::Female);
+        assert_eq!(ada_sheet.alignment, Alignment::Good);
+        let bo_sheet = party.members()[1].sheet.as_ref().ok_or("bo sheet")?;
+        assert_eq!(bo_sheet.sex, Sex::Other);
+        assert_eq!(bo_sheet.alignment, Alignment::Evil);
+        Ok(())
+    }
+
+    #[test]
+    fn test_party_load_lore_with_valid_missing_and_traversal_paths_returns_expected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir_all(dir.path().join("data/lore"))?;
+        std::fs::write(
+            dir.path().join("data/lore/ada.ron"),
+            r#"(backstory: "Born in the citadel.", profile: (title: "Knight"))"#,
+        )?;
+        let cases = [
+            (Some("data/lore/ada.ron"), true, Some("Knight")),
+            (None, true, None),
+            (Some("data/lore/missing.ron"), false, None),
+            (Some("../escape.ron"), false, None),
+        ];
+        for (lore_file, expect_ok, expected_title) in cases {
+            let mut def = definition(1);
+            def.members[0].lore_file = lore_file.map(ToString::to_string);
+            let res = def.load_lore(dir.path());
+            assert_eq!(res.is_ok(), expect_ok, "lore_file: {lore_file:?}");
+            assert_eq!(
+                def.members[0]
+                    .lore
+                    .as_ref()
+                    .map(|l| l.profile.title.as_str()),
+                expected_title,
+                "lore_file: {lore_file:?}"
+            );
+        }
         Ok(())
     }
 }

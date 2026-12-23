@@ -6,7 +6,7 @@
 //!
 //! Steps: name, race, class, alignment, attributes (point buy), feat, confirm.
 
-use acrux_domain::character::CharacterSheet;
+use acrux_domain::character::{CharacterSheet, Sex};
 use acrux_domain::feats::{FeatPrerequisite, feat_slots};
 use acrux_domain::items::types::Alignment;
 use acrux_domain::point_buy::{PointBuyError, PointBuyRules, create_character};
@@ -17,6 +17,9 @@ use acrux_protocol::build::BuildCommand;
 
 /// Longest character name the wizard accepts, in characters.
 pub const MAX_NAME_CHARS: usize = 24;
+
+/// Longest optional character description the wizard accepts, in characters.
+pub const MAX_DESCRIPTION_CHARS: usize = 140;
 
 /// The seven attributes in display order.
 pub const ATTRIBUTES: [Attribute; 7] = [
@@ -93,6 +96,14 @@ impl CreationStep {
 pub enum CreationEdit {
     /// Replace the name text.
     SetName(String),
+    /// Choose a biological sex / gender presentation.
+    SetSex(Sex),
+    /// Replace the optional one-line description text.
+    SetDescription(String),
+    /// Choose (or clear with `None`) the portrait path.
+    SetPortrait(Option<String>),
+    /// Choose (or clear with `None`) the 3D model override.
+    SetModel(Option<ContentId>),
     /// Choose a race.
     SetRace(ContentId),
     /// Choose a class.
@@ -135,6 +146,14 @@ pub struct CreationDraft {
     pub step: CreationStep,
     /// Name text.
     pub name: String,
+    /// Chosen biological sex / gender presentation.
+    pub sex: Sex,
+    /// Optional one-line character description.
+    pub description: String,
+    /// Optional campaign-relative HUD portrait image path.
+    pub portrait_path: Option<String>,
+    /// Optional 3D model override in `models.ron`.
+    pub model_id: Option<ContentId>,
     /// Chosen race.
     pub race: Option<ContentId>,
     /// Chosen class.
@@ -154,6 +173,10 @@ impl Default for CreationDraft {
         Self {
             step: CreationStep::Name,
             name: String::new(),
+            sex: Sex::default(),
+            description: String::new(),
+            portrait_path: None,
+            model_id: None,
             race: None,
             class: None,
             alignment: Alignment::Neutral,
@@ -319,6 +342,12 @@ impl CreationDraft {
     pub fn edit(&mut self, edit: CreationEdit) {
         match edit {
             CreationEdit::SetName(name) => self.name = name.chars().take(MAX_NAME_CHARS).collect(),
+            CreationEdit::SetSex(sex) => self.sex = sex,
+            CreationEdit::SetDescription(description) => {
+                self.description = description.chars().take(MAX_DESCRIPTION_CHARS).collect();
+            }
+            CreationEdit::SetPortrait(portrait_path) => self.portrait_path = portrait_path,
+            CreationEdit::SetModel(model_id) => self.model_id = model_id,
             CreationEdit::SetRace(id) => {
                 self.race = Some(id);
                 self.feat = None;
@@ -383,6 +412,10 @@ impl CreationDraft {
             race_id,
             allocation: self.stats(),
             alignment: self.alignment,
+            sex: self.sex,
+            description: self.description.trim().to_string(),
+            portrait_path: self.portrait_path.clone(),
+            model_id: self.model_id.clone(),
             join_party: true,
         })
     }
@@ -547,6 +580,7 @@ pub fn preview_sheet(draft: &CreationDraft, rules: &RulesContent) -> Option<Char
         &draft.stats(),
         &CreationDraft::rules(),
         draft.alignment,
+        draft.sex,
         &rules.levels,
     )
     .ok()
@@ -660,5 +694,47 @@ mod tests {
         assert_eq!(name, "Ada Lovelace");
         assert_eq!(alignment, Alignment::Good);
         assert!(join_party);
+    }
+
+    #[test]
+    fn test_creation_draft_propagates_sex_alignment_and_description_to_command() {
+        let mut draft = CreationDraft::default();
+        draft.edit(CreationEdit::SetName("Seraphine".into()));
+        draft.edit(CreationEdit::SetSex(Sex::Female));
+        draft.edit(CreationEdit::SetDescription(
+            "x".repeat(MAX_DESCRIPTION_CHARS + 25),
+        ));
+        assert_eq!(draft.description.chars().count(), MAX_DESCRIPTION_CHARS);
+
+        draft.edit(CreationEdit::SetDescription(
+            "  Healer of the dawn.  ".into(),
+        ));
+        draft.edit(CreationEdit::SetPortrait(Some(
+            "assets/portraits/seraphine.png".into(),
+        )));
+        draft.edit(CreationEdit::SetModel(Some(id("hero_cleric"))));
+        draft.edit(CreationEdit::SetRace(id("human")));
+        draft.edit(CreationEdit::SetClass(id("cleric")));
+        draft.edit(CreationEdit::SetAlignment(Alignment::Good));
+
+        let Ok(BuildCommand::CreateCharacter {
+            sex,
+            alignment,
+            description,
+            portrait_path,
+            model_id,
+            ..
+        }) = draft.command(|_| false)
+        else {
+            panic!("expected a create command");
+        };
+        assert_eq!(sex, Sex::Female);
+        assert_eq!(alignment, Alignment::Good);
+        assert_eq!(description, "Healer of the dawn.");
+        assert_eq!(
+            portrait_path.as_deref(),
+            Some("assets/portraits/seraphine.png")
+        );
+        assert_eq!(model_id, Some(id("hero_cleric")));
     }
 }

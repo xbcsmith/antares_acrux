@@ -323,8 +323,8 @@ impl Simulation {
     /// # use acrux_domain::party::PartyDefinition;
     /// # use acrux_domain::types::WorldPos;
     /// # use acrux_sim::{FlatGround, Simulation};
-    /// # let mut def: PartyDefinition = ron::from_str(r#"(starting_gold: 5, members: [
-    /// #     (id: "a", name: "Ada", model_id: "hero"),
+    /// # let mut def: PartyDefinition = ron::from_str(r#"(members: [
+    /// #     (id: "a", name: "Ada", model_id: "hero", starting_gold: 5),
     /// #     (id: "b", name: "Bo", model_id: "hero"),
     /// # ])"#).expect("valid RON");
     /// let mut sim = Simulation::new(1);
@@ -335,7 +335,7 @@ impl Simulation {
     /// assert_ne!(party.members()[1].position, WorldPos::ZERO);
     ///
     /// // Respawning moves the same party; the definition is not read again.
-    /// def.starting_gold = 99;
+    /// def.members[0].starting_gold = 99;
     /// let party = sim
     ///     .spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
     ///     .expect("valid party");

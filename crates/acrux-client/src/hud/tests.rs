@@ -50,13 +50,19 @@ fn definition(count: usize) -> PartyDefinition {
                 starting_items: Vec::new(),
                 known_spells: Vec::new(),
                 in_party: true,
+                sex: Default::default(),
+                alignment: Default::default(),
+                portrait_path: None,
+                description: String::new(),
+                lore_file: None,
+                lore: None,
+                starting_gold: if i == 0 { 75 } else { 0 },
+                starting_gems: 0,
             }
         })
         .collect();
     PartyDefinition {
         recruits: Vec::new(),
-        starting_gems: 0,
-        starting_gold: 75,
         members,
     }
 }
@@ -421,4 +427,56 @@ fn outdoor_config() -> OutdoorGeneratorConfig {
         buildings: BuildingConfig::default(),
         sky: Default::default(),
     }
+}
+
+#[test]
+fn test_portraits_spawn_fallback_without_asset_server_and_preserve_clicks() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, HudPlugin));
+    app.update();
+
+    let mut def = definition(2);
+    def.members[0].portrait_path = Some("assets/portraits/roland.png".to_string());
+    let uids: Vec<EntityUid> = {
+        let mut session = app.world_mut().resource_mut::<GameSession>();
+        let Ok(party) = session
+            .0
+            .spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
+        else {
+            panic!("valid party");
+        };
+        party.members().iter().map(|m| m.uid).collect()
+    };
+    app.update();
+    app.update();
+
+    let spawned = entries(&mut app);
+    assert_eq!(spawned.len(), 2);
+    assert_eq!(spawned[0].1.uid, uids[0]);
+    assert_eq!(spawned[1].1.uid, uids[1]);
+    assert_eq!(
+        app.world_mut()
+            .query::<&ImageNode>()
+            .iter(app.world())
+            .filter(|_| false)
+            .count(),
+        0
+    );
+
+    let entry = spawned[0].0;
+    let Some(child) = app
+        .world()
+        .get::<Children>(entry)
+        .and_then(|c| c.first().copied())
+    else {
+        panic!("entry has children");
+    };
+    drain::<SimCommand>(&mut app);
+    press(&mut app, child);
+    app.update();
+    let commands = drain::<SimCommand>(&mut app);
+    assert!(matches!(
+        commands.as_slice(),
+        [SimCommand(GameCommand::SetLeadMember { entity_uid })] if *entity_uid == uids[0]
+    ));
 }

@@ -11,6 +11,7 @@ use super::draw_system::{
     draw_container, draw_controls, draw_pause, draw_rest, draw_spellbook, draw_title,
 };
 use super::draw_town::draw_npc;
+use super::portrait_studio::PortraitStudioState;
 use super::preferences::PlayerPreferences;
 use super::routing::Screen;
 use super::state::{ResetKeyMap, ScreenAction, ScreenState, SpellSelected};
@@ -42,7 +43,8 @@ fn title(screen: &Screen, session: &GameSession) -> String {
 
 fn default_size(screen: &Screen) -> [f32; 2] {
     match screen {
-        Screen::Inventory | Screen::Container { .. } => [720.0, 460.0],
+        Screen::Inventory => [920.0, 540.0],
+        Screen::Container { .. } => [720.0, 460.0],
         Screen::Pause | Screen::Title => [520.0, 420.0],
         Screen::Controls => [460.0, 520.0],
         Screen::Rest | Screen::SpellBook => [480.0, 360.0],
@@ -66,7 +68,17 @@ pub fn draw_screens(
     mut exit: MessageWriter<AppExit>,
     mut resets: MessageWriter<ResetKeyMap>,
     campaign: Option<Res<ActiveCampaign>>,
+    mut studio: Option<ResMut<PortraitStudioState>>,
 ) -> Result {
+    let portrait_texture = studio.as_mut().map(|s| {
+        if let Some(id) = s.egui_texture_id {
+            id
+        } else {
+            let id = contexts.add_image(bevy_egui::EguiTextureHandle::Weak(s.image_handle.id()));
+            s.egui_texture_id = Some(id);
+            id
+        }
+    });
     let ctx = contexts.ctx_mut()?;
     if ctx.is_pointer_over_egui() {
         pointer.over_ui = true;
@@ -105,6 +117,7 @@ pub fn draw_screens(
                 },
                 stronghold: keep.as_ref(),
                 stronghold_key: &keep_key,
+                portrait_texture,
                 lodgers: session.0.lodgers(),
                 actions: RefCell::new(Vec::new()),
             };

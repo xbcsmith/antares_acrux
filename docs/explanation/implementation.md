@@ -1812,3 +1812,88 @@ templates and GPU vertex skinning:
 - **Integration Test (`crates/acrux-sdk/tests/sdk_builder_tests.rs`)**: Added
   `test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings`
   verifying the end-to-end validate, repair, save, and re-validate workflow.
+
+## Character Identity, Portraits, Lore, and 3D Sheet Previews
+
+Full character identity, 2D HUD portraits, external narrative lore, and live
+3D character sheet previews are implemented across `acrux-domain`,
+`acrux-protocol`, `acrux-sim`, `acrux-sdk`, and `acrux-client`:
+
+### Phase 1: Domain Character Schema, Lore Model, and Simulation Wiring
+
+- **Identity & Lore (`crates/acrux-domain/src/character.rs`)**: Added
+  `Sex` (`Male`, `Female`, `Other`) with `Sex::label`, `CharacterProfile`
+  (`title`, `archetype`, `core_motivation`, `combat_style`), `LoreError`, and
+  `CharacterLore` (`from_ron`, `load_from_file`), plus `sex: Sex` on
+  `CharacterSheet`.
+- **Party & Per-Character Purse (`crates/acrux-domain/src/party.rs`)**:
+  Removed top-level `starting_gold` and `starting_gems` from `CharactersFile`
+  and `PartyDefinition`. Added `sex`, `alignment`, `portrait_path`,
+  `description`, `lore_file`, `lore` (`#[serde(skip)]`), `starting_gold`, and
+  `starting_gems` to `PartyMemberDef`, and `sex`, `portrait_path`,
+  `description`, and `lore` to runtime `Character`. `Party::spawn` sums
+  per-character starting gold and gems into the shared party purse;
+  `Party::attach_sheets` copies `sex` and `alignment`; `PartyDefinition::load_lore`
+  resolves `lore_file` entries via `validate_campaign_relative_path`.
+- **Creation, Recruiting, & Alignment Equip Fix**: Extended `create_character`
+  (`crates/acrux-domain/src/point_buy.rs`), `BuildCommand::CreateCharacter`
+  (`crates/acrux-protocol/src/build.rs`), and `acrux-sim/src/builds.rs`.
+  Updated `acrux-sim/src/recruiting.rs` so recruits grant their
+  `starting_gold`/`starting_gems` once on first recruitment (never on inn
+  rejoin). Fixed hardcoded `Alignment::Neutral` / `Alignment::default()` in
+  `acrux-sim/src/economy/items.rs` and `acrux-client/src/screens/view_items.rs`
+  to enforce `sheet.alignment`. Wired `PartyDefinition::load_lore` into
+  `ContentDatabase::load_campaign` (`crates/acrux-sdk/src/database.rs`).
+
+### Phase 2: SDK Schema, Campaign Validation, and Fixture Updates
+
+- **Schema & Document (`crates/acrux-sdk/src/editor/schema/world.rs`,
+  `story.rs`, `document.rs`)**: Added `SEX`, `CHARACTER_PROFILE`,
+  `CHARACTER_LORE`, and exposed `ALIGNMENT`; updated `MEMBER` with all new
+  fields; removed `PARTY_SETTINGS` and switched `Table::Party` to
+  `Layout::Wrapped("characters")` with `Some(RefKind::Character)`.
+- **Validation (`crates/acrux-sdk/src/validation_session.rs`,
+  `validation_error.rs`)**: Added `PORTRAIT_EXTENSIONS`,
+  `InvalidCharacterPortrait`, and `InvalidCharacterLore`; extended
+  `validate_party` to validate both `party.members` and `party.recruits`
+  including portrait path/extension and lore RON parsing.
+- **Fixtures**: Updated `crates/acrux-sdk/templates/characters.ron` and
+  `data/test_campaign/data/characters.ron` with per-character currency, sex,
+  alignment, descriptions, `data/test_campaign/data/lore/roland.ron`, and
+  `data/test_campaign/assets/portraits/{roland,seraphine}.png`.
+
+### Phase 3: SDK Character Inspector and Portrait Picker Window
+
+- **Portrait Grid Picker (`crates/acrux-sdk/src/gui/portrait_picker.rs`)**:
+  Implemented `scan_campaign_portraits`, `import_portrait_file`, and
+  `PortraitPickerState` modal grid window with mtime-cached `image` thumbnails,
+  search filter, refresh, external import into `assets/portraits/`, and clear.
+- **Shared 3D Preview & Characters Tab (`crates/acrux-sdk/src/gui/model_preview.rs`,
+  `models_tab.rs`, `characters_tab.rs`, `gui/mod.rs`)**: Extracted shared
+  3D preview loading/rendering into `model_preview.rs`; added three-column
+  `characters_tab.rs` with HUD portrait preview + picker launch, 3D model
+  orbit preview, and inline external Lore editor wired to `Table::Party`.
+
+### Phase 4: Client HUD Portraits, Creation Wizard, and Sheet Bio Panel
+
+- **HUD Portraits (`crates/acrux-client/src/hud/portraits.rs`)**: Added
+  `PORTRAIT_HEIGHT_PX` and `ImageNode` loading with `portrait_color` fallback
+  tint and translucent hotkey badge, keeping headless `Option<Res<AssetServer>>`
+  compatibility.
+- **Creation & Sheet Bio (`crates/acrux-client/src/screens/creation.rs`,
+  `draw_build.rs`, `state.rs`, `view_items.rs`, `draw_inventory.rs`)**: Added
+  `Sex` selector and `Description` input (`MAX_DESCRIPTION_CHARS = 140`) to
+  character creation; added `CharacterSheetTab` (`Stats` / `Bio`), identity
+  subtitle, `lore.profile` grid, and wrapped `lore.backstory` to the Character
+  Sheet.
+
+### Phase 5: Live 3D Game-Model Full Portrait on the Client Character Sheet
+
+- **Portrait Studio (`crates/acrux-client/src/screens/portrait_studio.rs`,
+  `egui_system.rs`, `draw_inventory.rs`, `state.rs`, `screens/mod.rs`)**:
+  Added offscreen `RenderLayers::layer(31)` camera (`384x512` `Bgra8UnormSrgb`
+  render target, active only while `Screen::Inventory` is open), lighting,
+  equipment-synced 3D mannequin via `attach_actor_visual`, and layer
+  propagation; upgraded `draw_inventory.rs` to a 3-column Character Sheet
+  layout (`920x540`) with drag-to-rotate `ScreenAction::RotatePortrait` and
+  headless fallback.

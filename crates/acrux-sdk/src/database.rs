@@ -165,10 +165,11 @@ impl ContentDatabase {
             .find(|path| path.exists())
             .unwrap_or_else(|| campaign_dir.join("data").join("characters.ron"));
         let party = if party_path.exists() {
-            Some(
-                PartyDefinition::load_from_file(&party_path)
-                    .map_err(|e| DatabaseError::Party(Box::new(e)))?,
-            )
+            let mut def = PartyDefinition::load_from_file(&party_path)
+                .map_err(|e| DatabaseError::Party(Box::new(e)))?;
+            def.load_lore(campaign_dir)
+                .map_err(|e| DatabaseError::Party(Box::new(e)))?;
+            Some(def)
         } else {
             None
         };

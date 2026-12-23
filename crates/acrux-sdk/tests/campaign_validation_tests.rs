@@ -1224,3 +1224,110 @@ fn test_validate_dialogue_graph_and_service_npc_contracts_returns_expected() {
         assert_eq!(actual, expected_owned, "case '{label}' produced {found:?}");
     }
 }
+
+#[test]
+fn test_validate_party_portraits_and_lore_with_various_inputs_returns_expected() {
+    let Ok(tmp) = TempDir::new() else {
+        panic!("failed to create temp dir");
+    };
+    build_minimal_valid_campaign(tmp.path());
+    write_file(
+        &tmp.path().join("data/characters.ron"),
+        br#"(characters: [(id: "hero", name: "Hero", model_id: "hero", in_party: true)])"#,
+    );
+    write_file(&tmp.path().join("assets/portraits/hero.png"), b"png");
+    write_file(&tmp.path().join("assets/portraits/bad.bmp"), b"bmp");
+    write_file(
+        &tmp.path().join("data/lore/hero.ron"),
+        br#"(backstory: "Hero of the vale.", profile: (title: "Knight"))"#,
+    );
+    write_file(&tmp.path().join("data/lore/bad.ron"), b"(backstory: 123)");
+
+    let Ok(base_db) = ContentDatabase::load_campaign(tmp.path()) else {
+        panic!("failed to load minimal campaign");
+    };
+
+    // (label, in_party, portrait_path, lore_file, expected_tags)
+    let cases = [
+        (
+            "valid_member",
+            true,
+            Some("assets/portraits/hero.png"),
+            Some("data/lore/hero.ron"),
+            vec![],
+        ),
+        (
+            "unsupported_portrait_ext",
+            true,
+            Some("assets/portraits/bad.bmp"),
+            None,
+            vec!["portrait"],
+        ),
+        (
+            "missing_portrait_file",
+            true,
+            Some("assets/portraits/missing.png"),
+            None,
+            vec!["portrait"],
+        ),
+        (
+            "traversal_portrait",
+            true,
+            Some("../evil.png"),
+            None,
+            vec!["portrait"],
+        ),
+        (
+            "malformed_lore_ron",
+            true,
+            None,
+            Some("data/lore/bad.ron"),
+            vec!["lore"],
+        ),
+        (
+            "missing_lore_file",
+            true,
+            None,
+            Some("data/lore/missing.ron"),
+            vec!["lore"],
+        ),
+        (
+            "recruit_invalid_portrait_and_lore",
+            false,
+            Some("assets/portraits/missing.png"),
+            Some("data/lore/bad.ron"),
+            vec!["portrait", "lore"],
+        ),
+    ];
+
+    for (label, in_party, portrait_path, lore_file, expected) in cases {
+        let mut db = base_db.clone();
+        let Some(party) = db.party.as_mut() else {
+            panic!("minimal campaign has party");
+        };
+        let mut member = party.members[0].clone();
+        member.in_party = in_party;
+        member.portrait_path = portrait_path.map(ToString::to_string);
+        member.lore_file = lore_file.map(ToString::to_string);
+        if in_party {
+            party.members[0] = member;
+        } else {
+            let Ok(ally_id) = acrux_domain::types::ContentId::new("ally") else {
+                panic!("valid id");
+            };
+            member.id = ally_id;
+            party.recruits.push(member);
+        }
+
+        let findings = Validator::new(&db).validate_all();
+        let actual: Vec<&'static str> = findings
+            .iter()
+            .filter_map(|f| match f {
+                CampaignValidationError::InvalidCharacterPortrait { .. } => Some("portrait"),
+                CampaignValidationError::InvalidCharacterLore { .. } => Some("lore"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actual, expected, "case '{label}' produced {findings:?}");
+    }
+}

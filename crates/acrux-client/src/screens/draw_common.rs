@@ -36,6 +36,8 @@ pub struct DrawCtx<'a> {
     pub stronghold: Option<&'a StrongholdView>,
     /// Key that opens and closes the stronghold screen.
     pub stronghold_key: &'a str,
+    /// Optional registered `egui` texture for the live 3D Character Sheet portrait.
+    pub portrait_texture: Option<egui::TextureId>,
     /// Actions recorded this frame.
     pub actions: RefCell<Vec<ScreenAction>>,
 }

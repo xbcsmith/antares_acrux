@@ -46,6 +46,10 @@ impl Simulation {
                 race_id,
                 allocation,
                 alignment,
+                sex,
+                description,
+                portrait_path,
+                model_id,
                 join_party,
             } => {
                 if !join_party {
@@ -71,6 +75,7 @@ impl Simulation {
                     &allocation,
                     &PointBuyRules::default(),
                     alignment,
+                    sex,
                     &rules.levels,
                 )
                 .map_err(|e| e.to_string())?;
@@ -83,11 +88,12 @@ impl Simulation {
                 let party = self.party.as_mut().ok_or("there is no party")?;
                 let lead = party.lead();
                 let max_hp = u32::from(sheet.hp.base);
+                let resolved_model_id = model_id.unwrap_or_else(|| lead.model_id.clone());
                 let member = Character {
                     uid: EntityUid::new(),
                     id,
                     name: name.clone(),
-                    model_id: lead.model_id.clone(),
+                    model_id: resolved_model_id,
                     hp: max_hp,
                     max_hp,
                     portrait_color: NEW_PORTRAIT_COLOR,
@@ -97,6 +103,10 @@ impl Simulation {
                     stealth_modifier: 0,
                     sheet: Some(sheet),
                     conditions: Vec::new(),
+                    sex,
+                    portrait_path,
+                    description,
+                    lore: None,
                 };
                 let uid = member.uid;
                 party.add_member(member).map_err(|e| e.to_string())?;
@@ -231,6 +241,10 @@ mod tests {
                 race_id: id("human")?,
                 allocation: scores(score),
                 alignment: Alignment::default(),
+                sex: acrux_domain::character::Sex::default(),
+                description: String::new(),
+                portrait_path: None,
+                model_id: None,
                 join_party,
             }));
             let created = matches!(

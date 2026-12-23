@@ -101,14 +101,20 @@ fn member(id: &str) -> PartyMemberDef {
         starting_items: Vec::new(),
         known_spells: Vec::new(),
         in_party: true,
+        sex: Default::default(),
+        alignment: Default::default(),
+        portrait_path: None,
+        description: String::new(),
+        lore_file: None,
+        lore: None,
+        starting_gold: 0,
+        starting_gems: 0,
     }
 }
 
 fn spawn_party(app: &mut App) {
     let definition = PartyDefinition {
         recruits: Vec::new(),
-        starting_gems: 0,
-        starting_gold: 0,
         members: vec![member("a"), member("b")],
     };
     let mut session = app.world_mut().resource_mut::<GameSession>();

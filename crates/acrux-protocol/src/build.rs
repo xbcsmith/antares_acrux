@@ -4,6 +4,7 @@
 //! Character build commands and events (Phase 6): point-buy creation, feats,
 //! and multiclass level-ups. Refusals arrive as `GameEvent::CommandRejected`.
 
+use acrux_domain::character::Sex;
 use acrux_domain::items::types::Alignment;
 use acrux_domain::stats::Stats;
 use acrux_domain::types::{ContentId, EntityUid};
@@ -39,6 +40,18 @@ pub enum BuildCommand {
         allocation: Stats,
         /// Moral alignment.
         alignment: Alignment,
+        /// Character sex.
+        #[serde(default)]
+        sex: Sex,
+        /// Optional one-line character description.
+        #[serde(default)]
+        description: String,
+        /// Optional campaign-relative HUD portrait path.
+        #[serde(default)]
+        portrait_path: Option<String>,
+        /// Optional model override in `models.ron`.
+        #[serde(default)]
+        model_id: Option<ContentId>,
         /// Join the active party (otherwise the request is refused, since
         /// there is no reserve roster in the simulation yet).
         join_party: bool,

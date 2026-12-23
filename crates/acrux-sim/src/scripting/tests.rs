@@ -86,8 +86,8 @@ struct Fx {
 impl Fx {
     fn new(seed: u64, imp_spawn: &str, scripts: &[(&str, &str)]) -> Self {
         let def: PartyDefinition = ron::from_str(
-            r#"(starting_gold: 10, members: [
-            (id: "roland", name: "Roland", model_id: "hero",
+            r#"(members: [
+            (id: "roland", name: "Roland", model_id: "hero", starting_gold: 10,
              class_id: Some("knight"), race_id: Some("human"))])"#,
         )
         .expect("party");

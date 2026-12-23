@@ -186,7 +186,6 @@ macro_rules! tables {
             #[must_use]
             pub fn settings(self) -> Option<&'static Shape> {
                 match self {
-                    Self::Party => Some(&world::PARTY_SETTINGS),
                     Self::Stronghold => Some(&world::STRONGHOLD_SETTINGS),
                     _ => None,
                 }
@@ -244,8 +243,8 @@ tables! {
         Some(RefKind::Audio), AudioManifest, render_as::<AudioManifest>;
     Models => "Models", "data/models.ron", Layout::List, &world::MODEL_RECORD,
         Some(RefKind::Model), Vec<ModelAssetDef>, render_list::<ModelAssetDef>;
-    Party => "Characters", "data/characters.ron", Layout::Single, &world::PARTY, None,
-        CharactersFile, render_as::<CharactersFile>;
+    Party => "Characters", "data/characters.ron", Layout::Wrapped("characters"), &world::MEMBER,
+        Some(RefKind::Character), CharactersFile, render_as::<CharactersFile>;
     Items => "Items", "data/items.ron", Layout::List, &content::ITEM_RECORD,
         Some(RefKind::Item), Vec<Item>, render_list::<Item>;
     Spells => "Spells", "data/spells.ron", Layout::List, &content::SPELL_RECORD,

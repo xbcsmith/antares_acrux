@@ -384,18 +384,43 @@ pub static MODEL_RECORD: Shape = Shape::Struct(&[
     ("animations", &CLIPS),
 ]);
 
+pub use super::story::ALIGNMENT;
+
+/// Character sex options (`Sex`).
+pub static SEX: Shape = Shape::Choice(&["Male", "Female", "Other"]);
+
+/// Structured character profile metadata (`CharacterProfile`).
+pub static CHARACTER_PROFILE: Shape = Shape::Struct(&[
+    ("title", &TEXT),
+    ("archetype", &TEXT),
+    ("core_motivation", &TEXT),
+    ("combat_style", &TEXT),
+]);
+
+/// External character lore document (`CharacterLore`).
+pub static CHARACTER_LORE: Shape =
+    Shape::Struct(&[("backstory", &MULTILINE), ("profile", &CHARACTER_PROFILE)]);
+
 static EQUIPMENT_MODELS: Shape = Shape::Map(&TEXT, &MODEL);
 static MEMBER_HP: Shape = Shape::Int {
     default: 20,
     min: 1,
     max: 4_294_967_295,
 };
-static MEMBER: Shape = Shape::Struct(&[
+/// One character entry (`PartyMemberDef`) in `data/characters.ron`.
+pub static MEMBER: Shape = Shape::Struct(&[
     ("id", &ID),
     ("name", &NAME),
+    ("sex", &SEX),
+    ("alignment", &ALIGNMENT),
     ("model_id", &MODEL),
     ("max_hp", &MEMBER_HP),
     ("portrait_color", &RGB),
+    ("portrait_path", &OPT_TEXT),
+    ("description", &MULTILINE),
+    ("lore_file", &OPT_TEXT),
+    ("starting_gold", &U32),
+    ("starting_gems", &U32),
     ("equipment", &EQUIPMENT_MODELS),
     ("stealth_modifier", &I32),
     ("class_id", &OPT_CLASS),
@@ -407,16 +432,8 @@ static MEMBER: Shape = Shape::Struct(&[
 ]);
 static MEMBERS: Shape = Shape::List(&MEMBER);
 
-/// The fields of `characters.ron` that are not the character list.
-pub static PARTY_SETTINGS: Shape =
-    Shape::Struct(&[("starting_gold", &U64), ("starting_gems", &U64)]);
-
 /// `CharactersFile` (`characters.ron`).
-pub static PARTY: Shape = Shape::Struct(&[
-    ("starting_gold", &U64),
-    ("starting_gems", &U64),
-    ("characters", &MEMBERS),
-]);
+pub static PARTY: Shape = Shape::Struct(&[("characters", &MEMBERS)]);
 
 static STAFF_ROLE: Shape = Shape::Choice(&[
     "Marshal",
