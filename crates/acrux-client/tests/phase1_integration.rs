@@ -99,7 +99,7 @@ fn test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt() {
         .query::<&AreaStructureEntity>()
         .iter(app.world())
         .count();
-    assert_eq!(structure_count, 2, "expected 2 placed ruin pillars");
+    assert_eq!(structure_count, 3, "expected 3 placed structures");
 
     let water_count = app
         .world_mut()

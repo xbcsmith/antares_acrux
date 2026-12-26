@@ -303,15 +303,15 @@
         glb_path: "",
         procedural: Some(Actor((
             body_plan: Biped((
-                template: MaleBrute,
-                height_m: 1.92,
+                template: MaleStout,
+                height_m: 1.50,
                 head_ratio: 0.13,
                 torso_ratio: 0.32,
                 leg_ratio: 0.48,
                 shoulder_width_ratio: 0.25,
                 hip_width_ratio: 0.17,
                 arm_length_ratio: 0.42,
-                build_bulk: 1.18,
+                build_bulk: 1.05,
                 posture_hunch_deg: 0.0,
                 tail_length_ratio: 0.0,
             )),
@@ -347,7 +347,7 @@
         axis_scale: (1.0, 1.0, 1.0),
         y_offset: 0.0,
         yaw_offset_deg: 0.0,
-        collider: Capsule(radius: 0.40, height: 1.12),
+        collider: Capsule(radius: 0.38, height: 0.90),
         sockets: (
             hand_r: Some("hand_r"),
             hand_l: Some("hand_l"),

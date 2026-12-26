@@ -36,20 +36,25 @@ const FEMALE_BRUTE_BYTES: &[u8] =
     include_bytes!("../../assets/humanoid_templates/female_brute.ahmt");
 const FEMALE_SHORT_BYTES: &[u8] =
     include_bytes!("../../assets/humanoid_templates/female_short.ahmt");
+const FEMALE_STOUT_BYTES: &[u8] =
+    include_bytes!("../../assets/humanoid_templates/female_stout.ahmt");
 const MALE_REGULAR_BYTES: &[u8] =
     include_bytes!("../../assets/humanoid_templates/male_regular.ahmt");
 const MALE_THIN_BYTES: &[u8] = include_bytes!("../../assets/humanoid_templates/male_thin.ahmt");
 const MALE_BRUTE_BYTES: &[u8] = include_bytes!("../../assets/humanoid_templates/male_brute.ahmt");
 const MALE_SHORT_BYTES: &[u8] = include_bytes!("../../assets/humanoid_templates/male_short.ahmt");
+const MALE_STOUT_BYTES: &[u8] = include_bytes!("../../assets/humanoid_templates/male_stout.ahmt");
 
 static FEMALE_REGULAR_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static FEMALE_THIN_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static FEMALE_BRUTE_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static FEMALE_SHORT_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
+static FEMALE_STOUT_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static MALE_REGULAR_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static MALE_THIN_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static MALE_BRUTE_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 static MALE_SHORT_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
+static MALE_STOUT_CACHE: OnceLock<Result<HumanoidTemplateData, String>> = OnceLock::new();
 
 /// Errors returned while decoding an `.ahmt` binary humanoid template.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -375,10 +380,12 @@ pub fn load_builtin_template(template: HumanoidTemplate) -> Option<&'static Huma
         HumanoidTemplate::FemaleThin => (&FEMALE_THIN_CACHE, FEMALE_THIN_BYTES),
         HumanoidTemplate::FemaleBrute => (&FEMALE_BRUTE_CACHE, FEMALE_BRUTE_BYTES),
         HumanoidTemplate::FemaleShort => (&FEMALE_SHORT_CACHE, FEMALE_SHORT_BYTES),
+        HumanoidTemplate::FemaleStout => (&FEMALE_STOUT_CACHE, FEMALE_STOUT_BYTES),
         HumanoidTemplate::MaleRegular => (&MALE_REGULAR_CACHE, MALE_REGULAR_BYTES),
         HumanoidTemplate::MaleThin => (&MALE_THIN_CACHE, MALE_THIN_BYTES),
         HumanoidTemplate::MaleBrute => (&MALE_BRUTE_CACHE, MALE_BRUTE_BYTES),
         HumanoidTemplate::MaleShort => (&MALE_SHORT_CACHE, MALE_SHORT_BYTES),
+        HumanoidTemplate::MaleStout => (&MALE_STOUT_CACHE, MALE_STOUT_BYTES),
     };
     cache
         .get_or_init(|| parse_humanoid_template(bytes).map_err(|e| e.to_string()))
@@ -1446,10 +1453,12 @@ mod tests {
             HumanoidTemplate::FemaleThin,
             HumanoidTemplate::FemaleBrute,
             HumanoidTemplate::FemaleShort,
+            HumanoidTemplate::FemaleStout,
             HumanoidTemplate::MaleRegular,
             HumanoidTemplate::MaleThin,
             HumanoidTemplate::MaleBrute,
             HumanoidTemplate::MaleShort,
+            HumanoidTemplate::MaleStout,
         ];
 
         for template in all_templates {

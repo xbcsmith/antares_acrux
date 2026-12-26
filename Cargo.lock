@@ -240,7 +240,6 @@ dependencies = [
 name = "acrux-domain"
 version = "0.1.0"
 dependencies = [
- "ordered-float",
  "ron",
  "serde",
  "tempfile",
@@ -345,7 +344,6 @@ dependencies = [
  "bevy_procedural_tilemaps",
  "noise",
  "noiz",
- "ordered-float",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "serde",
@@ -6196,8 +6194,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
- "rand 0.8.8",
- "serde",
 ]
 
 [[package]]
@@ -6729,7 +6725,6 @@ dependencies = [
  "libc",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
- "serde",
 ]
 
 [[package]]
@@ -6790,7 +6785,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 dependencies = [
  "getrandom 0.2.17",
- "serde",
 ]
 
 [[package]]

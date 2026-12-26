@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn test_new_from_humanoid_template_all_baked_in_produce_valid_models()
     -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(HumanoidTemplate::BAKED_IN.len(), 8);
+        assert_eq!(HumanoidTemplate::BAKED_IN.len(), 10);
         for template in HumanoidTemplate::BAKED_IN {
             let value = new_from_humanoid_template(template)?;
             let model: ModelAssetDef = serde_json::from_value(value.clone())?;

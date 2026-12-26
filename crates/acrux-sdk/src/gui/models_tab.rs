@@ -107,7 +107,7 @@ fn import_dialog(project: &mut EditorProject, records: &mut RecordsState) -> Opt
 }
 
 /// Draws a menu button that creates a new `models.ron` record from any of the
-/// eight baked-in humanoid templates or procedural model presets.
+/// ten baked-in humanoid templates or procedural model presets.
 pub fn new_from_template_menu(
     ui: &mut egui::Ui,
     project: &mut EditorProject,

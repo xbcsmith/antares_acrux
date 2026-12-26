@@ -61,7 +61,6 @@ landmass_rerecast = "0.4.0"
 # Procedural noise & math
 noiz = "0.6.0"
 noise = "0.9.0"
-ordered-float = { version = "5.5.1", features = ["serde"] }
 bytemuck = { version = "1.24", features = ["derive"] }
 
 # Serialization & data

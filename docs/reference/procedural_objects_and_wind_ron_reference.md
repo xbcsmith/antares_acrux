@@ -63,20 +63,20 @@ Top-level enum stored in `ModelAssetDef::procedural`:
 
 ### Shared Enums
 
-| Enum                    | Variants                                                                                                                                    | Default             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `ProceduralSurfaceKind` | `PrimaryBody`, `Foliage`, `StructuralWall`, `Trim`, `Roof`, `Foundation`, `Metal`, `Glazing`, `ActorPrimary`, `ActorSecondary`, `ActorTrim` | `PrimaryBody`       |
-| `BranchingStyle`        | `Spreading`, `TieredConical`, `Columnar`, `Weeping`, `BareSkeletal`                                                                         | `Spreading`         |
-| `LeafCardPattern`       | `BroadCluster`, `NeedleSpray`, `SerratedSprig`, `HangingCurtain`, `PodCluster`, `SculptedBlob`, `None`                                      | `BroadCluster`      |
-| `GroundcoverShape`      | `CurvedBlade`, `BroadFrond`, `SpikyTuft`, `StalkBulb`, `TallReed`                                                                           | `CurvedBlade`       |
-| `BuildingMassing`       | `Rectilinear`, `LShape`, `Tower`, `Compound`, `Colonnade`                                                                                   | `Rectilinear`       |
-| `RoofStyle`             | `Gabled`, `Hipped`, `FlatParapet`, `Crenellated`, `FalseFront`, `Dome`, `Open`                                                              | `Gabled`            |
-| `WallTrimStyle`         | `None`, `TimberFrame`, `CornerQuoins`, `RibbedPanels`, `HorizontalSiding`                                                                   | `None`              |
-| `QuadrupedGait`         | `Trot`, `Gallop`, `TripodInsect`, `WaveArachnid`                                                                                            | `Trot`              |
-| `SerpentineLocomotion`  | `LateralUndulation`, `Sidewind`, `CoiledHover`                                                                                              | `LateralUndulation` |
-| `HeadgearStyle`         | `Helmet`, `Hood`, `PointedHat`, `WideBrim`, `Crown`, `Visor`                                                                                | `Helmet`            |
-| `HumanoidTemplate`      | `ProceduralLoft`, `FemaleRegular`, `FemaleThin`, `FemaleBrute`, `FemaleShort`, `MaleRegular`, `MaleThin`, `MaleBrute`, `MaleShort`          | `ProceduralLoft`    |
-| `MaterialSlot`          | `Primary`, `Secondary`, `Trim`                                                                                                              | `Primary`           |
+| Enum                    | Variants                                                                                                                                                       | Default             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `ProceduralSurfaceKind` | `PrimaryBody`, `Foliage`, `StructuralWall`, `Trim`, `Roof`, `Foundation`, `Metal`, `Glazing`, `ActorPrimary`, `ActorSecondary`, `ActorTrim`                    | `PrimaryBody`       |
+| `BranchingStyle`        | `Spreading`, `TieredConical`, `Columnar`, `Weeping`, `BareSkeletal`                                                                                            | `Spreading`         |
+| `LeafCardPattern`       | `BroadCluster`, `NeedleSpray`, `SerratedSprig`, `HangingCurtain`, `PodCluster`, `SculptedBlob`, `None`                                                         | `BroadCluster`      |
+| `GroundcoverShape`      | `CurvedBlade`, `BroadFrond`, `SpikyTuft`, `StalkBulb`, `TallReed`                                                                                              | `CurvedBlade`       |
+| `BuildingMassing`       | `Rectilinear`, `LShape`, `Tower`, `Compound`, `Colonnade`                                                                                                      | `Rectilinear`       |
+| `RoofStyle`             | `Gabled`, `Hipped`, `FlatParapet`, `Crenellated`, `FalseFront`, `Dome`, `Open`                                                                                 | `Gabled`            |
+| `WallTrimStyle`         | `None`, `TimberFrame`, `CornerQuoins`, `RibbedPanels`, `HorizontalSiding`                                                                                      | `None`              |
+| `QuadrupedGait`         | `Trot`, `Gallop`, `TripodInsect`, `WaveArachnid`                                                                                                               | `Trot`              |
+| `SerpentineLocomotion`  | `LateralUndulation`, `Sidewind`, `CoiledHover`                                                                                                                 | `LateralUndulation` |
+| `HeadgearStyle`         | `Helmet`, `Hood`, `PointedHat`, `WideBrim`, `Crown`, `Visor`                                                                                                   | `Helmet`            |
+| `HumanoidTemplate`      | `ProceduralLoft`, `FemaleRegular`, `FemaleThin`, `FemaleBrute`, `FemaleShort`, `FemaleStout`, `MaleRegular`, `MaleThin`, `MaleBrute`, `MaleShort`, `MaleStout` | `ProceduralLoft`    |
+| `MaterialSlot`          | `Primary`, `Secondary`, `Trim`                                                                                                                                 | `Primary`           |
 
 Color validation rules:
 

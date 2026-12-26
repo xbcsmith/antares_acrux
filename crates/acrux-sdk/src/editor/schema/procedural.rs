@@ -160,10 +160,12 @@ static HUMANOID_TEMPLATE: Shape = Shape::Choice(&[
     "FemaleThin",
     "FemaleBrute",
     "FemaleShort",
+    "FemaleStout",
     "MaleRegular",
     "MaleThin",
     "MaleBrute",
     "MaleShort",
+    "MaleStout",
 ]);
 
 static TREE_SPEC: Shape = Shape::Struct(&[

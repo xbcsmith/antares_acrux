@@ -247,6 +247,8 @@ pub enum HumanoidTemplate {
     FemaleBrute,
     /// Decimated, canonically rigged compact/short female skinned humanoid template.
     FemaleShort,
+    /// Decimated, canonically rigged short/stout female skinned humanoid template.
+    FemaleStout,
     /// Decimated, canonically rigged regular-build male skinned humanoid template.
     MaleRegular,
     /// Decimated, canonically rigged slender male skinned humanoid template.
@@ -255,32 +257,38 @@ pub enum HumanoidTemplate {
     MaleBrute,
     /// Decimated, canonically rigged compact/short male skinned humanoid template.
     MaleShort,
+    /// Decimated, canonically rigged short/stout male skinned humanoid template.
+    MaleStout,
 }
 
 impl HumanoidTemplate {
-    /// All eight baked-in skinned humanoid `.ahmt` templates.
-    pub const BAKED_IN: [Self; 8] = [
+    /// All ten baked-in skinned humanoid `.ahmt` templates.
+    pub const BAKED_IN: [Self; 10] = [
         Self::FemaleRegular,
         Self::FemaleThin,
         Self::FemaleBrute,
         Self::FemaleShort,
+        Self::FemaleStout,
         Self::MaleRegular,
         Self::MaleThin,
         Self::MaleBrute,
         Self::MaleShort,
+        Self::MaleStout,
     ];
 
     /// Every humanoid template variant, including [`Self::ProceduralLoft`].
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::ProceduralLoft,
         Self::FemaleRegular,
         Self::FemaleThin,
         Self::FemaleBrute,
         Self::FemaleShort,
+        Self::FemaleStout,
         Self::MaleRegular,
         Self::MaleThin,
         Self::MaleBrute,
         Self::MaleShort,
+        Self::MaleStout,
     ];
 
     /// Human-readable label for UI selectors.
@@ -301,10 +309,12 @@ impl HumanoidTemplate {
             Self::FemaleThin => "Female Thin",
             Self::FemaleBrute => "Female Brute",
             Self::FemaleShort => "Female Short",
+            Self::FemaleStout => "Female Stout",
             Self::MaleRegular => "Male Regular",
             Self::MaleThin => "Male Thin",
             Self::MaleBrute => "Male Brute",
             Self::MaleShort => "Male Short",
+            Self::MaleStout => "Male Stout",
         }
     }
 
@@ -325,10 +335,12 @@ impl HumanoidTemplate {
             Self::FemaleThin => "female_thin",
             Self::FemaleBrute => "female_brute",
             Self::FemaleShort => "female_short",
+            Self::FemaleStout => "female_stout",
             Self::MaleRegular => "male_regular",
             Self::MaleThin => "male_thin",
             Self::MaleBrute => "male_brute",
             Self::MaleShort => "male_short",
+            Self::MaleStout => "male_stout",
         }
     }
 
@@ -349,10 +361,12 @@ impl HumanoidTemplate {
             Self::FemaleThin => "FemaleThin",
             Self::FemaleBrute => "FemaleBrute",
             Self::FemaleShort => "FemaleShort",
+            Self::FemaleStout => "FemaleStout",
             Self::MaleRegular => "MaleRegular",
             Self::MaleThin => "MaleThin",
             Self::MaleBrute => "MaleBrute",
             Self::MaleShort => "MaleShort",
+            Self::MaleStout => "MaleStout",
         }
     }
 }

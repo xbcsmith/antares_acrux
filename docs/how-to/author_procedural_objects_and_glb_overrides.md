@@ -223,9 +223,10 @@ You do not need to duplicate default bone sockets on procedural actors.
 
 Set `template` inside `Biped(...)` to any of the built-in GPU-skinned `.ahmt`
 humanoid body types (`FemaleRegular`, `FemaleThin`, `FemaleBrute`,
-`FemaleShort`, `MaleRegular`, `MaleThin`, `MaleBrute`, `MaleShort`), or set
-`template_path` to a campaign-relative `.ahmt` file so a campaign can ship its
-own custom body shapes without touching Rust code:
+`FemaleShort`, `FemaleStout`, `MaleRegular`, `MaleThin`, `MaleBrute`,
+`MaleShort`, `MaleStout`), or set `template_path` to a campaign-relative `.ahmt`
+file so a campaign can ship its own custom body shapes without touching Rust
+code:
 
 ```ron
 (

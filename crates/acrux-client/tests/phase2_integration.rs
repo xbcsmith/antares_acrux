@@ -150,12 +150,18 @@ fn test_each_area_spawns_six_grounded_distinct_party_avatars() {
 #[test]
 fn test_every_interactable_is_reachable_by_approach_then_interact() {
     for area in AREAS {
-        let names: Vec<String> = interactables(&mut app_for(area))
+        let mut app = app_for(area);
+        let names: Vec<String> = interactables(&mut app)
             .into_iter()
             .map(|(_, name)| name)
             .collect();
+        let mut needs_reset = false;
         for name in names {
-            let mut app = app_for(area);
+            if needs_reset {
+                app = app_for(area);
+                needs_reset = false;
+            }
+            app.world_mut().resource_mut::<Seen>().0.clear();
             let Some((uid, _)) = interactables(&mut app)
                 .into_iter()
                 .find(|(_, n)| *n == name)
@@ -163,25 +169,43 @@ fn test_every_interactable_is_reachable_by_approach_then_interact() {
                 panic!("{area}: {name} must exist");
             };
             send(&mut app, GameCommand::Interact { target_uid: uid });
-            frames(&mut app, 600);
-            // A locked door answers with `DoorLocked` once reached. Walking up to a
-            // monster starts a fight instead.
-            let reached = app.world().resource::<Seen>().0.iter().any(|e| {
-                matches!(
-                    e,
-                    GameEvent::Interacted { target_uid, .. }
-                    | GameEvent::DoorLocked { target_uid, .. } if *target_uid == uid
-                ) || matches!(
-                    e,
-                    GameEvent::Combat(acrux_protocol::combat::CombatEvent::Started { .. })
-                )
-            });
+            let mut reached = false;
+            for _ in 0..600 {
+                app.update();
+                // A locked door answers with `DoorLocked` once reached. Walking up to a
+                // monster starts a fight instead.
+                let seen = &app.world().resource::<Seen>().0;
+                let combat_started = seen.iter().any(|e| {
+                    matches!(
+                        e,
+                        GameEvent::Combat(acrux_protocol::combat::CombatEvent::Started { .. })
+                    )
+                });
+                let interacted = seen.iter().any(|e| {
+                    matches!(
+                        e,
+                        GameEvent::Interacted { target_uid, .. }
+                        | GameEvent::DoorLocked { target_uid, .. } if *target_uid == uid
+                    )
+                });
+                if interacted || combat_started {
+                    reached = true;
+                    needs_reset = combat_started;
+                    break;
+                }
+            }
             assert!(
                 reached,
                 "{area}: could not reach {name} from {:?}",
                 lead(&app)
             );
             assert_party_grounded(&app, area);
+            if !needs_reset {
+                send(
+                    &mut app,
+                    GameCommand::Dialogue(acrux_protocol::dialogue::DialogueCommand::End),
+                );
+            }
         }
     }
 }

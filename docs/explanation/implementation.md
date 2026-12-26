@@ -1936,3 +1936,50 @@ flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
   `wayfarer_ambusher` in `monsters.ron` and wired `wayfarer` in `npcs.ron` +
   `wayfarer_challenge` in `dialogues.ron` with both a `Boss` combat branch (with
   `goblin` support) and a peaceful `wayfarer_pacified` resolution.
+
+## Combat Detection and Reinforcement Reference
+
+- Added `docs/reference/combat_detection_and_reinforcements.md` documenting how
+  exploration combat triggers (`ai_profile.perception` in `areas/*.ron`) differ
+  from mid-combat reinforcement joining (`perception_radius_m` in
+  `monsters.ron`, default `15.0` m flat XZ circle with no LOS/FOV/stealth
+  check), how to configure or disable each in RON data, and why nearby goblins
+  can be pulled into the `meadow_goblin` fight.
+
+## Stout Humanoid Body Templates (`FemaleStout` and `MaleStout`)
+
+- **Baked `.ahmt` Templates
+  (`crates/acrux-terrain/assets/humanoid_templates/`)**: Baked
+  `temp/humanoid_female_stout.glb` -> `female_stout.ahmt` (88.7 KB, 2,268 LOD0
+  tris / 888 LOD1 tris) and `temp/humanoid_male_stout.glb` -> `male_stout.ahmt`
+  (88.3 KB, 2,266 LOD0 tris / 864 LOD1 tris) via `make bake-humanoid`.
+- **Domain & Terrain (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`)**: Added
+  `HumanoidTemplate::FemaleStout` and `HumanoidTemplate::MaleStout` (expanding
+  `HumanoidTemplate::BAKED_IN` to 10 variants and `HumanoidTemplate::ALL` to 11
+  variants), embedded both `.ahmt` assets with lazy `OnceLock` caches in
+  `load_builtin_template`, and extended built-in template rig tests.
+- **SDK (`crates/acrux-sdk/src/editor/schema/procedural.rs`,
+  `editor/model_templates.rs`, `gui/models_tab.rs`)**: Added `"FemaleStout"` and
+  `"MaleStout"` to the `HUMANOID_TEMPLATE` schema dropdown (and automatically
+  exposed them in `New from Template...` and the Model Inspector via
+  `HumanoidTemplate::BAKED_IN`), and updated `model_templates` tests.
+- **Test Campaign (`data/test_campaign/data/models.ron`)**: Updated
+  `hero_warden` (used by Brannoc Vale) to `template: MaleStout`,
+  `height_m: 1.50`, `build_bulk: 1.05`, and matching capsule collider
+  (`radius: 0.38`, `height: 0.90`).
+
+## Linter and Integration Test Maintenance
+
+- **Unused Dependency Cleanup (`Cargo.toml`, `crates/acrux-domain/Cargo.toml`,
+  `crates/acrux-terrain/Cargo.toml`)**: Removed the unused `ordered-float`
+  dependency to clear the `cargo::unused_dependencies` warning.
+- **Phase 1 Integration (`crates/acrux-client/tests/phase1_integration.rs`)**:
+  Updated `test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt` to
+  expect all 3 placed structures authored in `outdoor_meadow.ron` (the two ruin
+  pillars and `monster_wyrm_3`).
+- **Phase 2 Integration (`crates/acrux-client/tests/phase2_integration.rs`)**:
+  Optimized `test_every_interactable_is_reachable_by_approach_then_interact` to
+  reuse the headless app across non-combat interactions (closing dialogues with
+  `DialogueCommand::End`) and exit the frame loop as soon as each interactable
+  is reached, cutting runtime from ~96 s to ~22 s.
