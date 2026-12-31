@@ -9,14 +9,15 @@ use super::{
 use crate::actor_animator::BoundActorSkeleton;
 use crate::procedural_models::{
     ModelVisualParams, attach_model_visual, attach_skinned_ahmt_gear,
-    attach_skinned_procedural_gear, stable_variant_seed,
+    attach_skinned_procedural_gear, refresh_actor_body_coverage, stable_variant_seed,
 };
 use acrux_domain::models::{AnimationAction, EquipmentSocket, ModelAssetDef, ModelVisualSource};
-use acrux_domain::procedural::{BodyPlan, HumanoidTemplate, ProceduralModelSpec};
+use acrux_domain::procedural::{BodyPlan, GearTemplate, HumanoidTemplate, ProceduralModelSpec};
 use acrux_domain::types::ContentId;
 use acrux_terrain::ProcLod;
 use acrux_terrain::procgen::{
-    compute_hand_gear_transform, compute_head_gear_fit, generate_gear_with_template,
+    BodyCoverageMask, compute_hand_gear_transform, compute_head_gear_fit,
+    generate_gear_with_template,
 };
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
@@ -182,11 +183,11 @@ pub fn sync_avatar_equipment_sockets(
     mut avatars: Query<(
         Entity,
         &AvatarRig,
-        Option<&BoundActorSkeleton>,
+        Option<&mut BoundActorSkeleton>,
         &mut AvatarEquipment,
     )>,
 ) {
-    for (avatar_entity, rig, bound_skel, mut equipment) in &mut avatars {
+    for (avatar_entity, rig, mut bound_skel, mut equipment) in &mut avatars {
         let sockets_to_remove: Vec<EquipmentSocket> = equipment
             .attached_entities
             .iter()
@@ -223,7 +224,7 @@ pub fn sync_avatar_equipment_sockets(
                 continue;
             };
             if let Some(ModelVisualSource::Ahmt { path }) = item_def.visual_source()
-                && let Some(skel) = bound_skel
+                && let Some(skel) = bound_skel.as_deref()
             {
                 if let Some(attachment_entity) = attach_skinned_ahmt_gear(
                     &mut commands,
@@ -242,7 +243,7 @@ pub fn sync_avatar_equipment_sockets(
             if let Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(gear_spec))) =
                 item_def.visual_source()
                 && gear_spec.template.is_skinned()
-                && let Some(skel) = bound_skel
+                && let Some(skel) = bound_skel.as_deref()
             {
                 if let Some(attachment_entity) = attach_skinned_procedural_gear(
                     &mut commands,
@@ -267,7 +268,8 @@ pub fn sync_avatar_equipment_sockets(
                 continue;
             };
 
-            let socket_tf = socket_fit_transform(&socket, bound_skel, item_def, &mut visuals);
+            let socket_tf =
+                socket_fit_transform(&socket, bound_skel.as_deref(), item_def, &mut visuals);
             let attachment_entity = commands
                 .spawn((
                     SocketAttachment {
@@ -293,7 +295,68 @@ pub fn sync_avatar_equipment_sockets(
                 .attached_entities
                 .insert(socket, attachment_entity);
         }
+
+        if let Some(skel) = bound_skel.as_deref_mut() {
+            let mask = compute_body_coverage_mask(&equipment, &model_db);
+            refresh_actor_body_coverage(&mut commands, skel, mask, &mut visuals);
+        }
     }
+}
+
+fn compute_body_coverage_mask(
+    equipment: &AvatarEquipment,
+    model_db: &ModelDatabaseResource,
+) -> BodyCoverageMask {
+    let mut mask = BodyCoverageMask::default();
+    for (socket, model_id) in &equipment.equipped {
+        let Some(item_def) = model_db.0.get(model_id) else {
+            continue;
+        };
+        let template = match item_def.visual_source() {
+            Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(g))) => Some(g.template),
+            _ => None,
+        };
+        match socket {
+            EquipmentSocket::Chest => match template {
+                Some(GearTemplate::FemaleLeatherTunic) => {
+                    mask.hide_torso = true;
+                    mask.hide_arms = true;
+                    mask.suppress_waist_relief = true;
+                }
+                Some(GearTemplate::MageRobe) => {
+                    mask.hide_torso = true;
+                    mask.hide_arms = true;
+                    mask.hide_legs = true;
+                    mask.suppress_waist_relief = true;
+                }
+                Some(GearTemplate::LeatherTunic) | None => {
+                    mask.hide_torso = true;
+                    mask.suppress_waist_relief = true;
+                }
+                _ => {}
+            },
+            EquipmentSocket::Custom(key) => match key.as_str() {
+                "legs" => {
+                    mask.hide_legs = true;
+                    mask.suppress_waist_relief = true;
+                    mask.suppress_boot_relief = true;
+                }
+                "boots" => {
+                    mask.hide_feet = true;
+                    mask.suppress_boot_relief = true;
+                }
+                "hands" => {
+                    mask.hide_hands = true;
+                }
+                "waist" => {
+                    mask.suppress_waist_relief = true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    mask
 }
 
 /// Computes a measured, wearer-proportional socket transform so rigid `head` gear

@@ -10,14 +10,37 @@
 
 use crate::procgen::builder::{BoneNodeSpec, ProcLod, ProcObjectMesh, ProcSubMesh, value_noise_3d};
 use acrux_domain::procedural::{
-    ActorAttachment, ActorMaterialSpec, BipedSpec, HumanoidTemplate, MaterialSlot,
+    ActorAttachment, ActorMaterialSpec, BipedSpec, GearTemplate, HumanoidTemplate, MaterialSlot,
     ProceduralActorSpec, ProceduralSurfaceKind,
 };
 use bevy_math::{Mat4, Quat, Vec3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 use thiserror::Error;
+
+/// Body regions covered by equipped skinned armor or garments.
+///
+/// Used by [`build_masked_biped_body_mesh`] to cull hidden bare-body triangles
+/// and suppress base-body ankle/waist relief bumps so form-fitting armor can sit
+/// 2–5 mm off the body without poke-through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BodyCoverageMask {
+    /// Hide core torso triangles covered by a fitted chest tunic or armor.
+    pub hide_torso: bool,
+    /// Hide upper/forearm sleeve triangles covered by a sleeved tunic or robe.
+    pub hide_arms: bool,
+    /// Hide hip/thigh/calf triangles covered by fitted pants.
+    pub hide_legs: bool,
+    /// Hide foot and lower-shin triangles covered by fitted boots.
+    pub hide_feet: bool,
+    /// Hide hand and distal wrist triangles covered by fitted gloves.
+    pub hide_hands: bool,
+    /// Suppress base-body waist trim bulge when a belt or tunic is worn.
+    pub suppress_waist_relief: bool,
+    /// Suppress base-body ankle trim bulge when boots or pants are worn.
+    pub suppress_boot_relief: bool,
+}
 
 const AHMT_MAGIC: &[u8; 4] = b"AHMT";
 const AHMT_VERSION: u32 = 1;
@@ -1113,6 +1136,15 @@ fn deform_template_with_relief(
     biped: &BipedSpec,
     bulk: f32,
 ) -> (Vec<Vec3>, Vec<Vec3>) {
+    deform_template_with_mask(lod_mesh, biped, bulk, BodyCoverageMask::default())
+}
+
+fn deform_template_with_mask(
+    lod_mesh: &TemplateLodMesh,
+    biped: &BipedSpec,
+    bulk: f32,
+    mask: BodyCoverageMask,
+) -> (Vec<Vec3>, Vec<Vec3>) {
     let mut deformed_positions: Vec<Vec3> = lod_mesh
         .vertices
         .iter()
@@ -1122,24 +1154,306 @@ fn deform_template_with_relief(
     let pre_relief_normals =
         recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
 
-    // Subtle 3D relief on base template boots and waist belt so trim seams catch light crisply.
+    // Subtle 2-3 mm relief on base template boots and waist seam when bare; suppressed
+    // automatically when real boots, pants, tunics, or belts are worn.
     for (i, tv) in lod_mesh.vertices.iter().enumerate() {
         if tv.zone == ZONE_BOOTS_TRIM {
             let n = pre_relief_normals[i];
             let lift = if tv.position.y <= 0.185 {
-                let sole_fade = smoothstep01(0.012, 0.035, tv.position.y);
-                let cuff_lip = smoothstep01(0.145, 0.172, tv.position.y);
-                (0.0040 + 0.0040 * cuff_lip) * sole_fade * biped.height_m
+                if mask.suppress_boot_relief || mask.hide_feet {
+                    0.0
+                } else {
+                    let sole_fade = smoothstep01(0.012, 0.035, tv.position.y);
+                    let cuff_lip = smoothstep01(0.145, 0.172, tv.position.y);
+                    (0.0012 + 0.0010 * cuff_lip) * sole_fade * biped.height_m
+                }
+            } else if mask.suppress_waist_relief || mask.hide_torso {
+                0.0
             } else {
-                0.0085 * biped.height_m
+                0.0014 * biped.height_m
             };
-            deformed_positions[i] += n * lift;
+            if lift > 0.0 {
+                deformed_positions[i] += n * lift;
+            }
         }
     }
 
     let smooth_normals =
         recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
     (deformed_positions, smooth_normals)
+}
+
+fn triangle_is_covered_by_mask(
+    template: &HumanoidTemplateData,
+    v0: &TemplateVertex,
+    v1: &TemplateVertex,
+    v2: &TemplateVertex,
+    mask: BodyCoverageMask,
+) -> bool {
+    if !(mask.hide_torso || mask.hide_arms || mask.hide_legs || mask.hide_feet || mask.hide_hands) {
+        return false;
+    }
+    let bone_weight_sum = |v: &TemplateVertex, pred: fn(&str) -> bool| -> f32 {
+        let mut s = 0.0_f32;
+        for k in 0..4 {
+            let w = v.joint_weights[k];
+            if w > 0.0
+                && let Some(b) = template.bones.get(usize::from(v.joint_indices[k]))
+                && pred(b.name.as_str())
+            {
+                s += w;
+            }
+        }
+        s
+    };
+    let avg_y = (v0.position.y + v1.position.y + v2.position.y) / 3.0;
+    let avg_arm = (bone_weight_sum(v0, |n| {
+        matches!(
+            n,
+            "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+        )
+    }) + bone_weight_sum(v1, |n| {
+        matches!(
+            n,
+            "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+        )
+    }) + bone_weight_sum(v2, |n| {
+        matches!(
+            n,
+            "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+        )
+    })) / 3.0;
+    let avg_hand = (bone_weight_sum(v0, |n| matches!(n, "hand_l" | "hand_r"))
+        + bone_weight_sum(v1, |n| matches!(n, "hand_l" | "hand_r"))
+        + bone_weight_sum(v2, |n| matches!(n, "hand_l" | "hand_r")))
+        / 3.0;
+    let avg_forearm = (bone_weight_sum(v0, |n| matches!(n, "forearm_l" | "forearm_r"))
+        + bone_weight_sum(v1, |n| matches!(n, "forearm_l" | "forearm_r"))
+        + bone_weight_sum(v2, |n| matches!(n, "forearm_l" | "forearm_r")))
+        / 3.0;
+    let avg_leg = (bone_weight_sum(v0, |n| {
+        matches!(
+            n,
+            "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+        )
+    }) + bone_weight_sum(v1, |n| {
+        matches!(
+            n,
+            "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+        )
+    }) + bone_weight_sum(v2, |n| {
+        matches!(
+            n,
+            "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+        )
+    })) / 3.0;
+
+    if mask.hide_feet && avg_y <= 0.215 && avg_leg > 0.55 {
+        return true;
+    }
+    if mask.hide_legs && (0.080..=0.535).contains(&avg_y) && avg_arm < 0.20 {
+        return true;
+    }
+    if mask.hide_hands && avg_hand > 0.30 {
+        return true;
+    }
+    if mask.hide_torso && (0.550..=0.790).contains(&avg_y) && avg_arm < 0.35 {
+        return true;
+    }
+    if mask.hide_arms && avg_arm > 0.45 && avg_hand < 0.12 && avg_forearm < 0.65 {
+        return true;
+    }
+    false
+}
+
+/// Rebuilds a skinned humanoid actor's body [`ProcObjectMesh`] with [`BodyCoverageMask`]
+/// culling and relief suppression applied, sharing the actor's existing skeleton and
+/// inverse bind poses.
+///
+/// Returns `None` for non-template (`ProceduralLoft`) bipeds.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::procedural::{
+///     BipedSpec, BodyPlan, HumanoidTemplate, ProceduralActorSpec, ProceduralModelSpec,
+/// };
+/// use acrux_terrain::procgen::{BodyCoverageMask, ProcLod, build_masked_biped_body_mesh};
+///
+/// let biped = BipedSpec {
+///     template: HumanoidTemplate::FemaleRegular,
+///     ..BipedSpec::default()
+/// };
+/// let actor = ProceduralActorSpec {
+///     body_plan: BodyPlan::Biped(biped.clone()),
+///     ..ProceduralActorSpec::default()
+/// };
+/// let bones = ProceduralModelSpec::Actor(actor.clone()).expected_bone_names();
+/// let bare = build_masked_biped_body_mesh(
+///     &actor,
+///     &biped,
+///     1,
+///     ProcLod::Lod0,
+///     &bones,
+///     BodyCoverageMask::default(),
+/// );
+/// let clothed = build_masked_biped_body_mesh(
+///     &actor,
+///     &biped,
+///     1,
+///     ProcLod::Lod0,
+///     &bones,
+///     BodyCoverageMask { hide_legs: true, hide_feet: true, ..BodyCoverageMask::default() },
+/// );
+/// assert!(bare.is_some() && clothed.is_some());
+/// if let (Some(b), Some(c)) = (bare, clothed) {
+///     assert!(c.triangle_count() < b.triangle_count());
+/// }
+/// ```
+#[must_use]
+pub fn build_masked_biped_body_mesh(
+    spec: &ProceduralActorSpec,
+    biped: &BipedSpec,
+    seed: u64,
+    lod: ProcLod,
+    target_bone_names: &[String],
+    mask: BodyCoverageMask,
+) -> Option<ProcObjectMesh> {
+    let template = load_builtin_template(biped.template)?;
+    if template.lods.is_empty() {
+        return None;
+    }
+    let jitter =
+        (value_noise_3d(Vec3::new(1.43, 0.71, 1.37), seed ^ 0xA1B2_C3D4) * 2.0 - 1.0) * 0.03;
+    let bulk = biped.build_bulk * (1.0 + jitter);
+
+    let index_map: BTreeMap<String, usize> = target_bone_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.clone(), i))
+        .collect();
+    let bone_remap: Vec<u16> = template
+        .bones
+        .iter()
+        .map(|tb| index_map.get(&tb.name).copied().unwrap_or(0) as u16)
+        .collect();
+
+    let lod_idx = match lod {
+        ProcLod::Lod0 => 0,
+        ProcLod::Lod1 => 1.min(template.lods.len().saturating_sub(1)),
+    };
+    let lod_mesh = &template.lods[lod_idx];
+    let (deformed_positions, smooth_normals) =
+        deform_template_with_mask(lod_mesh, biped, bulk, mask);
+
+    let mut buckets: BTreeMap<ProceduralSurfaceKind, (ProcSubMesh, BTreeMap<u16, u32>)> =
+        BTreeMap::new();
+    for &tri in lod_mesh.indices.as_chunks::<3>().0 {
+        let v0 = &lod_mesh.vertices[usize::from(tri[0])];
+        let v1 = &lod_mesh.vertices[usize::from(tri[1])];
+        let v2 = &lod_mesh.vertices[usize::from(tri[2])];
+        if triangle_is_covered_by_mask(template, v0, v1, v2, mask) {
+            continue;
+        }
+        let eff_zone = |tv: &TemplateVertex| -> u8 {
+            if tv.zone == ZONE_BOOTS_TRIM {
+                if tv.position.y <= 0.30 && (mask.suppress_boot_relief || mask.hide_feet) {
+                    return ZONE_LOWER_OUTFIT;
+                }
+                if tv.position.y > 0.30 && (mask.suppress_waist_relief || mask.hide_torso) {
+                    return ZONE_UPPER_OUTFIT;
+                }
+            }
+            tv.zone
+        };
+        let surface = pick_triangle_surface(eff_zone(v0), eff_zone(v1), eff_zone(v2));
+        let (sub, remap) = buckets.entry(surface).or_insert_with(|| {
+            let mat = surface_material(spec, surface);
+            let mut s = ProcSubMesh::new(surface);
+            s.base_color = mat.base_color;
+            s.roughness = mat.roughness.clamp(0.04, 1.0);
+            s.metallic = mat.metallic.clamp(0.0, 1.0);
+            s.emissive = mat.emissive;
+            (s, BTreeMap::new())
+        });
+        for src_idx in tri {
+            let dst_idx = if let Some(&existing) = remap.get(&src_idx) {
+                existing
+            } else {
+                let s_i = usize::from(src_idx);
+                let tv = &lod_mesh.vertices[s_i];
+                let p = deformed_positions[s_i];
+                let n = smooth_normals[s_i];
+                let shade = (tv.ao * zone_shade(tv.zone)).clamp(0.55, 1.0);
+                let out_i = sub.positions.len() as u32;
+                sub.positions.push([p.x, p.y, p.z]);
+                sub.normals.push([n.x, n.y, n.z]);
+                sub.uvs.push(tv.uv);
+                sub.wind_weights.push([p.y.max(0.0), 0.0]);
+                sub.colors.push([shade, shade, shade, 1.0]);
+                sub.joint_indices.push(
+                    tv.joint_indices
+                        .map(|ji| bone_remap.get(usize::from(ji)).copied().unwrap_or(0)),
+                );
+                sub.joint_weights.push(tv.joint_weights);
+                remap.insert(src_idx, out_i);
+                out_i
+            };
+            sub.indices.push(dst_idx);
+        }
+    }
+
+    for attachment in &spec.attachments {
+        if let ActorAttachment::TorsoGarment {
+            length_ratio,
+            flare,
+            material,
+        } = *attachment
+        {
+            append_skinned_torso_garment(
+                &mut buckets,
+                lod_mesh,
+                &deformed_positions,
+                &smooth_normals,
+                &bone_remap,
+                &index_map,
+                spec,
+                biped,
+                lod,
+                length_ratio,
+                flare,
+                material,
+            );
+        }
+    }
+
+    let mut submeshes = Vec::new();
+    let mut bounds_min = [f32::INFINITY; 3];
+    let mut bounds_max = [f32::NEG_INFINITY; 3];
+    let mut has_verts = false;
+    for (sub, _) in buckets.into_values() {
+        if sub.indices.is_empty() {
+            continue;
+        }
+        for p in &sub.positions {
+            has_verts = true;
+            for axis in 0..3 {
+                bounds_min[axis] = bounds_min[axis].min(p[axis]);
+                bounds_max[axis] = bounds_max[axis].max(p[axis]);
+            }
+        }
+        submeshes.push(sub);
+    }
+
+    Some(if has_verts {
+        ProcObjectMesh {
+            submeshes,
+            bounds_min,
+            bounds_max,
+        }
+    } else {
+        ProcObjectMesh::empty()
+    })
 }
 
 fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
@@ -1627,9 +1941,9 @@ fn retarget_and_clear_gear_positions(
 
         if let Some((q, n_q)) = best_hit {
             let min_clear = if lod_mesh.vertices[idx].position.y <= 0.19 {
-                0.0022 * h
+                0.0018 * h
             } else {
-                0.0052 * h
+                0.0024 * h
             };
             let signed = (*gp - q).dot(n_q);
             if signed < min_clear {
@@ -1764,6 +2078,639 @@ pub fn build_skinned_gear_mesh(
         bounds_min,
         bounds_max,
     }
+}
+
+/// Returns `true` when `template` uses the body-derived second-skin generator
+/// ([`build_second_skin_gear_mesh`]) for tight anatomical garments that conform
+/// 1:1 to every [`HumanoidTemplate`] build without bulkiness.
+#[must_use]
+pub const fn uses_second_skin_generator(template: GearTemplate) -> bool {
+    matches!(
+        template,
+        GearTemplate::FemaleLeatherPants
+            | GearTemplate::LeatherBoots
+            | GearTemplate::ThighHighBoots
+            | GearTemplate::LeatherGloves
+    )
+}
+
+/// Generates a form-fitting, body-derived GPU-skinned [`ProcObjectMesh`] directly from
+/// the wearer's own [`HumanoidTemplate`] mesh for tight-fitting garments (`FemaleLeatherPants`,
+/// `LeatherBoots`, `ThighHighBoots`, `LeatherGloves`).
+///
+/// Shares 1:1 anatomical contours (offset outward by 2.4–4.6 mm along smooth normals) and
+/// 1:1 bone weights with the wearer's body mesh, plus sculpted cuffs, waistbands, soles,
+/// and closed rim bevels so tight gear fits all 10 humanoid builds like a second skin.
+/// Returns `None` if `template` is not a second-skin garment or if `biped.template` is
+/// [`HumanoidTemplate::ProceduralLoft`].
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::procedural::{
+///     ActorMaterialSpec, BipedSpec, BodyPlan, GearTemplate, HumanoidTemplate,
+///     ProceduralActorSpec, ProceduralModelSpec,
+/// };
+/// use acrux_terrain::procgen::{ProcLod, build_second_skin_gear_mesh};
+///
+/// let biped = BipedSpec {
+///     template: HumanoidTemplate::FemaleThin,
+///     ..BipedSpec::default()
+/// };
+/// let actor = ProceduralActorSpec {
+///     body_plan: BodyPlan::Biped(biped.clone()),
+///     ..ProceduralActorSpec::default()
+/// };
+/// let bones = ProceduralModelSpec::Actor(actor).expected_bone_names();
+/// let pants = build_second_skin_gear_mesh(
+///     GearTemplate::FemaleLeatherPants,
+///     &biped,
+///     1,
+///     ProcLod::Lod0,
+///     &bones,
+///     &ActorMaterialSpec::default(),
+///     &ActorMaterialSpec::default(),
+/// );
+/// assert!(pants.is_some());
+/// if let Some(m) = pants {
+///     assert!(!m.is_empty());
+///     assert!(m.submeshes[0].is_skinned());
+/// }
+/// ```
+#[must_use]
+pub fn build_second_skin_gear_mesh(
+    template: GearTemplate,
+    biped: &BipedSpec,
+    seed: u64,
+    lod: ProcLod,
+    target_bone_names: &[String],
+    primary: &ActorMaterialSpec,
+    trim: &ActorMaterialSpec,
+) -> Option<ProcObjectMesh> {
+    if !uses_second_skin_generator(template) {
+        return None;
+    }
+    let wearer = load_builtin_template(biped.template)?;
+    if wearer.lods.is_empty() {
+        return None;
+    }
+
+    let h = biped.height_m.max(0.40);
+    let jitter =
+        (value_noise_3d(Vec3::new(1.43, 0.71, 1.37), seed ^ 0xA1B2_C3D4) * 2.0 - 1.0) * 0.03;
+    let bulk = biped.build_bulk * (1.0 + jitter);
+
+    let target_map: BTreeMap<&str, u16> = target_bone_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i as u16))
+        .collect();
+    let fallback_bone = target_map.get("hips").copied().unwrap_or(0);
+    let bone_remap: Vec<u16> = wearer
+        .bones
+        .iter()
+        .map(|tb| {
+            target_map
+                .get(tb.name.as_str())
+                .copied()
+                .unwrap_or(fallback_bone)
+        })
+        .collect();
+
+    let lod_idx = match lod {
+        ProcLod::Lod0 => 0,
+        ProcLod::Lod1 => 1.min(wearer.lods.len().saturating_sub(1)),
+    };
+    let lod_mesh = &wearer.lods[lod_idx];
+    // Start from the pure, un-bulged anatomical body surface so tight gear never inherits
+    // bare-body waist/ankle relief bumps.
+    let (body_pos, body_nrm) = deform_template_with_mask(
+        lod_mesh,
+        biped,
+        bulk,
+        BodyCoverageMask {
+            suppress_waist_relief: true,
+            suppress_boot_relief: true,
+            ..BodyCoverageMask::default()
+        },
+    );
+
+    let unit_bind = compute_template_bind_world(&wearer.bones);
+    let bone_pos = |name: &str| -> Option<Vec3> {
+        wearer
+            .bones
+            .iter()
+            .position(|b| b.name == name)
+            .map(|i| unit_bind[i].0)
+    };
+    let elbow_l = bone_pos("forearm_l").unwrap_or(Vec3::new(0.20, 0.68, 0.0));
+    let wrist_l = bone_pos("hand_l").unwrap_or(Vec3::new(0.29, 0.58, 0.0));
+    let elbow_r = bone_pos("forearm_r").unwrap_or(Vec3::new(-0.20, 0.68, 0.0));
+    let wrist_r = bone_pos("hand_r").unwrap_or(Vec3::new(-0.29, 0.58, 0.0));
+
+    let forearm_proj = |p_u: Vec3| -> f32 {
+        let (el, wr) = if p_u.x >= 0.0 {
+            (elbow_l, wrist_l)
+        } else {
+            (elbow_r, wrist_r)
+        };
+        let axis = wr - el;
+        let len_sq = axis.length_squared().max(1e-6);
+        (p_u - el).dot(axis) / len_sq
+    };
+
+    let bone_w = |tv: &TemplateVertex, pred: fn(&str) -> bool| -> f32 {
+        let mut s = 0.0_f32;
+        for k in 0..4 {
+            let w = tv.joint_weights[k];
+            if w > 0.0
+                && let Some(b) = wearer.bones.get(usize::from(tv.joint_indices[k]))
+                && pred(b.name.as_str())
+            {
+                s += w;
+            }
+        }
+        s
+    };
+
+    // 1. Build a clippable vertex soup from the wearer's body and clip triangles against
+    //    exact horizontal/forearm planes so cuffs, waistbands, and boot soles are razor-straight.
+    #[derive(Clone, Copy)]
+    struct ClipVert {
+        unit_pos: Vec3,
+        body_pos: Vec3,
+        body_nrm: Vec3,
+        uv: [f32; 2],
+        ao: f32,
+        joint_indices: [u16; 4],
+        joint_weights: [f32; 4],
+    }
+
+    let lerp_vert = |a: ClipVert, b: ClipVert, t: f32| -> ClipVert {
+        let u = t.clamp(0.0, 1.0);
+        // Merge influencing joints from both endpoints and keep top 4 normalized weights.
+        let mut combined: [(u16, f32); 8] = [(0, 0.0); 8];
+        let mut len = 0usize;
+        let mut push_w = |ji: u16, w: f32| {
+            if w <= 1e-6 {
+                return;
+            }
+            for item in combined.iter_mut().take(len) {
+                if item.0 == ji {
+                    item.1 += w;
+                    return;
+                }
+            }
+            if len < 8 {
+                combined[len] = (ji, w);
+                len += 1;
+            }
+        };
+        for k in 0..4 {
+            push_w(a.joint_indices[k], a.joint_weights[k] * (1.0 - u));
+            push_w(b.joint_indices[k], b.joint_weights[k] * u);
+        }
+        combined[..len].sort_by(|x, y| y.1.total_cmp(&x.1));
+        let mut ji = [fallback_bone; 4];
+        let mut jw = [0.0_f32; 4];
+        let mut sum = 0.0_f32;
+        for k in 0..4.min(len) {
+            ji[k] = combined[k].0;
+            jw[k] = combined[k].1;
+            sum += jw[k];
+        }
+        if sum > 1e-6 {
+            for w in &mut jw {
+                *w /= sum;
+            }
+        } else {
+            jw[0] = 1.0;
+        }
+        ClipVert {
+            unit_pos: a.unit_pos.lerp(b.unit_pos, u),
+            body_pos: a.body_pos.lerp(b.body_pos, u),
+            body_nrm: a
+                .body_nrm
+                .lerp(b.body_nrm, u)
+                .try_normalize()
+                .unwrap_or(a.body_nrm),
+            uv: [
+                a.uv[0] + (b.uv[0] - a.uv[0]) * u,
+                a.uv[1] + (b.uv[1] - a.uv[1]) * u,
+            ],
+            ao: a.ao + (b.ao - a.ao) * u,
+            joint_indices: ji,
+            joint_weights: jw,
+        }
+    };
+
+    let clip_tris_keep_ge = |tris: Vec<[ClipVert; 3]>,
+                             scalar: &dyn Fn(ClipVert) -> f32,
+                             cut: f32|
+     -> Vec<[ClipVert; 3]> {
+        let mut out = Vec::with_capacity(tris.len());
+        for tri in tris {
+            let d = [
+                scalar(tri[0]) - cut,
+                scalar(tri[1]) - cut,
+                scalar(tri[2]) - cut,
+            ];
+            let mut poly: [ClipVert; 4] = [tri[0]; 4];
+            let mut n = 0usize;
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                let (vi, vj) = (tri[i], tri[j]);
+                let (di, dj) = (d[i], d[j]);
+                if di >= 0.0 && n < 4 {
+                    poly[n] = vi;
+                    n += 1;
+                }
+                if (di >= 0.0) != (dj >= 0.0) && n < 4 {
+                    let denom = di - dj;
+                    let t = if denom.abs() > 1e-7 { di / denom } else { 0.5 };
+                    poly[n] = lerp_vert(vi, vj, t);
+                    n += 1;
+                }
+            }
+            if n >= 3 {
+                out.push([poly[0], poly[1], poly[2]]);
+            }
+            if n == 4 {
+                out.push([poly[0], poly[2], poly[3]]);
+            }
+        }
+        out
+    };
+
+    let mut base_verts: Vec<ClipVert> = Vec::with_capacity(lod_mesh.vertices.len());
+    for (i, tv) in lod_mesh.vertices.iter().enumerate() {
+        base_verts.push(ClipVert {
+            unit_pos: tv.position,
+            body_pos: body_pos[i],
+            body_nrm: body_nrm[i],
+            uv: tv.uv,
+            ao: tv.ao,
+            joint_indices: tv.joint_indices.map(|ji| {
+                bone_remap
+                    .get(usize::from(ji))
+                    .copied()
+                    .unwrap_or(fallback_bone)
+            }),
+            joint_weights: tv.joint_weights,
+        });
+    }
+
+    let mut raw_tris: Vec<[ClipVert; 3]> = Vec::new();
+    for &[t0, t1, t2] in lod_mesh.indices.as_chunks::<3>().0 {
+        let (i0, i1, i2) = (usize::from(t0), usize::from(t1), usize::from(t2));
+        let (v0, v1, v2) = (
+            &lod_mesh.vertices[i0],
+            &lod_mesh.vertices[i1],
+            &lod_mesh.vertices[i2],
+        );
+        let c = (v0.position + v1.position + v2.position) / 3.0;
+        let arm_w = (bone_w(v0, |n| {
+            matches!(
+                n,
+                "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+            )
+        }) + bone_w(v1, |n| {
+            matches!(
+                n,
+                "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+            )
+        }) + bone_w(v2, |n| {
+            matches!(
+                n,
+                "upper_arm_l" | "upper_arm_r" | "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+            )
+        })) / 3.0;
+        let keep_broad = match template {
+            GearTemplate::FemaleLeatherPants => (0.02..=0.62).contains(&c.y) && arm_w < 0.25,
+            GearTemplate::LeatherBoots => {
+                let leg_w = (bone_w(v0, |n| {
+                    matches!(n, "shin_l" | "shin_r" | "foot_l" | "foot_r")
+                }) + bone_w(v1, |n| {
+                    matches!(n, "shin_l" | "shin_r" | "foot_l" | "foot_r")
+                }) + bone_w(v2, |n| {
+                    matches!(n, "shin_l" | "shin_r" | "foot_l" | "foot_r")
+                })) / 3.0;
+                c.y <= 0.32 && leg_w > 0.35
+            }
+            GearTemplate::ThighHighBoots => {
+                let leg_w = (bone_w(v0, |n| {
+                    matches!(
+                        n,
+                        "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+                    )
+                }) + bone_w(v1, |n| {
+                    matches!(
+                        n,
+                        "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+                    )
+                }) + bone_w(v2, |n| {
+                    matches!(
+                        n,
+                        "thigh_l" | "thigh_r" | "shin_l" | "shin_r" | "foot_l" | "foot_r"
+                    )
+                })) / 3.0;
+                c.y <= 0.44 && leg_w > 0.50 && (c.y < 0.30 || c.x.abs() > 0.008)
+            }
+            GearTemplate::LeatherGloves => {
+                let hand_w = (bone_w(v0, |n| matches!(n, "hand_l" | "hand_r"))
+                    + bone_w(v1, |n| matches!(n, "hand_l" | "hand_r"))
+                    + bone_w(v2, |n| matches!(n, "hand_l" | "hand_r")))
+                    / 3.0;
+                let fore_w = (bone_w(v0, |n| matches!(n, "forearm_l" | "forearm_r"))
+                    + bone_w(v1, |n| matches!(n, "forearm_l" | "forearm_r"))
+                    + bone_w(v2, |n| matches!(n, "forearm_l" | "forearm_r")))
+                    / 3.0;
+                hand_w > 0.02 || (fore_w > 0.20 && forearm_proj(c) >= 0.15)
+            }
+            _ => false,
+        };
+        if keep_broad {
+            raw_tris.push([base_verts[i0], base_verts[i1], base_verts[i2]]);
+        }
+    }
+
+    // Apply exact plane clips so every cuff, waistband, and hem is a razor-straight line.
+    let clipped_tris = match template {
+        GearTemplate::FemaleLeatherPants => {
+            let t1 = clip_tris_keep_ge(raw_tris, &|v| v.unit_pos.y, 0.058);
+            clip_tris_keep_ge(t1, &|v| -v.unit_pos.y, -0.572)
+        }
+        GearTemplate::LeatherBoots => clip_tris_keep_ge(raw_tris, &|v| -v.unit_pos.y, -0.242),
+        GearTemplate::ThighHighBoots => clip_tris_keep_ge(raw_tris, &|v| -v.unit_pos.y, -0.372),
+        GearTemplate::LeatherGloves => {
+            clip_tris_keep_ge(raw_tris, &|v| forearm_proj(v.unit_pos), 0.44)
+        }
+        _ => Vec::new(),
+    };
+    if clipped_tris.is_empty() {
+        return None;
+    }
+
+    // Weld identical clipped vertices by quantized spatial key so normals and boundary edges match cleanly.
+    let mut verts: Vec<ClipVert> = Vec::with_capacity(clipped_tris.len());
+    let mut weld_map: HashMap<(i32, i32, i32), usize> = HashMap::new();
+    let mut selected_tris: Vec<[usize; 3]> = Vec::with_capacity(clipped_tris.len());
+    for tri in clipped_tris {
+        let mut idxs = [0usize; 3];
+        for k in 0..3 {
+            let p = tri[k].unit_pos;
+            let key = (
+                (p.x * 20_000.0).round() as i32,
+                (p.y * 20_000.0).round() as i32,
+                (p.z * 20_000.0).round() as i32,
+            );
+            idxs[k] = *weld_map.entry(key).or_insert_with(|| {
+                let idx = verts.len();
+                verts.push(tri[k]);
+                idx
+            });
+        }
+        if idxs[0] != idxs[1] && idxs[1] != idxs[2] && idxs[2] != idxs[0] {
+            selected_tris.push(idxs);
+        }
+    }
+    if selected_tris.is_empty() {
+        return None;
+    }
+
+    // 2. Compute sleek offset, seam crease AO, and subtle sole/cuff shaping per welded vertex.
+    let mut gear_pos: Vec<Vec3> = Vec::with_capacity(verts.len());
+    let mut gear_ao: Vec<f32> = Vec::with_capacity(verts.len());
+    let mut is_trim_vert: Vec<bool> = Vec::with_capacity(verts.len());
+
+    for cv in &verts {
+        let p = cv.body_pos;
+        let n = cv.body_nrm;
+        let y_u = cv.unit_pos.y;
+        let (offset, ao_mul, trim_flag) = match template {
+            GearTemplate::FemaleLeatherPants => {
+                let base = 0.0017 * h;
+                let waist_band = smoothstep01(0.535, 0.548, y_u);
+                let hem_band = 1.0 - smoothstep01(0.062, 0.076, y_u);
+                let waist_crease = 1.0 - 0.18 * (-((y_u - 0.535) / 0.008).powi(2)).exp();
+                let side_seam = 1.0 - 0.07 * smoothstep01(0.84, 0.96, n.x.abs());
+                (
+                    base + waist_band * 0.0018 * h + hem_band * 0.0008 * h,
+                    waist_crease * side_seam,
+                    false,
+                )
+            }
+            GearTemplate::LeatherBoots => {
+                let base = 0.0024 * h;
+                let sole = 1.0 - smoothstep01(0.012, 0.022, y_u);
+                let cuff = smoothstep01(0.208, 0.226, y_u);
+                let cuff_crease = 1.0 - 0.22 * (-((y_u - 0.208) / 0.008).powi(2)).exp();
+                let sole_crease = 1.0 - 0.18 * (-((y_u - 0.020) / 0.006).powi(2)).exp();
+                (
+                    base + sole * 0.0016 * h + cuff * 0.0024 * h,
+                    cuff_crease * sole_crease,
+                    y_u <= 0.018,
+                )
+            }
+            GearTemplate::ThighHighBoots => {
+                // Slightly outside FemaleLeatherPants (+0.0017H) so pants tuck cleanly inside.
+                let base = 0.0028 * h;
+                let sole = 1.0 - smoothstep01(0.012, 0.022, y_u);
+                let cuff = smoothstep01(0.338, 0.356, y_u);
+                let cuff_crease = 1.0 - 0.22 * (-((y_u - 0.338) / 0.009).powi(2)).exp();
+                let sole_crease = 1.0 - 0.18 * (-((y_u - 0.020) / 0.006).powi(2)).exp();
+                let knee_shade = 1.0 - 0.08 * (-((y_u - 0.245) / 0.018).powi(2)).exp();
+                (
+                    base + sole * 0.0016 * h + cuff * 0.0024 * h,
+                    cuff_crease * sole_crease * knee_shade,
+                    y_u <= 0.018,
+                )
+            }
+            GearTemplate::LeatherGloves => {
+                let proj = forearm_proj(cv.unit_pos);
+                let hand_tight = 0.0015 * h;
+                let cuff_flare = (1.0 - smoothstep01(0.44, 0.80, proj)) * 0.0022 * h;
+                let wrist_strap = (-((proj - 0.86) / 0.06).powi(2)).exp() * 0.0011 * h;
+                let wrist_crease = 1.0 - 0.18 * (-((proj - 0.78) / 0.045).powi(2)).exp();
+                (hand_tight + cuff_flare + wrist_strap, wrist_crease, false)
+            }
+            _ => (0.002 * h, 1.0, false),
+        };
+        let mut gp = p + n * offset;
+        if matches!(
+            template,
+            GearTemplate::LeatherBoots | GearTemplate::ThighHighBoots
+        ) && y_u < 0.018
+        {
+            gp.y = gp.y.max(0.0);
+        }
+        gear_pos.push(gp);
+        gear_ao.push((cv.ao * ao_mul).clamp(0.55, 1.0));
+        is_trim_vert.push(trim_flag);
+    }
+
+    // Recompute crisp normals over the selected garment surface only.
+    let mut g_nrm = vec![Vec3::ZERO; verts.len()];
+    for &[i0, i1, i2] in &selected_tris {
+        let fnrm = (gear_pos[i1] - gear_pos[i0]).cross(gear_pos[i2] - gear_pos[i0]);
+        g_nrm[i0] += fnrm;
+        g_nrm[i1] += fnrm;
+        g_nrm[i2] += fnrm;
+    }
+    for (i, n) in g_nrm.iter_mut().enumerate() {
+        *n = if n.length_squared() > 1e-10 {
+            n.normalize()
+        } else {
+            verts[i].body_nrm
+        };
+    }
+
+    // 3. Emit primary + optional trim (boot sole) submeshes with exact 1:1 bone weights.
+    let make_sub = |surface: ProceduralSurfaceKind, mat: &ActorMaterialSpec| {
+        let mut s = ProcSubMesh::new(surface);
+        s.base_color = mat.base_color;
+        s.roughness = mat.roughness.clamp(0.04, 1.0);
+        s.metallic = mat.metallic.clamp(0.0, 1.0);
+        s.emissive = mat.emissive;
+        s
+    };
+    let sole_mat = ActorMaterialSpec {
+        base_color: [
+            (trim.base_color[0] * 0.42).clamp(0.05, 0.25),
+            (trim.base_color[1] * 0.42).clamp(0.04, 0.20),
+            (trim.base_color[2] * 0.42).clamp(0.03, 0.16),
+            1.0,
+        ],
+        roughness: 0.90,
+        metallic: 0.02,
+        emissive: [0.0, 0.0, 0.0, 0.0],
+    };
+    let mut main_sub = make_sub(ProceduralSurfaceKind::ActorPrimary, primary);
+    let mut sole_sub = make_sub(ProceduralSurfaceKind::ActorTrim, &sole_mat);
+    let mut main_remap: HashMap<usize, u32> = HashMap::new();
+    let mut sole_remap: HashMap<usize, u32> = HashMap::new();
+
+    let push_vert = |sub: &mut ProcSubMesh,
+                     remap: &mut HashMap<usize, u32>,
+                     vi: usize,
+                     pos: Vec3,
+                     nrm: Vec3,
+                     ao: f32|
+     -> u32 {
+        if let Some(&existing) = remap.get(&vi) {
+            return existing;
+        }
+        let cv = &verts[vi];
+        let out_i = sub.positions.len() as u32;
+        sub.positions.push([pos.x, pos.y, pos.z]);
+        sub.normals.push([nrm.x, nrm.y, nrm.z]);
+        sub.uvs.push(cv.uv);
+        sub.wind_weights.push([pos.y.max(0.0), 0.0]);
+        sub.colors.push([ao, ao, ao, 1.0]);
+        sub.joint_indices.push(cv.joint_indices);
+        sub.joint_weights.push(cv.joint_weights);
+        remap.insert(vi, out_i);
+        out_i
+    };
+
+    // Track undirected edges to find open cuff/waistband boundaries for closed 3D rim bevels.
+    let mut edge_counts: HashMap<(usize, usize), u32> = HashMap::new();
+    for &[i0, i1, i2] in &selected_tris {
+        for &(a, b) in &[(i0, i1), (i1, i2), (i2, i0)] {
+            let key = if a < b { (a, b) } else { (b, a) };
+            *edge_counts.entry(key).or_insert(0) += 1;
+        }
+        let use_sole = is_trim_vert[i0] && is_trim_vert[i1] && is_trim_vert[i2];
+        let (sub, remap) = if use_sole {
+            (&mut sole_sub, &mut sole_remap)
+        } else {
+            (&mut main_sub, &mut main_remap)
+        };
+        let o0 = push_vert(sub, remap, i0, gear_pos[i0], g_nrm[i0], gear_ao[i0]);
+        let o1 = push_vert(sub, remap, i1, gear_pos[i1], g_nrm[i1], gear_ao[i1]);
+        let o2 = push_vert(sub, remap, i2, gear_pos[i2], g_nrm[i2], gear_ao[i2]);
+        sub.indices.extend_from_slice(&[o0, o1, o2]);
+    }
+
+    // 4. Close open cuff/waistband edges with an inward thickness bevel back to the body surface.
+    let mut inner_remap: HashMap<usize, u32> = HashMap::new();
+    let push_inner = |sub: &mut ProcSubMesh, remap: &mut HashMap<usize, u32>, vi: usize| -> u32 {
+        if let Some(&existing) = remap.get(&vi) {
+            return existing;
+        }
+        let cv = &verts[vi];
+        let p_in = cv.body_pos - cv.body_nrm * (0.0005 * h);
+        let n_in = (cv.body_pos - gear_pos[vi])
+            .try_normalize()
+            .unwrap_or(cv.body_nrm);
+        let out_i = sub.positions.len() as u32;
+        sub.positions.push([p_in.x, p_in.y, p_in.z]);
+        sub.normals.push([n_in.x, n_in.y, n_in.z]);
+        sub.uvs.push(cv.uv);
+        sub.wind_weights.push([p_in.y.max(0.0), 0.0]);
+        sub.colors.push([0.60, 0.60, 0.60, 1.0]);
+        sub.joint_indices.push(cv.joint_indices);
+        sub.joint_weights.push(cv.joint_weights);
+        remap.insert(vi, out_i);
+        out_i
+    };
+
+    for &[i0, i1, i2] in &selected_tris {
+        for &(a, b) in &[(i0, i1), (i1, i2), (i2, i0)] {
+            let key = if a < b { (a, b) } else { (b, a) };
+            if edge_counts.get(&key).copied().unwrap_or(0) != 1 {
+                continue;
+            }
+            if is_trim_vert[a] && is_trim_vert[b] {
+                continue;
+            }
+            let oa = push_vert(
+                &mut main_sub,
+                &mut main_remap,
+                a,
+                gear_pos[a],
+                g_nrm[a],
+                gear_ao[a],
+            );
+            let ob = push_vert(
+                &mut main_sub,
+                &mut main_remap,
+                b,
+                gear_pos[b],
+                g_nrm[b],
+                gear_ao[b],
+            );
+            let ia = push_inner(&mut main_sub, &mut inner_remap, a);
+            let ib = push_inner(&mut main_sub, &mut inner_remap, b);
+            main_sub
+                .indices
+                .extend_from_slice(&[oa, ib, ob, oa, ia, ib]);
+        }
+    }
+
+    let mut submeshes = Vec::new();
+    let mut bounds_min = [f32::INFINITY; 3];
+    let mut bounds_max = [f32::NEG_INFINITY; 3];
+    for sub in [main_sub, sole_sub] {
+        if sub.indices.is_empty() {
+            continue;
+        }
+        for p in &sub.positions {
+            for axis in 0..3 {
+                bounds_min[axis] = bounds_min[axis].min(p[axis]);
+                bounds_max[axis] = bounds_max[axis].max(p[axis]);
+            }
+        }
+        submeshes.push(sub);
+    }
+    if submeshes.is_empty() {
+        return None;
+    }
+    Some(ProcObjectMesh {
+        submeshes,
+        bounds_min,
+        bounds_max,
+    })
 }
 
 /// Builds an unskinned preview [`ProcObjectMesh`] from an `.ahmt` template scaled to `height_m`.

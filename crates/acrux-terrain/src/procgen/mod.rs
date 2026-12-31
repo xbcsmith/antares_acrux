@@ -29,9 +29,10 @@ pub use gear::{
     load_builtin_gear_template,
 };
 pub use humanoid_template::{
-    HumanoidTemplateData, HumanoidTemplateError, TemplateBone, TemplateLodMesh, TemplateVertex,
+    BodyCoverageMask, HumanoidTemplateData, HumanoidTemplateError, TemplateBone, TemplateLodMesh,
+    TemplateVertex, build_masked_biped_body_mesh, build_second_skin_gear_mesh,
     build_skinned_gear_mesh, build_static_ahmt_mesh, load_builtin_template,
-    parse_humanoid_template,
+    parse_humanoid_template, uses_second_skin_generator,
 };
 pub use shrub::generate_shrub;
 pub use tree::generate_tree;

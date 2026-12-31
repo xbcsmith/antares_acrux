@@ -310,6 +310,11 @@ def parse_args():
         help="Flip the mesh 180 deg around Blender X before fitting (turns hilt-up weapons into hilt-down, tip-up)",
     )
     parser.add_argument(
+        "--sharp-tailored",
+        action="store_true",
+        help="Skip voxel-remesh puffiness, fit bodice/sleeves/waist tightly (4-7 mm), and transfer exact body surface bone weights",
+    )
+    parser.add_argument(
         "--export-debug-glb",
         default="",
         help="Optional path to export the fitted gear overlaid on the reference body as .glb",
@@ -657,7 +662,9 @@ def sleeve_torso_sep_x(z):
     return 0.096
 
 
-def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=False):
+def strip_inner_torso_shell_and_conform(
+    gear_obj, ref_body_obj, has_sleeves=False, sharp_tailored=False
+):
     """Aligns horizontal torso slices to the reference body's torso centerline and girth
     (before sleeve lift and voxel-fusing so sleeves never weld to the ribcage or skew width)."""
     verts = gear_obj.data.vertices
@@ -668,7 +675,7 @@ def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=Fals
     zs = [v.co.z for v in g_verts]
     z_min, z_max = min(zs), max(zs)
     z_span = max(z_max - z_min, 1e-4)
-    n_bands = 14
+    n_bands = 18 if sharp_tailored else 14
 
     # Exclude A-pose upper arms above z=0.63 (|x|<0.102) while keeping full hips below z=0.63 (|x|<0.130).
     body_pts = [
@@ -682,8 +689,9 @@ def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=Fals
     for bi in range(n_bands):
         zc = z_min + ((bi + 0.5) / n_bands) * z_span
         x_cap = sleeve_torso_sep_x(zc) if has_sleeves else 0.250
-        b_sl = [p for p in body_pts if abs(p.z - zc) <= 0.036]
-        g_sl = [v.co for v in g_verts if abs(v.co.z - zc) <= 0.036 and abs(v.co.x) < x_cap]
+        band_half = 0.026 if sharp_tailored else 0.036
+        b_sl = [p for p in body_pts if abs(p.z - zc) <= band_half]
+        g_sl = [v.co for v in g_verts if abs(v.co.z - zc) <= band_half and abs(v.co.x) < x_cap]
         if b_sl:
             b_cy_list.append(0.5 * (min(p.y for p in b_sl) + max(p.y for p in b_sl)))
             b_hx_list.append(0.5 * (max(p.x for p in b_sl) - min(p.x for p in b_sl)))
@@ -695,8 +703,8 @@ def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=Fals
         if g_sl:
             g_cx_list.append(0.5 * (min(p.x for p in g_sl) + max(p.x for p in g_sl)))
             g_cy_list.append(0.5 * (min(p.y for p in g_sl) + max(p.y for p in g_sl)))
-            g_hx_list.append(max(0.5 * (max(p.x for p in g_sl) - min(p.x for p in g_sl)), 0.080))
-            g_hy_list.append(max(0.5 * (max(p.y for p in g_sl) - min(p.y for p in g_sl)), 0.062))
+            g_hx_list.append(max(0.5 * (max(p.x for p in g_sl) - min(p.x for p in g_sl)), 0.065))
+            g_hy_list.append(max(0.5 * (max(p.y for p in g_sl) - min(p.y for p in g_sl)), 0.052))
         else:
             g_cx_list.append(0.0)
             g_cy_list.append(0.0)
@@ -717,9 +725,16 @@ def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=Fals
         g_hx = g_hx_list[i0] * (1.0 - a) + g_hx_list[i1] * a
         g_hy = g_hy_list[i0] * (1.0 - a) + g_hy_list[i1] * a
 
-        margin = 0.0165 if has_sleeves else 0.012
-        sx_core = min(1.22, max(0.94, (b_hx + margin) / g_hx))
-        sy_core = min(1.25, max(0.90, (b_hy + margin) / g_hy))
+        if sharp_tailored:
+            # Cinch bodice tightly around waist/bust/chest while letting split coat-tails clear pants cleanly.
+            margin = 0.0046 if z >= 0.53 else 0.0115
+            min_s = 0.76 if z >= 0.53 else 0.92
+            sx_core = min(1.18, max(min_s, (b_hx + margin) / g_hx))
+            sy_core = min(1.18, max(min_s, (b_hy + margin) / g_hy))
+        else:
+            margin = 0.0165 if has_sleeves else 0.012
+            sx_core = min(1.22, max(0.94, (b_hx + margin) / g_hx))
+            sy_core = min(1.25, max(0.90, (b_hy + margin) / g_hy))
         x_sep = sleeve_torso_sep_x(z) if has_sleeves else 0.30
         rel_x = v.co.x - g_cx
         if has_sleeves and abs(rel_x) > x_sep:
@@ -735,7 +750,9 @@ def strip_inner_torso_shell_and_conform(gear_obj, ref_body_obj, has_sleeves=Fals
     gear_obj.data.update()
 
 
-def lift_outer_arms_to_apose(gear_obj, landmarks, ref_body_obj, lift_deg, is_sleeved=False):
+def lift_outer_arms_to_apose(
+    gear_obj, landmarks, ref_body_obj, lift_deg, is_sleeved=False, sharp_tailored=False
+):
     """Rotates outer sleeve or pauldron regions outward around the shoulder pivots so
     relaxed-pose garments match the reference humanoid's 45-deg A-pose bind arms."""
     if abs(lift_deg) < 1e-4:
@@ -797,9 +814,11 @@ def lift_outer_arms_to_apose(gear_obj, landmarks, ref_body_obj, lift_deg, is_sle
             b_arm = [v.co for v in b_verts if sign * v.co.x > x_sh * 1.02 and v.co.z > 0.54]
             if not sl_verts or not b_arm:
                 continue
-            n_st = 7
+            n_st = 9 if sharp_tailored else 7
             st_dy = [0.0] * n_st
             st_dz = [0.0] * n_st
+            st_sr = [1.0] * n_st
+            st_gc = [Vector((0.0, 0.0, 0.0))] * n_st
             for si in range(n_st):
                 t0 = (si / n_st) * arm_len
                 t1 = ((si + 1) / n_st) * arm_len
@@ -815,7 +834,24 @@ def lift_outer_arms_to_apose(gear_obj, landmarks, ref_body_obj, lift_deg, is_sle
                     b_cy = 0.5 * (min(p.y for p in b_band) + max(p.y for p in b_band))
                     b_cz = 0.5 * (min(p.z for p in b_band) + max(p.z for p in b_band))
                     st_dy[si] = b_cy - g_cy
-                    st_dz[si] = (b_cz - g_cz) * 0.85
+                    st_dz[si] = (b_cz - g_cz) * (0.95 if sharp_tailored else 0.85)
+                    st_gc[si] = Vector((0.0, b_cy, b_cz))
+                    if sharp_tailored:
+                        g_rad = max(
+                            max(
+                                math.hypot(p.y - g_cy, p.z - g_cz)
+                                for p in g_band
+                            ),
+                            0.020,
+                        )
+                        b_rad = max(
+                            max(
+                                math.hypot(p.y - b_cy, p.z - b_cz)
+                                for p in b_band
+                            ),
+                            0.018,
+                        )
+                        st_sr[si] = min(1.08, max(0.68, (b_rad + 0.0040) / g_rad))
             for v in sl_verts:
                 proj = max(0.0, min(arm_len, (v.co - p_sh).dot(arm_u)))
                 ft = max(0.0, min(float(n_st - 1), (proj / arm_len) * n_st - 0.5))
@@ -825,6 +861,12 @@ def lift_outer_arms_to_apose(gear_obj, landmarks, ref_body_obj, lift_deg, is_sle
                 blend = min(1.0, (abs(v.co.x) - x_sh * 1.02) / 0.035)
                 v.co.y += (st_dy[i0] * (1.0 - a) + st_dy[i1] * a) * blend
                 v.co.z += (st_dz[i0] * (1.0 - a) + st_dz[i1] * a) * blend
+                if sharp_tailored:
+                    sr = 1.0 + ((st_sr[i0] * (1.0 - a) + st_sr[i1] * a) - 1.0) * blend
+                    cy = st_gc[i0].y * (1.0 - a) + st_gc[i1].y * a
+                    cz = st_gc[i0].z * (1.0 - a) + st_gc[i1].z * a
+                    v.co.y = cy + (v.co.y - cy) * sr
+                    v.co.z = cz + (v.co.z - cz) * sr
 
     gear_obj.data.update()
 
@@ -1132,7 +1174,7 @@ def conform_gloves_to_hands(gear_obj, landmarks, ref_body_obj):
     print(f"  Conformed 2 glove islands ({len(left_idxs)}L / {len(right_idxs)}R verts) onto A-pose hands")
 
 
-def conform_waist_belt(gear_obj, landmarks, ref_body_obj, margin=0.0175):
+def conform_waist_belt(gear_obj, landmarks, ref_body_obj, margin=0.0175, sharp_tailored=False):
     """Conforms an upright oval belt ring tightly around the reference body's waist cross-section
     while preserving the sculpted buckle and side pouch."""
     if ref_body_obj is None:
@@ -1169,13 +1211,17 @@ def conform_waist_belt(gear_obj, landmarks, ref_body_obj, margin=0.0175):
     g_hx = max(abs_x[int(len(abs_x) * 0.78)], 0.05)
     g_hy = max(abs_y[int(len(abs_y) * 0.78)], 0.05)
 
-    sx = (b_hx + margin) / g_hx
-    sy = (b_hy + margin) / g_hy
+    eff_margin = 0.0072 if sharp_tailored else margin
+    sx = (b_hx + eff_margin) / g_hx
+    sy = (b_hy + eff_margin) / g_hy
     for v in g_verts:
         v.co.x = b_cx + (v.co.x - g_cx) * sx
         v.co.y = b_cy + (v.co.y - g_cy) * sy
     gear_obj.data.update()
-    solidify_and_voxel_fuse(gear_obj, thickness=0.0022, voxel_size=0.0018)
+    if sharp_tailored:
+        solidify_and_voxel_fuse(gear_obj, thickness=0.0018, voxel_size=0.0016)
+    else:
+        solidify_and_voxel_fuse(gear_obj, thickness=0.0022, voxel_size=0.0018)
 
 
 def enforce_body_clearance(gear_obj, ref_body_obj, clearance):
@@ -1203,6 +1249,70 @@ def enforce_body_clearance(gear_obj, ref_body_obj, clearance):
         bm.free()
         gear_obj.data.update()
         print(f"  Enforced body clearance ({clearance:.4f}) on {gear_obj.name}: pushed {pushed} verts")
+
+
+def transfer_body_weights_to_gear(mesh_obj, ref_body_obj, arm_obj, allowed_bones):
+    """Transfers exact nearest-surface bone weights from the already-weighted reference body
+    onto `mesh_obj`, keeping only `allowed_bones` and isolating torso/skirt from arm bones."""
+    if ref_body_obj is None or not ref_body_obj.vertex_groups:
+        assign_gear_weights(mesh_obj, arm_obj, allowed_bones)
+        return
+
+    mesh_obj.vertex_groups.clear()
+    for vg in ref_body_obj.vertex_groups:
+        mesh_obj.vertex_groups.new(name=vg.name)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+    dt = mesh_obj.modifiers.new(name="TransferBodyWeights", type="DATA_TRANSFER")
+    dt.object = ref_body_obj
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    bpy.ops.object.modifier_apply(modifier=dt.name)
+
+    allowed_set = set(allowed_bones)
+    arm_bones = {
+        "upper_arm_l",
+        "forearm_l",
+        "hand_l",
+        "upper_arm_r",
+        "forearm_r",
+        "hand_r",
+    }
+    is_arm_only_slot = allowed_set.issubset(arm_bones | {"chest"}) and ("hips" not in allowed_set)
+    vg_by_idx = {vg.index: vg.name for vg in mesh_obj.vertex_groups}
+
+    # Filter transferred weights to allowed_bones + isolate torso core/skirt from arm lowering.
+    filtered = []
+    for v in mesh_obj.data.vertices:
+        in_torso_core = (not is_arm_only_slot) and (
+            abs(v.co.x) < 0.105
+            or (v.co.z < 0.635 and abs(v.co.x) < 0.155)
+            or (v.co.z < 0.560 and abs(v.co.x) < 0.240)
+        )
+        pairs = []
+        for g in v.groups:
+            bname = vg_by_idx.get(g.group)
+            if bname not in allowed_set or g.weight <= 1e-5:
+                continue
+            if in_torso_core and bname in arm_bones:
+                continue
+            pairs.append((bname, float(g.weight)))
+        if not pairs:
+            fallback = "hips" if "hips" in allowed_set else allowed_bones[0]
+            pairs = [(fallback, 1.0)]
+        total = sum(w for _, w in pairs)
+        filtered.append([(bn, w / total) for bn, w in pairs])
+
+    mesh_obj.vertex_groups.clear()
+    for bname in allowed_bones:
+        mesh_obj.vertex_groups.new(name=bname)
+    for vi, pairs in enumerate(filtered):
+        for bname, w in pairs:
+            mesh_obj.vertex_groups[bname].add([vi], w, "REPLACE")
+    print(f"  Transferred exact surface body weights onto {mesh_obj.name}")
 
 
 def assign_gear_weights(mesh_obj, arm_obj, allowed_bones):
@@ -1388,6 +1498,7 @@ def main():
             gear_src,
             ref_body_obj,
             has_sleeves=(args.slot in ("sleeved_tunic", "robe")),
+            sharp_tailored=args.sharp_tailored,
         )
     # 2. Lift relaxed sleeves/pauldrons to A-pose BEFORE solidify + voxel-fusing.
     if abs(args.arm_lift_deg) > 1e-4:
@@ -1397,10 +1508,16 @@ def main():
             ref_body_obj,
             args.arm_lift_deg,
             is_sleeved=(args.slot == "sleeved_tunic"),
+            sharp_tailored=args.sharp_tailored,
         )
     # 3. Solidify + voxel-fuse hollow torso/leg/pauldron/belt shells after posing.
+    #    In --sharp-tailored mode, use an ultra-thin fine leather fuse (2.2 mm shell, 2.0 mm voxels)
+    #    so double-walled scans become 100% watertight without losing crisp collars, belts, or waistlines.
     if args.conform_torso:
-        solidify_and_voxel_fuse(gear_src, thickness=0.0058, voxel_size=0.0033)
+        if args.sharp_tailored:
+            solidify_and_voxel_fuse(gear_src, thickness=0.0024, voxel_size=0.0021)
+        else:
+            solidify_and_voxel_fuse(gear_src, thickness=0.0058, voxel_size=0.0033)
     if args.conform_legs:
         is_boots = args.slot in ("feet", "thigh_boots")
         if args.slot == "thigh_boots":
@@ -1413,8 +1530,16 @@ def main():
     if args.conform_gloves:
         conform_gloves_to_hands(gear_src, landmarks, ref_body_obj)
     if args.conform_waist:
-        conform_waist_belt(gear_src, landmarks, ref_body_obj)
-    if args.voxel_fuse and not args.conform_torso and not args.conform_legs and not args.conform_waist:
+        conform_waist_belt(
+            gear_src, landmarks, ref_body_obj, sharp_tailored=args.sharp_tailored
+        )
+    if (
+        args.voxel_fuse
+        and not args.sharp_tailored
+        and not args.conform_torso
+        and not args.conform_legs
+        and not args.conform_waist
+    ):
         solidify_and_voxel_fuse(gear_src, thickness=0.0058, voxel_size=0.0033)
 
     use_sym = not args.no_symmetry
@@ -1488,8 +1613,13 @@ def main():
                 if o.name in bpy.data.objects:
                     bpy.data.objects.remove(o, do_unlink=True)
 
-    assign_gear_weights(lod0_obj, arm_obj, allowed_bones)
-    assign_gear_weights(lod1_obj, arm_obj, allowed_bones)
+    if args.sharp_tailored and ref_body_obj is not None:
+        humanoid_baker.bind_with_auto_weights(ref_body_obj, arm_obj, landmarks)
+        transfer_body_weights_to_gear(lod0_obj, ref_body_obj, arm_obj, allowed_bones)
+        transfer_body_weights_to_gear(lod1_obj, ref_body_obj, arm_obj, allowed_bones)
+    else:
+        assign_gear_weights(lod0_obj, arm_obj, allowed_bones)
+        assign_gear_weights(lod1_obj, arm_obj, allowed_bones)
 
     lod0_data = extract_gear_lod(lod0_obj, zone_id)
     lod1_data = extract_gear_lod(lod1_obj, zone_id)

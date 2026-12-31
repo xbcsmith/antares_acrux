@@ -32,9 +32,11 @@ use acrux_domain::procedural::{
 };
 use acrux_domain::types::ContentId;
 use acrux_terrain::procgen::{
-    HumanoidTemplateData, ProcLod, ProcSubMesh, build_actor_rig_with_template,
+    BodyCoverageMask, HumanoidTemplateData, ProcLod, ProcObjectMesh, ProcSubMesh,
+    build_actor_rig_with_template, build_masked_biped_body_mesh, build_second_skin_gear_mesh,
     build_skinned_gear_mesh, build_static_ahmt_mesh, generate_gear_with_template,
     generate_procedural_object, load_builtin_gear_template, parse_humanoid_template,
+    uses_second_skin_generator,
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
@@ -1051,6 +1053,7 @@ pub fn attach_actor_visual(
                     None
                 };
 
+            let mut body_mesh_entities = Vec::new();
             if has_render_assets
                 && let Some(ref skinned_obj) = rig.skinned_mesh
                 && let Some(ref ibm_handle) = ibm_handle
@@ -1096,17 +1099,20 @@ pub fn attach_actor_visual(
                             continue;
                         };
 
-                    commands.spawn((
-                        Mesh3d(mesh_handle),
-                        MeshMaterial3d(mat_handle),
-                        SkinnedMesh {
-                            inverse_bindposes: ibm_handle.clone(),
-                            joints: bone_entities.clone(),
-                        },
-                        Transform::IDENTITY,
-                        Visibility::default(),
-                        ChildOf(hierarchy_parent),
-                    ));
+                    let ent = commands
+                        .spawn((
+                            Mesh3d(mesh_handle),
+                            MeshMaterial3d(mat_handle),
+                            SkinnedMesh {
+                                inverse_bindposes: ibm_handle.clone(),
+                                joints: bone_entities.clone(),
+                            },
+                            Transform::IDENTITY,
+                            Visibility::default(),
+                            ChildOf(hierarchy_parent),
+                        ))
+                        .id();
+                    body_mesh_entities.push(ent);
                 }
             }
 
@@ -1124,6 +1130,9 @@ pub fn attach_actor_visual(
                 variant_seed: effective_seed,
                 ground_weathering: actor_spec.ground_weathering,
                 trim_material: actor_spec.trim.clone(),
+                actor_spec: Some(actor_spec.clone()),
+                body_mesh_entities,
+                body_coverage: BodyCoverageMask::default(),
                 head_bounds: rig.head_bounds,
                 phase: 0.0,
                 last_action: AnimationAction::Idle,
@@ -1184,6 +1193,10 @@ pub fn attach_skinned_ahmt_gear(
 /// Attaches a built-in (or campaign-overridden) skinned [`ProceduralGearSpec`]
 /// garment/armor onto a living [`BoundActorSkeleton`], deforming it to match the
 /// wearer's [`BipedSpec`] and tinting it with [`ProceduralGearSpec::primary`].
+///
+/// Tight second-skin templates (`FemaleLeatherPants`, `LeatherBoots`, `ThighHighBoots`,
+/// `LeatherGloves`) derive directly from the wearer's own humanoid mesh so they fit
+/// every build with 1:1 shared bone weights unless overridden via `template_path`.
 pub fn attach_skinned_procedural_gear(
     commands: &mut Commands,
     skel: &BoundActorSkeleton,
@@ -1192,6 +1205,23 @@ pub fn attach_skinned_procedural_gear(
     socket: EquipmentSocket,
     visuals: &mut ModelVisualParams<'_>,
 ) -> Option<Entity> {
+    if gear_spec.template_path.is_none()
+        && uses_second_skin_generator(gear_spec.template)
+        && let BodyPlan::Biped(ref biped) = skel.body_plan
+        && let Some(gear_obj) = build_second_skin_gear_mesh(
+            gear_spec.template,
+            biped,
+            skel.variant_seed,
+            ProcLod::Lod0,
+            &skel.joint_names,
+            &gear_spec.primary,
+            &gear_spec.trim,
+        )
+    {
+        return Some(spawn_skinned_gear_object(
+            commands, skel, item_def, &gear_obj, socket, visuals,
+        ));
+    }
     let custom = gear_spec
         .template_path
         .as_deref()
@@ -1210,6 +1240,81 @@ pub fn attach_skinned_procedural_gear(
     )
 }
 
+/// Rebuilds an actor's skinned base body submeshes whenever [`BodyCoverageMask`]
+/// changes so bare-body triangles hidden under tight armor/boots/pants/gloves are
+/// culled and waist/ankle relief bumps are suppressed without respawning the skeleton.
+pub fn refresh_actor_body_coverage(
+    commands: &mut Commands,
+    skel: &mut BoundActorSkeleton,
+    new_mask: BodyCoverageMask,
+    visuals: &mut ModelVisualParams<'_>,
+) {
+    if skel.body_coverage == new_mask {
+        return;
+    }
+    skel.body_coverage = new_mask;
+
+    let Some(ref actor_spec) = skel.actor_spec else {
+        return;
+    };
+    let BodyPlan::Biped(ref biped) = skel.body_plan else {
+        return;
+    };
+    let Some(ref ibm_handle) = skel.inverse_bind_poses else {
+        return;
+    };
+    if visuals.meshes.is_none() || visuals.actor_materials.is_none() {
+        return;
+    }
+    let Some(body_obj) = build_masked_biped_body_mesh(
+        actor_spec,
+        biped,
+        skel.variant_seed,
+        ProcLod::Lod0,
+        &skel.joint_names,
+        new_mask,
+    ) else {
+        return;
+    };
+
+    for old in skel.body_mesh_entities.drain(..) {
+        commands.entity(old).try_despawn();
+    }
+    for submesh in &body_obj.submeshes {
+        if submesh.indices.is_empty() || !submesh.is_skinned() {
+            continue;
+        }
+        let meta = ProcSubMeshMeta::from_submesh(submesh);
+        let Some(ref mut meshes) = visuals.meshes else {
+            continue;
+        };
+        let mesh_handle = meshes.add(build_bevy_mesh_from_submesh(submesh));
+        let Some(ref mut actor_mats) = visuals.actor_materials else {
+            continue;
+        };
+        let mat_handle = actor_mats.add(build_actor_material(
+            meta,
+            false,
+            skel.ground_weathering,
+            &visuals.building_settings,
+        ));
+        let ent = commands
+            .spawn((
+                Mesh3d(mesh_handle),
+                MeshMaterial3d(mat_handle),
+                SkinnedMesh {
+                    inverse_bindposes: ibm_handle.clone(),
+                    joints: skel.joint_entities.clone(),
+                },
+                Transform::IDENTITY,
+                Visibility::default(),
+                ChildOf(skel.hierarchy_parent),
+            ))
+            .id();
+        skel.body_mesh_entities.push(ent);
+    }
+}
+
 fn attach_skinned_gear_from_data(
     commands: &mut Commands,
     skel: &BoundActorSkeleton,
@@ -1222,6 +1327,27 @@ fn attach_skinned_gear_from_data(
     let BodyPlan::Biped(ref biped) = skel.body_plan else {
         return None;
     };
+    let gear_obj = build_skinned_gear_mesh(
+        gear_template,
+        biped,
+        skel.variant_seed,
+        ProcLod::Lod0,
+        &skel.joint_names,
+        material,
+    );
+    Some(spawn_skinned_gear_object(
+        commands, skel, item_def, &gear_obj, socket, visuals,
+    ))
+}
+
+fn spawn_skinned_gear_object(
+    commands: &mut Commands,
+    skel: &BoundActorSkeleton,
+    item_def: &ModelAssetDef,
+    gear_obj: &ProcObjectMesh,
+    socket: EquipmentSocket,
+    visuals: &mut ModelVisualParams<'_>,
+) -> Entity {
     let attachment_entity = commands
         .spawn((
             SocketAttachment {
@@ -1235,20 +1361,12 @@ fn attach_skinned_gear_from_data(
         .id();
 
     let Some(ref ibm_handle) = skel.inverse_bind_poses else {
-        return Some(attachment_entity);
+        return attachment_entity;
     };
     if visuals.meshes.is_none() || visuals.actor_materials.is_none() {
-        return Some(attachment_entity);
+        return attachment_entity;
     }
 
-    let gear_obj = build_skinned_gear_mesh(
-        gear_template,
-        biped,
-        skel.variant_seed,
-        ProcLod::Lod0,
-        &skel.joint_names,
-        material,
-    );
     for submesh in &gear_obj.submeshes {
         if submesh.indices.is_empty() || !submesh.is_skinned() {
             continue;
@@ -1280,7 +1398,7 @@ fn attach_skinned_gear_from_data(
         ));
     }
 
-    Some(attachment_entity)
+    attachment_entity
 }
 
 /// Synchronizes live [`WindSettings`], [`TreeSettings`], and [`BuildingSettings`] into

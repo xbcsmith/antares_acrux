@@ -770,4 +770,98 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_second_skin_gear_and_body_mask_cover_all_humanoid_templates() {
+        use crate::procgen::{
+            BodyCoverageMask, MeshBuilder, build_actor_rig, build_masked_biped_body_mesh,
+            build_second_skin_gear_mesh,
+        };
+        use acrux_domain::procedural::{
+            BipedSpec, BodyPlan, HumanoidTemplate, ProceduralActorSpec,
+        };
+
+        let second_skin_templates = [
+            GearTemplate::FemaleLeatherPants,
+            GearTemplate::LeatherBoots,
+            GearTemplate::ThighHighBoots,
+            GearTemplate::LeatherGloves,
+        ];
+        let full_mask = BodyCoverageMask {
+            hide_torso: true,
+            hide_arms: true,
+            hide_legs: true,
+            hide_feet: true,
+            hide_hands: true,
+            suppress_waist_relief: true,
+            suppress_boot_relief: true,
+        };
+
+        for body_tmpl in HumanoidTemplate::BAKED_IN {
+            let biped = BipedSpec {
+                template: body_tmpl,
+                height_m: if matches!(
+                    body_tmpl,
+                    HumanoidTemplate::MaleStout | HumanoidTemplate::FemaleStout
+                ) {
+                    1.50
+                } else {
+                    1.80
+                },
+                ..BipedSpec::default()
+            };
+            let actor = ProceduralActorSpec {
+                body_plan: BodyPlan::Biped(biped.clone()),
+                ..ProceduralActorSpec::default()
+            };
+            let seed = MeshBuilder::derive_variant_seed(actor.seed, 0);
+            let rig = build_actor_rig(&actor, 0, ProcLod::Lod0);
+            let bone_names: Vec<String> = rig.bones.iter().map(|b| b.name.clone()).collect();
+
+            let Some(bare) = build_masked_biped_body_mesh(
+                &actor,
+                &biped,
+                seed,
+                ProcLod::Lod0,
+                &bone_names,
+                BodyCoverageMask::default(),
+            ) else {
+                panic!("{body_tmpl:?} bare body mesh must build");
+            };
+            let Some(masked) = build_masked_biped_body_mesh(
+                &actor,
+                &biped,
+                seed,
+                ProcLod::Lod0,
+                &bone_names,
+                full_mask,
+            ) else {
+                panic!("{body_tmpl:?} masked body mesh must build");
+            };
+            assert!(
+                masked.triangle_count() < bare.triangle_count(),
+                "{body_tmpl:?}: masked body ({}) must cull covered triangles from bare body ({})",
+                masked.triangle_count(),
+                bare.triangle_count()
+            );
+
+            for gear_tmpl in second_skin_templates {
+                let Some(mesh) = build_second_skin_gear_mesh(
+                    gear_tmpl,
+                    &biped,
+                    seed,
+                    ProcLod::Lod0,
+                    &bone_names,
+                    &ActorMaterialSpec::default(),
+                    &ActorMaterialSpec::default(),
+                ) else {
+                    panic!("{gear_tmpl:?} on {body_tmpl:?} must build second-skin mesh");
+                };
+                assert!(
+                    !mesh.is_empty() && mesh.submeshes.iter().all(ProcSubMesh::is_skinned),
+                    "{gear_tmpl:?} on {body_tmpl:?} must produce non-empty skinned submeshes"
+                );
+            }
+        }
+    }
 }

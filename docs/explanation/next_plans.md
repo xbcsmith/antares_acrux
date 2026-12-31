@@ -284,7 +284,7 @@ we handle the dialogues for NPCs.
 - (done) Gloves are not displayed when equiped
 - (done) Belts are not displayed when equiped
 
-None of the armor, boots, gloves, are form fitting. They all look like sacks of
-potatoes. They should fit the actor almost like a second skin
+- (done) None of the armor, boots, gloves, are form fitting. They all look like
+  sacks of potatoes. They should fit the actor almost like a second skin
 
-Use arrow keys for camera forward, backward, rotate left and right. 
+Use arrow keys for camera forward, backward, rotate left and right.

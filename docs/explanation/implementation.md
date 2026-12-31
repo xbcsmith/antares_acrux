@@ -2248,3 +2248,42 @@ flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
   item `model_id`s in `data/test_campaign`, and added regression tests for
   weapon orientation, hilt-down blade geometry, robe sleeve clearance, and
   glove/belt visibility.
+
+## Form-Fitting Second-Skin Armor, Body-Zone Culling, and Sharp Tailored Tunics
+
+- **Body-Derived Second-Skin Garment Generator
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-terrain/src/procgen/mod.rs`,
+  `crates/acrux-client/src/procedural_models.rs`)**: Added
+  `build_second_skin_gear_mesh` and `uses_second_skin_generator` for
+  `GearTemplate::{FemaleLeatherPants, LeatherBoots, ThighHighBoots, LeatherGloves}`.
+  Instead of inflating one voxel-fused scan across mismatched builds, tight
+  garments derive directly from the wearing actor's own `HumanoidTemplate` mesh
+  at runtime (2.5–4.6 mm outward offset along smooth normals, 1:1 shared bone
+  weights, exact horizontal/forearm plane clipping for razor-straight cuffs and
+  waistbands, grounded dark boot soles, crease AO, and closed inward rim bevels)
+  so pants, boots, thigh-high boots, and gloves fit all 10 male/female builds
+  like a second skin.
+- **Runtime Body-Zone Culling and Relief Suppression
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-client/src/actor_animator.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Slimmed the base humanoid
+  `ZONE_BOOTS_TRIM` relief from `0.0085H` to `0.0014H`, added `BodyCoverageMask`
+  and `build_masked_biped_body_mesh`, and wired `refresh_actor_body_coverage`
+  into `sync_avatar_equipment_sockets` so equipping or removing chest armor,
+  pants, boots, gloves, or belts immediately culls hidden bare-body triangles
+  and suppresses base-body waist/ankle trim zones without respawning the
+  skeleton.
+- **Sharp Tailored Baker and Surface Weight Transfer
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Added `--sharp-tailored`
+  (tight `4.6 mm` bodice/sleeve cinch, ultra-fine `2.1 mm` watertight fuse, and
+  `DATA_TRANSFER` exact nearest-surface bone weights from the reference body
+  with skirt-arm isolation) and re-baked `female_leather_tunic.ahmt`
+  (`2,400`/`900` tris), `leather_tunic.ahmt` (`2,000`/`800` tris), and
+  `leather_belt.ahmt` (`1,180`/`420` tris), reducing runtime clearance in
+  `retarget_and_clear_gear_positions` to `0.0024H`. Added
+  `test_second_skin_gear_and_body_mask_cover_all_humanoid_templates` verifying
+  all 4 second-skin templates and body masking across all 10 built-in humanoid
+  templates.

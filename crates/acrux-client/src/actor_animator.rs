@@ -6,8 +6,8 @@
 use crate::gltf_avatar::AvatarAnimationState;
 use crate::screens::ScreenState;
 use acrux_domain::models::AnimationAction;
-use acrux_domain::procedural::{ActorMaterialSpec, BodyPlan};
-use acrux_terrain::procgen::evaluate_actor_pose;
+use acrux_domain::procedural::{ActorMaterialSpec, BodyPlan, ProceduralActorSpec};
+use acrux_terrain::procgen::{BodyCoverageMask, evaluate_actor_pose};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -42,6 +42,12 @@ pub struct BoundActorSkeleton {
     pub ground_weathering: f32,
     /// Fallback trim PBR material applied to equipped `.ahmt` gear.
     pub trim_material: ActorMaterialSpec,
+    /// Original procedural actor specification used to rebuild masked body meshes.
+    pub actor_spec: Option<ProceduralActorSpec>,
+    /// Spawned skinned body mesh child entities replaced when [`Self::body_coverage`] changes.
+    pub body_mesh_entities: Vec<Entity>,
+    /// Active covered-body mask driven by equipped armor, pants, boots, gloves, and belts.
+    pub body_coverage: BodyCoverageMask,
     /// Measured `(min, max)` skull bounding box in `"head"` bone local space, used
     /// to fit rigid headgear (helmets, hoods, hats, crowns) without clipping.
     pub head_bounds: Option<(Vec3, Vec3)>,
