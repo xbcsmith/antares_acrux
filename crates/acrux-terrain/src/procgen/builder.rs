@@ -186,6 +186,9 @@ pub struct GeneratedActorRig {
     pub skinned_mesh: Option<ProcObjectMesh>,
     /// Per-bone inverse bind matrices aligned 1:1 with `bones` when `skinned_mesh` is `Some`.
     pub inverse_bind_poses: Vec<Mat4>,
+    /// Measured `(min, max)` skull bounding box in `"head"` bone local space, used
+    /// to fit rigid headgear (helmets, hoods, hats, crowns) without clipping.
+    pub head_bounds: Option<(Vec3, Vec3)>,
 }
 
 /// Deterministic 3D value noise in `[0.0, 1.0]` using trilinear smoothstep interpolation.

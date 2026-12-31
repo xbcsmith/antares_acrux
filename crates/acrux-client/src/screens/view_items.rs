@@ -93,12 +93,18 @@ pub struct SlotRow {
 pub const fn slot_label(slot: EquipSlot) -> &'static str {
     match slot {
         EquipSlot::Weapon => "Weapon",
-        EquipSlot::Armor => "Body",
         EquipSlot::Shield => "Shield",
         EquipSlot::Helmet => "Head",
+        EquipSlot::Shoulders => "Shoulders",
+        EquipSlot::Cloak => "Cloak",
+        EquipSlot::Armor => "Body",
+        EquipSlot::Gloves => "Hands",
+        EquipSlot::Belt => "Waist",
+        EquipSlot::Legs => "Legs",
         EquipSlot::Boots => "Feet",
-        EquipSlot::Accessory1 => "Accessory 1",
-        EquipSlot::Accessory2 => "Accessory 2",
+        EquipSlot::Amulet => "Amulet",
+        EquipSlot::Ring1 => "Ring 1",
+        EquipSlot::Ring2 => "Ring 2",
     }
 }
 
@@ -142,7 +148,7 @@ pub struct InventoryView {
     pub member: EntityUid,
     /// Backpack lines in order.
     pub rows: Vec<ItemRow>,
-    /// All seven equipment slots in display order.
+    /// All equipment slots in display order.
     pub slots: Vec<SlotRow>,
     /// Character sheet header, when the member has a sheet.
     pub summary: Option<SheetSummary>,
@@ -373,7 +379,7 @@ mod tests {
             assert_eq!(row.equip.is_ok(), wearable, "{id}: {:?}", row.equip);
             assert_eq!(row.usable, usable, "{id}");
         }
-        assert_eq!(view.slots.len(), 7);
+        assert_eq!(view.slots.len(), EquipSlot::ALL.len());
         assert!(view.summary.is_some());
     }
 

@@ -203,11 +203,11 @@ small and we avoid duplicate campaign maintenance):
   fantasy, Herbert/Dune, Sci-Fi, Wild West, or Modern Earth without hardcoded
   genre enums), while non-empty `glb_path` always overrides `procedural`.
   Replace `StrongholdKind` with a campaign-authored `ContentId` (deferring
-  stronghold `StaffRole` customization as a follow-up). Build a shared
-  Bevy-free procedural mesh builder (multi-material geometry, UVs, normals,
-  vertex AO, and cached seed-variant pools + LODs) that `acrux-client` renders
-  natively while `headless_app` keeps identical deterministic `ColliderSpec` and
-  `Occluder` components.
+  stronghold `StaffRole` customization as a follow-up). Build a shared Bevy-free
+  procedural mesh builder (multi-material geometry, UVs, normals, vertex AO, and
+  cached seed-variant pools + LODs) that `acrux-client` renders natively while
+  `headless_app` keeps identical deterministic `ColliderSpec` and `Occluder`
+  components.
 - **Weighted scatter variants (done).** Replace `ScatterRule::model_id` in
   `acrux-domain` and `acrux-terrain` with required `variants`
   (`Vec<ScatterVariant>`) plus deterministic per-instance variant indices,
@@ -252,11 +252,10 @@ We need a faction system like Antares.
 
 ## Dialogue System
 
-In Antares we have a full dialogue system for talking to NPCs. In Acrux how do we handle the dialogues for NPCs.
+In Antares we have a full dialogue system for talking to NPCs. In Acrux how do
+we handle the dialogues for NPCs.
 
 ## NPC Combat
-
-
 
 ## Bugs
 
@@ -275,5 +274,17 @@ In Antares we have a full dialogue system for talking to NPCs. In Acrux how do w
   only affects exception-handling performance, which Rust code does not rely on,
   so `linker_messages = "allow"` was added to `[workspace.lints.rust]`.
 
-- Starting a freash acrux-client at the opening screen Title and New Game are not centered in the window they are cut off
+- Starting a freash acrux-client at the opening screen Title and New Game are
+  not centered in the window they are cut off
 - Grass disappears as characters step on it.
+
+- (done) Iron Sword and other weapons are embeded in the arm of the actor when
+  not equiped.
+- (done) Gleric Robes and Mage Robes sleeves cover the hands of the actors
+- (done) Gloves are not displayed when equiped
+- (done) Belts are not displayed when equiped
+
+None of the armor, boots, gloves, are form fitting. They all look like sacks of
+potatoes. They should fit the actor almost like a second skin
+
+Use arrow keys for camera forward, backward, rotate left and right. 

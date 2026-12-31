@@ -101,6 +101,7 @@ ints! {
 }
 
 static ZERO_RGBA: Shape = Shape::Tuple(&[&ZERO, &ZERO, &ZERO, &ZERO]);
+static AXIS_SCALE_ONE: Shape = Shape::Tuple(&[&ONE, &ONE, &ONE]);
 static FOOTPRINT_M: Shape = Shape::Tuple(&[&F_4_00, &F_4_00]);
 
 static WINDOW_EMISSIVE: Shape = Shape::Tuple(&[&F_0_95, &F_0_72, &F_0_34, &ONE]);
@@ -385,6 +386,46 @@ static ACTOR_SPEC: Shape = Shape::Struct(&[
     ("ground_weathering", &F_0_25),
 ]);
 
+static GEAR_TEMPLATE: Shape = Shape::Choice(&[
+    "StraightSword",
+    "GreatSword",
+    "Dagger",
+    "Halberd",
+    "Staff",
+    "ShortBow",
+    "KiteShield",
+    "RoundShield",
+    "OpenHelm",
+    "ClosedHelm",
+    "DrapedHood",
+    "LeatherHood",
+    "PointedHat",
+    "CrownCirclet",
+    "MageRobe",
+    "LeatherTunic",
+    "FemaleLeatherTunic",
+    "FemaleLeatherPants",
+    "TravelingCloak",
+    "DrapedCloak",
+    "LeatherBoots",
+    "ThighHighBoots",
+    "PlatePauldrons",
+    "LeatherGloves",
+    "LeatherBelt",
+]);
+
+static GEAR_SPEC: Shape = Shape::Struct(&[
+    ("template", &GEAR_TEMPLATE),
+    ("template_path", &super::content::OPT_TEXT),
+    ("seed", &U64),
+    ("variant_count", &VARIANT_COUNT),
+    ("scale", &ONE),
+    ("axis_scale", &AXIS_SCALE_ONE),
+    ("primary", &ACTOR_MATERIAL),
+    ("secondary", &ACTOR_MATERIAL),
+    ("trim", &ACTOR_MATERIAL),
+]);
+
 static PROCEDURAL_MODEL_SPEC: Shape = Shape::Enum(&[
     Variant {
         name: "Tree",
@@ -405,6 +446,10 @@ static PROCEDURAL_MODEL_SPEC: Shape = Shape::Enum(&[
     Variant {
         name: "Actor",
         payload: Payload::Value(&ACTOR_SPEC),
+    },
+    Variant {
+        name: "Gear",
+        payload: Payload::Value(&GEAR_SPEC),
     },
 ]);
 

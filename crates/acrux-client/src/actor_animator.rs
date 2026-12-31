@@ -42,6 +42,9 @@ pub struct BoundActorSkeleton {
     pub ground_weathering: f32,
     /// Fallback trim PBR material applied to equipped `.ahmt` gear.
     pub trim_material: ActorMaterialSpec,
+    /// Measured `(min, max)` skull bounding box in `"head"` bone local space, used
+    /// to fit rigid headgear (helmets, hoods, hats, crowns) without clipping.
+    pub head_bounds: Option<(Vec3, Vec3)>,
     /// Normalized phase in `[0.0, 1.0)` for looping actions or `[0.0, 1.0]` for one-shots.
     pub phase: f32,
     /// Most recently evaluated action, used to reset phase on transitions.

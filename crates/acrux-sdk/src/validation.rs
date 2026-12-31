@@ -270,6 +270,13 @@ impl<'a> Validator<'a> {
                 self.validate_ahmt_file(model_id, tmpl_path.trim(), &mut findings);
             }
 
+            if let Some(ProceduralModelSpec::Gear(ref gear)) = def.procedural
+                && let Some(ref tmpl_path) = gear.template_path
+                && !tmpl_path.trim().is_empty()
+            {
+                self.validate_ahmt_file(model_id, tmpl_path.trim(), &mut findings);
+            }
+
             if !has_glb {
                 if has_ahmt && def.procedural.is_none() {
                     continue;

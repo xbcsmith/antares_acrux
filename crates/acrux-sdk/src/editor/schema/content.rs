@@ -258,7 +258,17 @@ static WEAPON_CLASS: Shape = Shape::Choice(&[
     "Unarmed",
 ]);
 static ARMOR_CLASS_KIND: Shape = Shape::Choice(&[
-    "Light", "Medium", "Heavy", "Clothing", "Shield", "Helmet", "Boots",
+    "Light",
+    "Medium",
+    "Heavy",
+    "Clothing",
+    "Shield",
+    "Helmet",
+    "Shoulders",
+    "Cloak",
+    "Gloves",
+    "Legs",
+    "Boots",
 ]);
 static MAGIC_CLASS: Shape = Shape::Choice(&["Arcane", "Divine", "Universal"]);
 static OPT_MAGIC_CLASS: Shape = Shape::Optional(&MAGIC_CLASS);

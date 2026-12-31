@@ -27,12 +27,14 @@ use acrux_domain::models::{
     AnimationAction, ColliderSpec, EquipmentSocket, ModelAssetDef, ModelVisualSource,
 };
 use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::procedural::{BodyPlan, ProceduralModelSpec, ProceduralSurfaceKind};
+use acrux_domain::procedural::{
+    ActorMaterialSpec, BodyPlan, ProceduralGearSpec, ProceduralModelSpec, ProceduralSurfaceKind,
+};
 use acrux_domain::types::ContentId;
 use acrux_terrain::procgen::{
     HumanoidTemplateData, ProcLod, ProcSubMesh, build_actor_rig_with_template,
-    build_skinned_gear_mesh, build_static_ahmt_mesh, generate_procedural_object,
-    parse_humanoid_template,
+    build_skinned_gear_mesh, build_static_ahmt_mesh, generate_gear_with_template,
+    generate_procedural_object, load_builtin_gear_template, parse_humanoid_template,
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
@@ -483,7 +485,17 @@ fn get_or_build_cached_submeshes(
         }
     }
 
-    let generated = generate_procedural_object(spec, variant_index, lod);
+    let generated = if let ProceduralModelSpec::Gear(gear_spec) = spec
+        && let Some(ref rel_path) = gear_spec.template_path
+    {
+        let custom = proc_cache
+            .campaign_root
+            .clone()
+            .and_then(|root| proc_cache.load_campaign_ahmt(&root, rel_path));
+        generate_gear_with_template(gear_spec, variant_index, lod, custom.as_deref())
+    } else {
+        generate_procedural_object(spec, variant_index, lod)
+    };
     let mut metas = Vec::new();
     let mut resolved = Vec::new();
     for submesh in &generated.submeshes {
@@ -614,7 +626,7 @@ pub fn attach_model_visual(
                     }
                     visuals.building_settings.cast_shadows
                 }
-                ProceduralModelSpec::Boulder(_) => true,
+                ProceduralModelSpec::Boulder(_) | ProceduralModelSpec::Gear(_) => true,
                 ProceduralModelSpec::Actor(_) => return None,
             };
 
@@ -1112,6 +1124,7 @@ pub fn attach_actor_visual(
                 variant_seed: effective_seed,
                 ground_weathering: actor_spec.ground_weathering,
                 trim_material: actor_spec.trim.clone(),
+                head_bounds: rig.head_bounds,
                 phase: 0.0,
                 last_action: AnimationAction::Idle,
                 one_shot_t: 0.0,
@@ -1156,10 +1169,59 @@ pub fn attach_skinned_ahmt_gear(
     socket: EquipmentSocket,
     visuals: &mut ModelVisualParams<'_>,
 ) -> Option<Entity> {
+    let gear_template = visuals.load_campaign_ahmt(ahmt_path)?;
+    attach_skinned_gear_from_data(
+        commands,
+        skel,
+        item_def,
+        &gear_template,
+        &skel.trim_material,
+        socket,
+        visuals,
+    )
+}
+
+/// Attaches a built-in (or campaign-overridden) skinned [`ProceduralGearSpec`]
+/// garment/armor onto a living [`BoundActorSkeleton`], deforming it to match the
+/// wearer's [`BipedSpec`] and tinting it with [`ProceduralGearSpec::primary`].
+pub fn attach_skinned_procedural_gear(
+    commands: &mut Commands,
+    skel: &BoundActorSkeleton,
+    item_def: &ModelAssetDef,
+    gear_spec: &ProceduralGearSpec,
+    socket: EquipmentSocket,
+    visuals: &mut ModelVisualParams<'_>,
+) -> Option<Entity> {
+    let custom = gear_spec
+        .template_path
+        .as_deref()
+        .and_then(|p| visuals.load_campaign_ahmt(p));
+    let template = custom
+        .as_deref()
+        .or_else(|| load_builtin_gear_template(gear_spec.template))?;
+    attach_skinned_gear_from_data(
+        commands,
+        skel,
+        item_def,
+        template,
+        &gear_spec.primary,
+        socket,
+        visuals,
+    )
+}
+
+fn attach_skinned_gear_from_data(
+    commands: &mut Commands,
+    skel: &BoundActorSkeleton,
+    item_def: &ModelAssetDef,
+    gear_template: &HumanoidTemplateData,
+    material: &ActorMaterialSpec,
+    socket: EquipmentSocket,
+    visuals: &mut ModelVisualParams<'_>,
+) -> Option<Entity> {
     let BodyPlan::Biped(ref biped) = skel.body_plan else {
         return None;
     };
-    let gear_template = visuals.load_campaign_ahmt(ahmt_path)?;
     let attachment_entity = commands
         .spawn((
             SocketAttachment {
@@ -1180,12 +1242,12 @@ pub fn attach_skinned_ahmt_gear(
     }
 
     let gear_obj = build_skinned_gear_mesh(
-        &gear_template,
+        gear_template,
         biped,
         skel.variant_seed,
         ProcLod::Lod0,
         &skel.joint_names,
-        &skel.trim_material,
+        material,
     );
     for submesh in &gear_obj.submeshes {
         if submesh.indices.is_empty() || !submesh.is_skinned() {

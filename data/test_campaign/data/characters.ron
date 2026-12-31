@@ -23,8 +23,10 @@
                 "hand_r": "iron_longsword",
                 "hand_l": "kite_shield",
                 "head": "steel_helm",
+                "shoulders": "plate_pauldrons",
+                "back": "knight_cloak",
             },
-            starting_items: ["halberd", "healing_potion", "ration"],
+            starting_items: ["halberd", "leather_boots", "leather_gloves", "travelers_belt", "warding_amulet", "silver_ring", "healing_potion", "ration"],
         ),
         (
             id: "wren",
@@ -43,6 +45,13 @@
             portrait_color: (0.20, 0.45, 0.22),
             equipment: {
                 "hand_r": "iron_longsword",
+                "head": "ranger_hood",
+                "chest": "female_leather_tunic",
+                "hands": "leather_gloves",
+                "waist": "travelers_belt",
+                "legs": "female_leather_pants",
+                "boots": "thigh_high_boots",
+                "back": "ranger_cloak",
             },
         ),
         (
@@ -57,7 +66,7 @@
             class_id: Some("cleric"),
             race_id: Some("human"),
             stats: Some((might: 9, intellect: 11, personality: 16, endurance: 12, speed: 9, accuracy: 10, luck: 11)),
-            starting_items: ["healing_potion", "ration"],
+            starting_items: ["healing_potion", "ration", "thigh_high_boots"],
             known_spells: ["heal_wounds", "cure_poison", "bless"],
             name: "Sister Seraphine",
             model_id: "hero_cleric",
@@ -65,6 +74,7 @@
             portrait_color: (0.86, 0.80, 0.55),
             equipment: {
                 "hand_l": "kite_shield",
+                "chest": "cleric_robe",
             },
         ),
         (
@@ -83,7 +93,10 @@
             max_hp: 18,
             portrait_color: (0.46, 0.24, 0.66),
             equipment: {
-                "back": "iron_longsword",
+                "head": "wizard_hat",
+                "chest": "mage_robe",
+                "boots": "thigh_high_boots",
+                "back": "mage_cloak",
             },
         ),
         (
@@ -95,14 +108,18 @@
             class_id: Some("rogue"),
             race_id: Some("halfling"),
             stats: Some((might: 10, intellect: 11, personality: 9, endurance: 9, speed: 16, accuracy: 13, luck: 15)),
-            starting_items: ["healing_potion"],
+            starting_items: ["healing_potion", "leather_hood"],
             name: "Corvin Slate",
             model_id: "hero_rogue",
             max_hp: 22,
             portrait_color: (0.22, 0.20, 0.24),
             equipment: {
                 "hand_r": "iron_longsword",
-                "hand_l": "iron_longsword",
+                "head": "rogue_hood",
+                "chest": "leather_tunic",
+                "waist": "travelers_belt",
+                "boots": "leather_boots",
+                "back": "rogue_cloak",
             },
         ),
         (
@@ -121,6 +138,8 @@
             portrait_color: (0.66, 0.30, 0.16),
             equipment: {
                 "head": "steel_helm",
+                "shoulders": "plate_pauldrons",
+                "chest": "leather_tunic",
                 "back": "kite_shield",
             },
         ),

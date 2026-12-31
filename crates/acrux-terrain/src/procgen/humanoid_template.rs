@@ -994,39 +994,13 @@ pub(crate) fn build_biped_from_template(
         .map(|tb| index_map.get(&tb.name).copied().unwrap_or(0) as u16)
         .collect();
 
-    // 3. Select LOD mesh, deform positions, and recompute smooth outward normals.
+    // 3. Select LOD mesh, deform positions with trim relief, and recompute smooth outward normals.
     let lod_idx = match lod {
         ProcLod::Lod0 => 0,
         ProcLod::Lod1 => 1.min(template.lods.len().saturating_sub(1)),
     };
     let lod_mesh = &template.lods[lod_idx];
-
-    let mut deformed_positions: Vec<Vec3> = lod_mesh
-        .vertices
-        .iter()
-        .map(|v| deform_unit_point(v.position, biped, bulk))
-        .collect();
-
-    let pre_relief_normals =
-        recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
-
-    // Subtle 3D relief on base template boots and waist belt so trim seams catch light crisply.
-    for (i, tv) in lod_mesh.vertices.iter().enumerate() {
-        if tv.zone == ZONE_BOOTS_TRIM {
-            let n = pre_relief_normals[i];
-            let lift = if tv.position.y <= 0.185 {
-                let sole_fade = smoothstep01(0.012, 0.035, tv.position.y);
-                let cuff_lip = smoothstep01(0.145, 0.172, tv.position.y);
-                (0.0040 + 0.0040 * cuff_lip) * sole_fade * biped.height_m
-            } else {
-                0.0085 * biped.height_m
-            };
-            deformed_positions[i] += n * lift;
-        }
-    }
-
-    let smooth_normals =
-        recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
+    let (deformed_positions, smooth_normals) = deform_template_with_relief(lod_mesh, biped, bulk);
 
     // 4. Split triangles cleanly by anatomical material zone into per-surface ProcSubMesh.
     let mut buckets: BTreeMap<ProceduralSurfaceKind, (ProcSubMesh, BTreeMap<u16, u32>)> =
@@ -1134,6 +1108,542 @@ pub(crate) fn build_biped_from_template(
     }
 }
 
+fn deform_template_with_relief(
+    lod_mesh: &TemplateLodMesh,
+    biped: &BipedSpec,
+    bulk: f32,
+) -> (Vec<Vec3>, Vec<Vec3>) {
+    let mut deformed_positions: Vec<Vec3> = lod_mesh
+        .vertices
+        .iter()
+        .map(|v| deform_unit_point(v.position, biped, bulk))
+        .collect();
+
+    let pre_relief_normals =
+        recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
+
+    // Subtle 3D relief on base template boots and waist belt so trim seams catch light crisply.
+    for (i, tv) in lod_mesh.vertices.iter().enumerate() {
+        if tv.zone == ZONE_BOOTS_TRIM {
+            let n = pre_relief_normals[i];
+            let lift = if tv.position.y <= 0.185 {
+                let sole_fade = smoothstep01(0.012, 0.035, tv.position.y);
+                let cuff_lip = smoothstep01(0.145, 0.172, tv.position.y);
+                (0.0040 + 0.0040 * cuff_lip) * sole_fade * biped.height_m
+            } else {
+                0.0085 * biped.height_m
+            };
+            deformed_positions[i] += n * lift;
+        }
+    }
+
+    let smooth_normals =
+        recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
+    (deformed_positions, smooth_normals)
+}
+
+fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, [0.0, 1.0, 0.0]);
+    }
+
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let denom = d1 - d3;
+        let v = if denom.abs() > 1e-10 { d1 / denom } else { 0.0 };
+        return (a + ab * v, [1.0 - v, v, 0.0]);
+    }
+
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, [0.0, 0.0, 1.0]);
+    }
+
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let denom = d2 - d6;
+        let w = if denom.abs() > 1e-10 { d2 / denom } else { 0.0 };
+        return (a + ac * w, [1.0 - w, 0.0, w]);
+    }
+
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let denom = (d4 - d3) + (d5 - d6);
+        let w = if denom.abs() > 1e-10 {
+            (d4 - d3) / denom
+        } else {
+            0.0
+        };
+        return (b + (c - b) * w, [0.0, 1.0 - w, w]);
+    }
+
+    let sum = va + vb + vc;
+    if sum.abs() <= 1e-10 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let inv = 1.0 / sum;
+    let v = vb * inv;
+    let w = vc * inv;
+    let u = 1.0 - v - w;
+    (a + ab * v + ac * w, [u, v, w])
+}
+
+#[derive(Clone, Copy)]
+struct SliceBox2d {
+    cx: f32,
+    cz: f32,
+    hx: f32,
+    hz: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyRegion {
+    Torso,
+    LegL,
+    LegR,
+}
+
+fn classify_bone_region(name: &str) -> Option<BodyRegion> {
+    match name {
+        "hips" | "spine" | "chest" | "back" | "neck" => Some(BodyRegion::Torso),
+        "thigh_l" | "shin_l" | "foot_l" => Some(BodyRegion::LegL),
+        "thigh_r" | "shin_r" | "foot_r" => Some(BodyRegion::LegR),
+        _ => None,
+    }
+}
+
+fn build_region_slice_boxes(
+    tmpl: &HumanoidTemplateData,
+    region: BodyRegion,
+    n_bands: usize,
+) -> Vec<SliceBox2d> {
+    let bone_in_region: Vec<bool> = tmpl
+        .bones
+        .iter()
+        .map(|b| classify_bone_region(b.name.as_str()) == Some(region))
+        .collect();
+    let default_cx = match region {
+        BodyRegion::Torso => 0.0,
+        BodyRegion::LegL => 0.08,
+        BodyRegion::LegR => -0.08,
+    };
+    let default_h = match region {
+        BodyRegion::Torso => 0.095,
+        BodyRegion::LegL | BodyRegion::LegR => 0.040,
+    };
+    let Some(lod0) = tmpl.lods.first() else {
+        return vec![
+            SliceBox2d {
+                cx: default_cx,
+                cz: 0.0,
+                hx: default_h,
+                hz: default_h,
+            };
+            n_bands
+        ];
+    };
+
+    let region_pts: Vec<Vec3> = lod0
+        .vertices
+        .iter()
+        .filter(|v| {
+            let mut w = 0.0_f32;
+            for k in 0..4 {
+                if bone_in_region
+                    .get(usize::from(v.joint_indices[k]))
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    w += v.joint_weights[k];
+                }
+            }
+            w >= 0.40
+        })
+        .map(|v| v.position)
+        .collect();
+
+    let y_max = 0.92_f32;
+    let half_band = 0.042_f32;
+    let mut out = Vec::with_capacity(n_bands);
+    let mut last_valid = SliceBox2d {
+        cx: default_cx,
+        cz: 0.0,
+        hx: default_h,
+        hz: default_h,
+    };
+    let mut first_valid_idx: Option<usize> = None;
+
+    for bi in 0..n_bands {
+        let yc = ((bi as f32 + 0.5) / n_bands as f32) * y_max;
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        let mut count = 0_u32;
+        for &p in &region_pts {
+            if (p.y - yc).abs() <= half_band {
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x);
+                min_z = min_z.min(p.z);
+                max_z = max_z.max(p.z);
+                count += 1;
+            }
+        }
+        if count >= 3 {
+            last_valid = SliceBox2d {
+                cx: 0.5 * (min_x + max_x),
+                cz: 0.5 * (min_z + max_z),
+                hx: (0.5 * (max_x - min_x)).max(0.018),
+                hz: (0.5 * (max_z - min_z)).max(0.018),
+            };
+            if first_valid_idx.is_none() {
+                first_valid_idx = Some(bi);
+            }
+        }
+        out.push(last_valid);
+    }
+    if let Some(first_idx) = first_valid_idx {
+        let first_box = out[first_idx];
+        for b in &mut out[..first_idx] {
+            *b = first_box;
+        }
+    }
+    out
+}
+
+fn sample_slice_box(boxes: &[SliceBox2d], y: f32) -> SliceBox2d {
+    let n = boxes.len();
+    let ft = ((y / 0.92) * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+    let i0 = ft.floor() as usize;
+    let i1 = (i0 + 1).min(n - 1);
+    let a = ft - i0 as f32;
+    let b0 = boxes[i0];
+    let b1 = boxes[i1];
+    SliceBox2d {
+        cx: b0.cx + (b1.cx - b0.cx) * a,
+        cz: b0.cz + (b1.cz - b0.cz) * a,
+        hx: b0.hx + (b1.hx - b0.hx) * a,
+        hz: b0.hz + (b1.hz - b0.hz) * a,
+    }
+}
+
+fn find_closest_reference_body(
+    gear_bind: &[(Vec3, Quat)],
+    gear_bones: &[TemplateBone],
+) -> Option<&'static HumanoidTemplateData> {
+    let mut best: Option<(f32, &'static HumanoidTemplateData)> = None;
+    for tmpl_kind in HumanoidTemplate::BAKED_IN {
+        let Some(cand) = load_builtin_template(tmpl_kind) else {
+            continue;
+        };
+        let cand_bind = compute_template_bind_world(&cand.bones);
+        let cand_map: BTreeMap<&str, usize> = cand
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.name.as_str(), i))
+            .collect();
+        let mut err_sq = 0.0_f32;
+        let mut matched = 0_u32;
+        for (gi, gb) in gear_bones.iter().enumerate() {
+            if let Some(&ci) = cand_map.get(gb.name.as_str()) {
+                err_sq += (cand_bind[ci].0 - gear_bind[gi].0).length_squared();
+                matched += 1;
+            }
+        }
+        if matched >= 10 && best.is_none_or(|(b_err, _)| err_sq < b_err) {
+            best = Some((err_sq, cand));
+        }
+    }
+    best.map(|(_, t)| t)
+}
+
+fn retarget_and_clear_gear_positions(
+    gear: &HumanoidTemplateData,
+    lod_mesh: &TemplateLodMesh,
+    biped: &BipedSpec,
+    bulk: f32,
+) -> Vec<Vec3> {
+    let wearer_opt = load_builtin_template(biped.template);
+    let Some(wearer) = wearer_opt.filter(|w| gear.bones.len() > 1 && !std::ptr::eq(gear, *w))
+    else {
+        return lod_mesh
+            .vertices
+            .iter()
+            .map(|v| deform_unit_point(v.position, biped, bulk))
+            .collect();
+    };
+
+    let gear_bind = compute_template_bind_world(&gear.bones);
+    let wearer_bind = compute_template_bind_world(&wearer.bones);
+    let ref_body = find_closest_reference_body(&gear_bind, &gear.bones);
+    let diff_body = ref_body.filter(|rb| !std::ptr::eq(*rb, wearer));
+
+    const SLICE_BANDS: usize = 18;
+    let slice_maps = diff_body.map(|rb| {
+        (
+            (
+                build_region_slice_boxes(rb, BodyRegion::Torso, SLICE_BANDS),
+                build_region_slice_boxes(wearer, BodyRegion::Torso, SLICE_BANDS),
+            ),
+            (
+                build_region_slice_boxes(rb, BodyRegion::LegL, SLICE_BANDS),
+                build_region_slice_boxes(wearer, BodyRegion::LegL, SLICE_BANDS),
+            ),
+            (
+                build_region_slice_boxes(rb, BodyRegion::LegR, SLICE_BANDS),
+                build_region_slice_boxes(wearer, BodyRegion::LegR, SLICE_BANDS),
+            ),
+        )
+    });
+
+    let wearer_by_name: BTreeMap<&str, usize> = wearer
+        .bones
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.name.as_str(), i))
+        .collect();
+
+    let mut bone_deltas = vec![Vec3::ZERO; gear.bones.len()];
+    let mut bone_regions = vec![None; gear.bones.len()];
+    let mut bone_sides = vec![0_i8; gear.bones.len()];
+    let mut distal_arm_mask = vec![false; gear.bones.len()];
+
+    for (gi, gbone) in gear.bones.iter().enumerate() {
+        let name = gbone.name.as_str();
+        bone_regions[gi] = classify_bone_region(name);
+        if let Some(&wi) = wearer_by_name.get(name) {
+            bone_deltas[gi] = wearer_bind[wi].0 - gear_bind[gi].0;
+        }
+        if name.ends_with("_l") {
+            bone_sides[gi] = 1;
+        } else if name.ends_with("_r") {
+            bone_sides[gi] = -1;
+        }
+        if matches!(name, "forearm_l" | "forearm_r" | "hand_l" | "hand_r") {
+            distal_arm_mask[gi] = true;
+        }
+    }
+
+    let map_slice_xz =
+        |p: Vec3, y_lookup: f32, r_boxes: &[SliceBox2d], w_boxes: &[SliceBox2d], max_scale: f32| {
+            let rb = sample_slice_box(r_boxes, y_lookup);
+            let wb = sample_slice_box(w_boxes, y_lookup);
+            let sx = (wb.hx / rb.hx).clamp(0.74, max_scale);
+            let sz = (wb.hz / rb.hz).clamp(0.74, max_scale);
+            (wb.cx + (p.x - rb.cx) * sx, wb.cz + (p.z - rb.cz) * sz)
+        };
+
+    let mut has_distal_arms = false;
+    let mut side_scores = Vec::with_capacity(lod_mesh.vertices.len());
+    let mut positions = Vec::with_capacity(lod_mesh.vertices.len());
+    for tv in &lod_mesh.vertices {
+        let mut delta = Vec3::ZERO;
+        let mut side = 0.0_f32;
+        let mut w_torso = 0.0_f32;
+        let mut w_leg_l = 0.0_f32;
+        let mut w_leg_r = 0.0_f32;
+        let mut w_other = 0.0_f32;
+        for k in 0..4 {
+            let w = tv.joint_weights[k];
+            if w <= 0.0 {
+                continue;
+            }
+            let gi = usize::from(tv.joint_indices[k]);
+            if gi < gear.bones.len() {
+                delta += bone_deltas[gi] * w;
+                side += f32::from(bone_sides[gi]) * w;
+                match bone_regions[gi] {
+                    Some(BodyRegion::Torso) => w_torso += w,
+                    Some(BodyRegion::LegL) => w_leg_l += w,
+                    Some(BodyRegion::LegR) => w_leg_r += w,
+                    None => w_other += w,
+                }
+                if w > 0.05 && distal_arm_mask[gi] {
+                    has_distal_arms = true;
+                }
+            }
+        }
+
+        let y_fade = smoothstep01(0.012, 0.075, tv.position.y);
+        let y_unit = (tv.position.y + delta.y * y_fade).max(0.0);
+
+        let (x_unit, z_unit) = if let Some((ref m_torso, ref m_leg_l, ref m_leg_r)) = slice_maps {
+            let mut x_acc = 0.0_f32;
+            let mut z_acc = 0.0_f32;
+            let w_tot = (w_torso + w_leg_l + w_leg_r + w_other).max(1e-5);
+            if w_torso > 0.0 {
+                let (tx, tz) =
+                    map_slice_xz(tv.position, tv.position.y, &m_torso.0, &m_torso.1, 1.36);
+                x_acc += tx * w_torso;
+                z_acc += tz * w_torso;
+            }
+            if w_leg_l > 0.0 {
+                let (lx, lz) =
+                    map_slice_xz(tv.position, tv.position.y, &m_leg_l.0, &m_leg_l.1, 2.15);
+                x_acc += lx * w_leg_l;
+                z_acc += lz * w_leg_l;
+            }
+            if w_leg_r > 0.0 {
+                let (rx, rz) =
+                    map_slice_xz(tv.position, tv.position.y, &m_leg_r.0, &m_leg_r.1, 2.15);
+                x_acc += rx * w_leg_r;
+                z_acc += rz * w_leg_r;
+            }
+            if w_other > 0.0 {
+                x_acc += (tv.position.x + delta.x) * w_other;
+                z_acc += (tv.position.z + delta.z) * w_other;
+            }
+            (x_acc / w_tot, z_acc / w_tot)
+        } else {
+            (tv.position.x + delta.x, tv.position.z + delta.z)
+        };
+
+        let p_unit = Vec3::new(x_unit, y_unit, z_unit);
+        side_scores.push(side);
+        positions.push(deform_unit_point(p_unit, biped, bulk));
+    }
+
+    if wearer.lods.is_empty() {
+        return positions;
+    }
+    let w_lod = &wearer.lods[0];
+    let (w_pos, w_nrm) = deform_template_with_relief(w_lod, biped, bulk);
+    let w_distal_arm: Vec<bool> = wearer
+        .bones
+        .iter()
+        .map(|b| {
+            matches!(
+                b.name.as_str(),
+                "forearm_l" | "forearm_r" | "hand_l" | "hand_r"
+            )
+        })
+        .collect();
+    let vert_is_distal: Vec<bool> = w_lod
+        .vertices
+        .iter()
+        .map(|wv| {
+            let mut arm_w = 0.0_f32;
+            for k in 0..4 {
+                if w_distal_arm
+                    .get(usize::from(wv.joint_indices[k]))
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    arm_w += wv.joint_weights[k];
+                }
+            }
+            arm_w > 0.45
+        })
+        .collect();
+
+    const N_BINS: usize = 24;
+    let h = biped.height_m.max(0.40);
+    let y_scale = N_BINS as f32 / (h * 1.15);
+    let max_dist = 0.075 * h;
+    let max_dist_sq = max_dist * max_dist;
+
+    #[derive(Clone, Copy)]
+    struct BodyTri {
+        i0: usize,
+        i1: usize,
+        i2: usize,
+        bmin: Vec3,
+        bmax: Vec3,
+    }
+
+    let mut bins: Vec<Vec<BodyTri>> = vec![Vec::new(); N_BINS];
+    for &[t0, t1, t2] in w_lod.indices.as_chunks::<3>().0 {
+        let (i0, i1, i2) = (usize::from(t0), usize::from(t1), usize::from(t2));
+        if !has_distal_arms && (vert_is_distal[i0] || vert_is_distal[i1] || vert_is_distal[i2]) {
+            continue;
+        }
+        let (a, b, c) = (w_pos[i0], w_pos[i1], w_pos[i2]);
+        let bmin = a.min(b).min(c) - Vec3::splat(max_dist);
+        let bmax = a.max(b).max(c) + Vec3::splat(max_dist);
+        let bin0 = (bmin.y * y_scale).floor().clamp(0.0, (N_BINS - 1) as f32) as usize;
+        let bin1 = (bmax.y * y_scale).floor().clamp(0.0, (N_BINS - 1) as f32) as usize;
+        let tri = BodyTri {
+            i0,
+            i1,
+            i2,
+            bmin,
+            bmax,
+        };
+        for bin in &mut bins[bin0..=bin1] {
+            bin.push(tri);
+        }
+    }
+
+    let x_pad = 0.008 * h;
+    for (idx, gp) in positions.iter_mut().enumerate() {
+        let bi = (gp.y * y_scale).floor().clamp(0.0, (N_BINS - 1) as f32) as usize;
+        let side = side_scores[idx];
+        let mut best_dist_sq = max_dist_sq;
+        let mut best_hit: Option<(Vec3, Vec3)> = None;
+
+        for tri in &bins[bi] {
+            if gp.x < tri.bmin.x
+                || gp.x > tri.bmax.x
+                || gp.z < tri.bmin.z
+                || gp.z > tri.bmax.z
+                || gp.y < tri.bmin.y
+                || gp.y > tri.bmax.y
+            {
+                continue;
+            }
+            if side > 0.35 && tri.bmax.x - max_dist < -x_pad {
+                continue;
+            }
+            if side < -0.35 && tri.bmin.x + max_dist > x_pad {
+                continue;
+            }
+            let (q, bary) =
+                closest_point_on_triangle(*gp, w_pos[tri.i0], w_pos[tri.i1], w_pos[tri.i2]);
+            let d_sq = (*gp - q).length_squared();
+            if d_sq < best_dist_sq {
+                let n_raw =
+                    w_nrm[tri.i0] * bary[0] + w_nrm[tri.i1] * bary[1] + w_nrm[tri.i2] * bary[2];
+                if let Some(n_q) = n_raw.try_normalize() {
+                    best_dist_sq = d_sq;
+                    best_hit = Some((q, n_q));
+                }
+            }
+        }
+
+        if let Some((q, n_q)) = best_hit {
+            let min_clear = if lod_mesh.vertices[idx].position.y <= 0.19 {
+                0.0022 * h
+            } else {
+                0.0052 * h
+            };
+            let signed = (*gp - q).dot(n_q);
+            if signed < min_clear {
+                *gp += n_q * (min_clear - signed);
+                if lod_mesh.vertices[idx].position.y < 0.015 {
+                    gp.y = gp.y.max(0.0);
+                }
+            }
+        }
+    }
+
+    positions
+}
+
 /// Builds a deformed GPU-skinned [`ProcObjectMesh`] for a baked `.ahmt` gear or armor
 /// template fitted to a wearing actor's [`BipedSpec`] proportions and canonical skeleton.
 ///
@@ -1203,11 +1713,7 @@ pub fn build_skinned_gear_mesh(
         ProcLod::Lod1 => 1.min(gear.lods.len().saturating_sub(1)),
     };
     let lod_mesh = &gear.lods[lod_idx];
-    let deformed_positions: Vec<Vec3> = lod_mesh
-        .vertices
-        .iter()
-        .map(|v| deform_unit_point(v.position, biped, bulk))
-        .collect();
+    let deformed_positions = retarget_and_clear_gear_positions(gear, lod_mesh, biped, bulk);
     let smooth_normals =
         recompute_smooth_normals(&deformed_positions, &lod_mesh.indices, &lod_mesh.vertices);
 

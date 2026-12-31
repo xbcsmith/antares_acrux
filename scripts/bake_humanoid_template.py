@@ -381,7 +381,7 @@ def build_armature(landmarks):
     return arm_obj
 
 
-def duplicate_and_decimate(src_obj, name, target_tris):
+def duplicate_and_decimate(src_obj, name, target_tris, use_symmetry=True):
     dup = src_obj.copy()
     dup.data = src_obj.data.copy()
     dup.name = name
@@ -395,16 +395,21 @@ def duplicate_and_decimate(src_obj, name, target_tris):
     tri_mod = dup.modifiers.new(name="Triangulate", type="TRIANGULATE")
     bpy.ops.object.modifier_apply(modifier=tri_mod.name)
 
-    current_tris = len(dup.data.polygons)
-    if current_tris > target_tris:
+    for _ in range(4):
+        current_tris = len(dup.data.polygons)
+        if current_tris <= int(target_tris * 1.12):
+            break
         ratio = max(0.02, min(1.0, float(target_tris) / float(current_tris)))
         dec = dup.modifiers.new(name="Decimate", type="DECIMATE")
         dec.decimate_type = "COLLAPSE"
         dec.ratio = ratio
         dec.use_collapse_triangulate = True
-        dec.use_symmetry = True
-        dec.symmetry_axis = "X"
+        dec.use_symmetry = use_symmetry
+        if use_symmetry:
+            dec.symmetry_axis = "X"
         bpy.ops.object.modifier_apply(modifier=dec.name)
+        if len(dup.data.polygons) >= current_tris:
+            break
 
     # Clean up degenerate faces and recompute smooth outward normals.
     bm = bmesh.new()

@@ -30,6 +30,7 @@ use crate::sky::SkyClock;
 use crate::terrain_render::{ActiveTerrainState, TerrainFocus};
 use acrux_domain::areas::{AreaActorSpawn, AreaDefinition};
 use acrux_domain::interaction::{ActorKind, InteractableDef, InteractableKind, PropKind};
+use acrux_domain::items::ItemDatabase;
 use acrux_domain::models::{AnimationAction, EquipmentSocket};
 use acrux_domain::party::Character;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
@@ -112,13 +113,14 @@ pub(crate) fn spawn_avatar(
     area_id: &ContentId,
     slot: usize,
     member: &Character,
+    items: &ItemDatabase,
     model_db: &ModelDatabaseResource,
     visuals: &mut ModelVisualParams<'_>,
 ) {
     let equipped: BTreeMap<EquipmentSocket, ContentId> = member
-        .equipment
-        .iter()
-        .map(|(k, v)| (EquipmentSocket::from_key(k), v.clone()))
+        .visible_equipment(items)
+        .into_iter()
+        .map(|(k, v)| (EquipmentSocket::from_key(&k), v))
         .collect();
 
     let root = commands
@@ -264,12 +266,14 @@ fn setup_area_session(
         (_, true) => {
             // A loaded game: keep the restored party and only bring back its avatars.
             if let Some(party) = session.0.party().cloned() {
+                let items = &session.0.rules().items;
                 for (slot, member) in party.members().iter().enumerate() {
                     spawn_avatar(
                         &mut commands,
                         &area_id,
                         slot,
                         member,
+                        items,
                         &model_db,
                         &mut visuals,
                     );
@@ -283,12 +287,14 @@ fn setup_area_session(
                 .cloned()
         }) {
             Ok(party) => {
+                let items = &session.0.rules().items;
                 for (slot, member) in party.members().iter().enumerate() {
                     spawn_avatar(
                         &mut commands,
                         &area_id,
                         slot,
                         member,
+                        items,
                         &model_db,
                         &mut visuals,
                     );

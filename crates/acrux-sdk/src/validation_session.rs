@@ -199,11 +199,17 @@ fn validate_member(
     );
     let resolved_sockets = model.resolved_sockets();
     for (socket, equip_id) in &member.equipment {
-        let is_skinned_ahmt = db
+        let is_skinned_gear = db
             .models
             .get(equip_id)
-            .is_some_and(|m| matches!(m.visual_source(), Some(ModelVisualSource::Ahmt { .. })));
-        if is_procedural_actor && is_skinned_ahmt {
+            .is_some_and(|m| match m.visual_source() {
+                Some(ModelVisualSource::Ahmt { .. }) => true,
+                Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(g))) => {
+                    g.template.is_skinned()
+                }
+                _ => false,
+            });
+        if is_procedural_actor && is_skinned_gear {
             continue;
         }
         let key = EquipmentSocket::from_key(socket);

@@ -12,6 +12,7 @@ pub mod actor_pose;
 pub mod boulder;
 pub mod builder;
 pub mod building;
+pub mod gear;
 pub mod humanoid_template;
 pub mod shrub;
 pub mod tree;
@@ -23,6 +24,10 @@ pub use actor_pose::{BonePoseDelta, evaluate_actor_pose};
 pub use boulder::generate_boulder;
 pub use builder::*;
 pub use building::generate_building;
+pub use gear::{
+    compute_hand_gear_transform, compute_head_gear_fit, generate_gear, generate_gear_with_template,
+    load_builtin_gear_template,
+};
 pub use humanoid_template::{
     HumanoidTemplateData, HumanoidTemplateError, TemplateBone, TemplateLodMesh, TemplateVertex,
     build_skinned_gear_mesh, build_static_ahmt_mesh, load_builtin_template,
@@ -57,5 +62,6 @@ pub fn generate_procedural_object(
         ProceduralModelSpec::Actor(actor_spec) => {
             flatten_actor_rig(&build_actor_rig(actor_spec, variant_index, lod))
         }
+        ProceduralModelSpec::Gear(gear_spec) => generate_gear(gear_spec, variant_index, lod),
     }
 }

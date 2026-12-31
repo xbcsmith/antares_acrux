@@ -488,9 +488,16 @@ impl Character {
                 EquipSlot::Weapon => "hand_r",
                 EquipSlot::Shield => "hand_l",
                 EquipSlot::Helmet => "head",
+                EquipSlot::Shoulders => "shoulders",
+                EquipSlot::Cloak => "back",
                 EquipSlot::Armor => "chest",
+                EquipSlot::Gloves => "hands",
+                EquipSlot::Belt => "waist",
+                EquipSlot::Legs => "legs",
                 EquipSlot::Boots => "boots",
-                EquipSlot::Accessory1 | EquipSlot::Accessory2 => continue,
+                EquipSlot::Amulet | EquipSlot::Ring1 | EquipSlot::Ring2 => {
+                    continue;
+                }
             };
             if let Some(model) = items.get(&worn.item_id).and_then(|i| i.model_id.clone()) {
                 shown.insert(socket.to_string(), model);
@@ -1036,6 +1043,32 @@ mod tests {
         let sheet = roland.sheet.as_mut().ok_or("sheet")?;
         assert!(sheet.equipment.take(EquipSlot::Weapon).is_some());
         assert_eq!(shown(roland), None);
+
+        // Equipping gloves and belt exposes the "hands" and "waist" visual sockets.
+        let sheet = roland.sheet.as_mut().ok_or("sheet")?;
+        sheet.equipment.put(
+            EquipSlot::Gloves,
+            InventorySlot {
+                item_id: ContentId::new("leather_gloves")?,
+                charges: 0,
+            },
+        );
+        sheet.equipment.put(
+            EquipSlot::Belt,
+            InventorySlot {
+                item_id: ContentId::new("travelers_belt")?,
+                charges: 0,
+            },
+        );
+        let after_equip = roland.visible_equipment(&rules.items);
+        assert_eq!(
+            after_equip.get("hands").map(ContentId::as_str),
+            Some("leather_gloves")
+        );
+        assert_eq!(
+            after_equip.get("waist").map(ContentId::as_str),
+            Some("travelers_belt")
+        );
         Ok(())
     }
 

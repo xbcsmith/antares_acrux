@@ -1983,3 +1983,268 @@ flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
   reuse the headless app across non-combat interactions (closing dialogues with
   `DialogueCommand::End`) and exit the frame loop as soon as each interactable
   is reached, cutting runtime from ~96 s to ~22 s.
+
+## Embedded Procedural Gear Templates and Hood Geometry
+
+- **Multi-Pass Decimation and Socket-Local Gear Baking
+  (`scripts/bake_humanoid_template.py`, `scripts/bake_gear_template.py`)**:
+  Updated `duplicate_and_decimate` to iterate up to 4 collapse passes for dense
+  raw scans, and added `--socket-local` and `--auto-upright` flags to
+  `bake_gear_template.py` so standalone untextured `.glb` gear meshes bake into
+  compact socket-local `.ahmt` templates (~14-38 KB each, 200 KB total across 9
+  silhouettes).
+- **Embedded Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/*.ahmt`)**: Baked 9
+  genre-agnostic neutral-clay templates (`straight_sword`, `great_sword`,
+  `dagger`, `halberd`, `staff`, `short_bow`, `kite_shield`, `round_shield`,
+  `open_helm`).
+- **Domain, Terrain, Client, and SDK (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-sdk/src/validation.rs`)**: Added `GearTemplate`,
+  `ProceduralGearSpec`, and `ProceduralModelSpec::Gear(...)` with embedded
+  `OnceLock` template loading, optional campaign-relative `template_path`
+  override validation and loading, parametric scaling, and PBR material slots.
+- **Procedural Hood Geometry (`crates/acrux-terrain/src/procgen/actor.rs`)**:
+  Reworked `HeadgearStyle::Hood` into a skull-hugging draped cowl with inward
+  jaw tuck and fitted neck collar ring.
+- **Test Campaign (`data/test_campaign/data/models.ron`,
+  `data/test_campaign/data/items.ron`)**: Switched `hero_knight` to the
+  procedural `MaleRegular` skinned template, removed redundant built-in helmets
+  on `hero_knight` and `hero_warden` (which equip `steel_helm`), replaced
+  placeholder box `.glb` entries (`iron_longsword`, `kite_shield`, `steel_helm`)
+  with `ProceduralModelSpec::Gear(...)`, and added procedural gear models for
+  `greatsword`, `halberd`, `short_bow`, `cursed_blade`, `iron_dagger`,
+  `wooden_staff`, and `round_shield`.
+
+## Skinned Procedural Gear, Head-Scale Fitting, and Equippable Clothing
+
+- **Headgear and Skinned Armor Templates
+  (`crates/acrux-terrain/assets/gear_templates/`)**: Re-baked `open_helm.ahmt`
+  to true skull width (`~0.20 m` for a `1.80 m` human) and baked 6 additional
+  templates from `/Users/bsmith/ai/armor/models/local/` (`closed_helm.ahmt`,
+  `draped_hood.ahmt`, `pointed_hat.ahmt`, `crown_circlet.ahmt`, plus 19-bone
+  GPU-skinned `mage_robe.ahmt` and `leather_jerkin.ahmt`). Added a `"robe"`
+  full-length slot to `scripts/bake_gear_template.py`.
+- **Skinned Procedural Gear & Wearer Head Scaling
+  (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Added
+  `GearTemplate::{ClosedHelm, DrapedHood, PointedHat, CrownCirclet, MageRobe, LeatherJerkin}`
+  with `GearTemplate::is_skinned()`, wired `attach_skinned_procedural_gear` to
+  deform skinned gear onto each wearer's `BipedSpec` and bind to their live
+  `SkinnedMesh`, scaled rigid `head`-socket gear proportionally to each wearer's
+  height/head ratio (including stout head bone height nudge), and allowed `0`-AC
+  cloth headwear (`ArmorClassification::Helmet` with `ac_bonus == 0`) without
+  requiring `light_armor` proficiency.
+- **Equippable Party Headgear and Clothing
+  (`data/test_campaign/data/models.ron`, `items.ron`, `characters.ron`)**:
+  Removed hardcoded `Headgear` and `TorsoGarment` attachments from the six hero
+  actors and moved them to equippable items (`ranger_hood`, `rogue_hood`,
+  `wizard_hat`, `mage_robe`, `cleric_robe`, `leather_jerkin`) so every hat,
+  hood, helm, robe, and jerkin can be unequipped or swapped in the inventory
+  screen.
+
+## Runtime Skull-Bounds Headgear Fitting
+
+- **Measured Head-Bone Skull Bounds
+  (`crates/acrux-terrain/src/procgen/builder.rs`,
+  `crates/acrux-terrain/src/procgen/actor.rs`,
+  `crates/acrux-client/src/actor_animator.rs`,
+  `crates/acrux-client/src/procedural_models.rs`)**: Added
+  `head_bounds: Option<(Vec3, Vec3)>` to `GeneratedActorRig` and
+  `BoundActorSkeleton`, computed in `"head"`-bone local space directly from
+  head-weighted skinned vertices (via `inverse_bind_poses`) or the procedural
+  head bone mesh.
+- **Exact Bounding-Box Headgear Fitting
+  (`crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Added
+  `compute_head_gear_fit` and wired `socket_fit_transform` to scale and seat
+  `OpenHelm`, `ClosedHelm`, `DrapedHood`, `PointedHat`, and `CrownCirclet`
+  directly against each wearer's measured skull bounding box so helmets, hoods,
+  and wizard hats enclose the skull cleanly across all 10 humanoid templates
+  without skull clipping.
+
+## Expanded 12-Slot Paper-Doll Equipment and Removable Cloaks
+
+- **12-Slot Equipment System (`crates/acrux-domain/src/inventory.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-domain/src/items/equipment_validation.rs`,
+  `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-client/src/screens/view_items.rs`,
+  `crates/acrux-sdk/src/editor/schema/content.rs`)**: Expanded `EquipSlot` from
+  7 slots to 12 dedicated paper-doll slots (`Weapon`, `Shield`, `Helmet`,
+  `Shoulders`, `Cloak`, `Armor`, `Gloves`, `Belt`, `Boots`, `Amulet`, `Ring1`,
+  `Ring2`), added `ArmorClassification::{Shoulders, Cloak, Gloves}` (with 0-AC
+  cloth headwear, cloaks, gloves, shoulders, and boots requiring no armor
+  proficiency), and routed `AccessorySlot::{Cloak, Belt, Amulet, Ring}` directly
+  to their dedicated slots so every slot appears with its own Remove button in
+  the inventory screen.
+- **Skinned Cloak & Boots Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/traveling_cloak.ahmt`,
+  `leather_boots.ahmt`, `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Baked
+  `traveling_cloak.ahmt` (31 KB) and `leather_boots.ahmt` (40 KB) as 19-bone
+  GPU-skinned templates and added
+  `GearTemplate::{TravelingCloak, LeatherBoots}`.
+- **Clean Hero Base Models & Removable Cloaks/Accessories
+  (`data/test_campaign/data/models.ron`, `items.ron`, `characters.ron`)**:
+  Cleared hardcoded `Cloak` and `Pauldrons` from all six hero
+  `Actor.attachments` so unequipping gear reveals clean base bodies, and added
+  equippable/removable cloaks (`knight_cloak`, `ranger_cloak`, `mage_cloak`,
+  `rogue_cloak`), `leather_boots`, `leather_gloves`, `travelers_belt`,
+  `warding_amulet`, and `silver_ring`.
+
+## Cloak Shoulder Alignment, Leather Tunic Swap, and Per-Axis Helmet Fitting
+
+- **Cloak, Tunic, and Leather Hood Baking (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Fixed `"back"` cloak baking
+  to pin the cloak collar directly to the neck/shoulder top (`z_neck - 0.015`,
+  hugging the upper back instead of floating mid-back), added a `"tunic"`
+  skinned slot spanning shoulders to mid-thigh, replaced `leather_jerkin.ahmt`
+  with `leather_tunic.ahmt` (`tunic_leather_00026.glb`), re-baked
+  `traveling_cloak.ahmt`, and baked `cloak_draped.ahmt` (`cloak_2_00021.glb`)
+  and `leather_hood.ahmt` (`leather_hood_00030.glb`).
+- **Per-Axis Helmet Fitting (`crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Updated
+  `compute_head_gear_fit` to return per-axis `(Vec3, Vec3)` scale so `OpenHelm`
+  and `ClosedHelm` fit each axis of `MaleStout`'s broader skull independently
+  without uniform aspect blow-up on depth and height.
+- **Test Campaign (`data/test_campaign/data/models.ron`, `items.ron`,
+  `characters.ron`)**: Removed `leather_jerkin` in favor of `leather_tunic`,
+  added `leather_hood`, and wired `knight_cloak`/`rogue_cloak` to `DrapedCloak`
+  and `ranger_cloak`/`mage_cloak` to `TravelingCloak` for side-by-side testing.
+
+## Solidify + Voxel-Fused Tunic and Open-Front Neck-Centered Cloaks
+
+- **Tunic Yaw Alignment and Solidify + Voxel-Fuse
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/leather_tunic.ahmt`)**: Aligned
+  `tunic_leather_00026.glb` (`--yaw-deg 28`) out of its three-quarter scan yaw,
+  added `--conform-torso` (Solidify + Voxel Remesh to fuse its <2 mm
+  double-walled hollow shell before collapse decimation, plus horizontal
+  torso-slice alignment and BVH `--body-clearance` against
+  `humanoid_female_regular.glb`), and restricted sleeveless `"tunic"` skinning
+  weights to `["hips", "spine", "chest"]` so lowering arms from A-pose never
+  pinches the armholes.
+- **Open-Front Neck-Centered Cloaks (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/cloak_draped.ahmt`,
+  `traveling_cloak.ahmt`)**: Centered `"back"` cloaks on the neck collar ring
+  instead of offsetting 15 cm behind the spine, aligned `cloak_2_00021.glb` to
+  `--yaw-deg -22`, and added `--open-front-cloak` to keep the 360-degree neck
+  collar and throat clasp intact while carving a clean V-lapel front opening
+  below the collarbone so arms, weapons, shields, and tunics remain
+  unobstructed.
+
+## Female Leather Outfit, Thigh-High Boots, Plate Pauldrons, and 13-Slot Paper Doll
+
+- **Gear Template Baker Improvements (`scripts/bake_gear_template.py`)**:
+  Applied `--yaw-deg` directly to vertex coordinates (preventing glTF
+  `QUATERNION` rotation mode from ignoring Euler yaw rotations), added
+  `"sleeved_tunic"` and `"thigh_boots"` slot presets, added `--conform-legs`
+  (severing midline scan-bridge triangles on close-standing boots and aligning
+  pelvis and left/right leg slices onto the reference humanoid before Solidify +
+  Voxel Remesh), and ordered torso un-pitching and `--arm-lift-deg` sleeve
+  rotation ahead of `solidify_and_voxel_fuse` with staggered `--body-clearance`
+  values so layered pants, thigh-high boots, and tunic skirts never clip or
+  Z-fight.
+- **Four New Skinned Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/`,
+  `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Baked and embedded
+  `female_leather_tunic.ahmt` (55.1 KB, 1,400/550 tris),
+  `female_leather_pants.ahmt` (43.7 KB, 1,100/440 tris), `thigh_high_boots.ahmt`
+  (43.7 KB, 1,100/440 tris), and `plate_pauldrons.ahmt` (40.0 KB, 1,000/400
+  tris), re-baked `leather_tunic.ahmt` with exact `--yaw-deg 28` alignment, and
+  added
+  `GearTemplate::{FemaleLeatherTunic, FemaleLeatherPants, ThighHighBoots, PlatePauldrons}`
+  (expanding `GearTemplate::ALL` to 23 built-in templates).
+- **13-Slot Paper-Doll `Legs` Equipment Slot
+  (`crates/acrux-domain/src/inventory.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-domain/src/items/equipment_validation.rs`,
+  `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-client/src/screens/view_items.rs`,
+  `crates/acrux-sdk/src/editor/schema/content.rs`,
+  `crates/acrux-sdk/src/validation_session.rs`)**: Added `EquipSlot::Legs` and
+  `ArmorClassification::Legs` mapped to the `"legs"` visible equipment socket,
+  added default biped extra socket mappings (`shoulders`, `hands`, `legs`,
+  `boots`), and updated party socket validation to recognize skinned procedural
+  `Gear` templates so characters can wear and remove tunic, pants, boots, and
+  pauldrons independently.
+- **Test Campaign Outfits (`data/test_campaign/data/models.ron`, `items.ron`,
+  `characters.ron`)**: Added `female_leather_tunic`, `female_leather_pants`,
+  `thigh_high_boots`, and `plate_pauldrons` models and items; equipped Wren with
+  `female_leather_tunic` + `female_leather_pants` + `thigh_high_boots`, Ilvara
+  with `thigh_high_boots`, Sir Roland and Brannoc with `plate_pauldrons`, and
+  Corvin and Brannoc with `leather_tunic`.
+
+## Leather Boots Re-Bake and Cross-Template Skinned Gear Retargeting
+
+- **Mid-Calf `leather_boots.ahmt` and Standing-Pose Sleeve Weight Isolation
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Raised the `"feet"` slot
+  target height from `0.185` to `0.245` so mid-calf boots completely cover the
+  base humanoid `ZONE_BOOTS_TRIM` ankle seam, re-baked `leather_boots.ahmt`
+  (`40.3 KB`, `998`/`400` tris) from `temp/raw/leather_boots.glb` using
+  `--conform-legs` (Solidify + Voxel Remesh + left/right leg alignment onto
+  `humanoid_male_regular.glb`), increased `plate_pauldrons.ahmt` clearance over
+  cloak collars, and isolated torso/skirt vertices from arm bone weights in
+  `assign_gear_weights` so `female_leather_tunic.ahmt` sleeves lower cleanly in
+  standing pose without pinching the waist.
+- **Cross-Template Bind & Slice Retargeting
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`)**: Updated
+  `build_skinned_gear_mesh` (`retarget_and_clear_gear_positions`) to detect the
+  gear template's baked reference skeleton, map horizontal leg and torso slice
+  centers/extents and shoulder bind deltas onto the wearing humanoid template
+  (`FemaleThin`, `MaleRegular`, `MaleThin`, `MaleStout`, etc.), and enforce
+  barycentric point-triangle clearance against the wearer's relief-deformed body
+  mesh. Added `test_skinned_boots_enclose_feet_across_all_humanoid_templates`
+  verifying `LeatherBoots` and `ThighHighBoots` across all 10 built-in humanoid
+  templates.
+
+## Weapon Hand Orientation, Robe Sleeves, Gloves, and Waist Belts
+
+- **Weapon Orientation and Unequip Sync (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-client/src/party.rs`,
+  `crates/acrux-client/src/stronghold.rs`)**: Added `--flip-vertical` to
+  `scripts/bake_gear_template.py` and re-baked `straight_sword.ahmt`,
+  `great_sword.ahmt`, and `dagger.ahmt` so their grips sit at `y = 0` with
+  blades extending along `+Y` (hilt-down, tip-up). Added
+  `compute_hand_gear_transform` and wired it into `socket_fit_transform` for
+  `EquipmentSocket::HandR` and `EquipmentSocket::HandL` so rigid weapons extend
+  forward out of the palm instead of up through the forearm and shoulder.
+  Updated `spawn_avatar` to initialize `AvatarEquipment` from
+  `Character::visible_equipment` so unequipped weapons never appear on initial
+  spawn.
+- **Wrist-Trimmed Robe Sleeves (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/mage_robe.ahmt`)**: Added
+  `forearm_l`/`forearm_r` skinning and `--trim-sleeves-at-wrist` to
+  `scripts/bake_gear_template.py` and re-baked `mage_robe.ahmt` (`53.9 KB`,
+  `1,400`/`550` tris) so mage and cleric robe sleeves stop cleanly proximal to
+  both wrists while leaving both hands uncovered across all 10 humanoid
+  templates.
+- **Skinned Leather Gloves and Waist Belts
+  (`crates/acrux-domain/src/procedural.rs`, `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`,
+  `data/test_campaign/data/{models,items,characters}.ron`)**: Added
+  `--conform-gloves` and `--conform-waist` to `scripts/bake_gear_template.py`,
+  baked and embedded `leather_gloves.ahmt` (`41.8 KB`, `1,100`/`440` tris) and
+  `leather_belt.ahmt` (`36.1 KB`, `900`/`360` tris, cleared over both bare
+  waists and leather tunics), added `GearTemplate::{LeatherGloves, LeatherBelt}`
+  (expanding `GearTemplate::ALL` to 25 built-in templates), mapped
+  `EquipSlot::Belt => "waist"` in `Character::visible_equipment` and biped
+  `default_sockets()`, wired `leather_gloves` and `travelers_belt` models and
+  item `model_id`s in `data/test_campaign`, and added regression tests for
+  weapon orientation, hilt-down blade geometry, robe sleeve clearance, and
+  glove/belt visibility.

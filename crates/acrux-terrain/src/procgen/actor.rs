@@ -193,11 +193,76 @@ pub fn build_actor_rig_with_template(
         }
     }
 
+    let head_bounds = compute_head_local_bounds(
+        &bones,
+        &index_map,
+        skinned_mesh.as_ref(),
+        &inverse_bind_poses,
+    );
+
     GeneratedActorRig {
         bones,
         sockets,
         skinned_mesh,
         inverse_bind_poses,
+        head_bounds,
+    }
+}
+
+/// Computes the exact `(min, max)` bounding box of the actor's head vertices in
+/// `"head"`-bone local coordinates so headgear can be scaled and seated to fit
+/// every body type (`MaleRegular`, `MaleStout`, `FemaleThin`, etc.) without clipping.
+fn compute_head_local_bounds(
+    bones: &[BoneNodeSpec],
+    index_map: &BTreeMap<String, usize>,
+    skinned_mesh: Option<&ProcObjectMesh>,
+    inverse_bind_poses: &[Mat4],
+) -> Option<(Vec3, Vec3)> {
+    let head_idx = *index_map.get("head")?;
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut found = false;
+
+    if let Some(mesh) = skinned_mesh
+        && let Some(&ibm) = inverse_bind_poses.get(head_idx)
+    {
+        let target_joint = head_idx as u16;
+        for sub in &mesh.submeshes {
+            if !sub.is_skinned() {
+                continue;
+            }
+            for ((pos, ji), jw) in sub
+                .positions
+                .iter()
+                .zip(&sub.joint_indices)
+                .zip(&sub.joint_weights)
+            {
+                let mut head_w = 0.0_f32;
+                for k in 0..4 {
+                    if ji[k] == target_joint {
+                        head_w += jw[k];
+                    }
+                }
+                if head_w >= 0.45 {
+                    let local_p = ibm.transform_point3(Vec3::from_array(*pos));
+                    min = min.min(local_p);
+                    max = max.max(local_p);
+                    found = true;
+                }
+            }
+        }
+    } else if let Some(head_bone) = bones.get(head_idx)
+        && !head_bone.mesh.is_empty()
+    {
+        min = Vec3::from_array(head_bone.mesh.bounds_min);
+        max = Vec3::from_array(head_bone.mesh.bounds_max);
+        found = true;
+    }
+
+    if found && (max - min).min_element() > 0.02 {
+        Some((min, max))
+    } else {
+        None
     }
 }
 
@@ -2069,41 +2134,59 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
             );
         }
         HeadgearStyle::Hood => {
-            // Open-fronted draped cowl framing the face (+Z open) and tapering to a point in back.
+            // Snug skull-hugging draped cowl: arch sweeps from right collar (-118 deg)
+            // over the crown (0 deg) to left collar (+118 deg), while v sweeps from the
+            // front face-framing rim (v = 0) smoothly back to a soft draped tail (v = 1).
             let (u_s, v_s) = match ctx.lod {
-                ProcLod::Lod0 => (12_usize, 6_usize),
-                ProcLod::Lod1 => (6_usize, 3_usize),
+                ProcLod::Lod0 => (12_usize, 7_usize),
+                ProcLod::Lod1 => (6_usize, 4_usize),
             };
             let mut grid = Vec::with_capacity((u_s + 1) * (v_s + 1));
             let mut winds = Vec::with_capacity((u_s + 1) * (v_s + 1));
             let mut aos = Vec::with_capacity((u_s + 1) * (v_s + 1));
-            let phi_min = 62.0_f32.to_radians();
-            let phi_max = (360.0_f32 - 62.0).to_radians();
+            let theta_max = 118.0_f32.to_radians();
+            let center_y = mid_y;
+            let crown_r = top_y * 0.62;
 
             for iv in 0..=v_s {
                 let vf = iv as f32 / v_s as f32;
-                let arch_x = (1.0 - vf * 0.86).max(0.10);
-                let arch_y = if vf < 0.45 {
-                    let t = vf / 0.45;
-                    1.08 + 0.14 * (t * PI * 0.5).sin()
+                // Keep full head width over the skull (vf <= 0.45), then taper smoothly
+                // into a compact draped hood point behind the occiput.
+                let taper = if vf < 0.42 {
+                    1.0 + 0.06 * (vf / 0.42)
                 } else {
-                    let t = (vf - 0.45) / 0.55;
-                    1.22 - 0.72 * t * t
+                    let t = (vf - 0.42) / 0.58;
+                    (1.06 * (1.0 - t * t * 0.90)).max(0.06)
                 };
-                let z_back = zc + rz * (1.05 - vf * 2.55);
+                // Longitudinal profile along Z from brow/cheeks back to draped tail.
+                let z_ring = zc + rz * (0.94 - vf * 2.38);
+                // Soft downward drape of the hood spine as it extends behind the head.
+                let spine_drop = if vf < 0.35 {
+                    top_y * 0.06 * (vf / 0.35)
+                } else {
+                    let t = (vf - 0.35) / 0.65;
+                    top_y * (0.06 - 0.56 * t * t)
+                };
+
                 for iu in 0..=u_s {
+                    // Sweep +theta (left +X) -> -theta (right -X) so outward normal points out.
                     let uf = iu as f32 / u_s as f32;
-                    let phi = phi_min + (phi_max - phi_min) * uf;
-                    let side_t = (uf * 2.0 - 1.0).abs();
-                    let collar_drop = -top_y * 0.36 * side_t.powf(1.5) * (1.0 - vf * 0.75);
-                    let x = phi.sin() * rx * 1.24 * arch_x;
-                    let crown_h = ((-phi.cos()).max(0.0) * 0.45 + 0.55) * top_y * arch_y;
-                    let y = (mid_y + (crown_h - mid_y) * (1.0 - side_t * 0.65) + collar_drop)
-                        .max(-top_y * 0.45);
-                    let z = z_back - (1.0 - side_t) * rz * 0.25 * vf;
+                    let theta = (1.0 - uf * 2.0) * theta_max;
+                    let sin_t = theta.sin();
+                    let cos_t = theta.cos();
+                    let side_t = (theta.abs() / theta_max).clamp(0.0, 1.0);
+
+                    // Slight inward tuck below the ears so the sides hug the jaw/neck.
+                    let jaw_tuck = if cos_t < 0.0 { 1.0 + cos_t * 0.14 } else { 1.0 };
+                    let x = sin_t * rx * 1.12 * taper * jaw_tuck;
+                    let y = center_y + cos_t * crown_r * (0.86 + 0.24 * taper) + spine_drop;
+                    // Brow projects slightly further forward at the crown than at the cheeks.
+                    let brow_forward = (1.0 - vf).powf(1.4) * (1.0 - side_t * 0.55) * rz * 0.24;
+                    let z = z_ring + brow_forward;
+
                     grid.push(Vec3::new(x, y, z));
-                    winds.push(0.18 * vf * vf);
-                    aos.push(AO_TOP - 0.18 * side_t - 0.10 * vf);
+                    winds.push(0.10 * vf * vf);
+                    aos.push(AO_TOP - 0.16 * side_t - 0.10 * vf);
                 }
             }
             push_curved_shell_grid(
@@ -2113,8 +2196,26 @@ fn attach_headgear(ctx: &mut RigBuildCtx<'_>, style: HeadgearStyle, material: Ma
                 &winds,
                 &aos,
                 (u_s, v_s),
-                (rx * 0.06).max(0.004),
+                (rx * 0.045).max(0.004),
             );
+            // Fitted draped collar ring connecting the hood base smoothly onto the neck.
+            let collar = [
+                station(
+                    Vec3::new(0.0, -top_y * 0.28, zc - rz * 0.06),
+                    rx * 1.06,
+                    rz * 1.08,
+                    0.02,
+                    AO_CREVICE,
+                ),
+                station(
+                    Vec3::new(0.0, -top_y * 0.06, zc - rz * 0.04),
+                    rx * 0.94,
+                    rz * 0.96,
+                    0.0,
+                    AO_JOINT,
+                ),
+            ];
+            ctx.loft(head_idx, material, &collar, false, false);
         }
         HeadgearStyle::PointedHat => {
             let brim_y = top_y * 0.58;
