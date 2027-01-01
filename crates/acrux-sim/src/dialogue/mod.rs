@@ -73,6 +73,20 @@ impl Simulation {
     pub(crate) fn npc_definition(&self, uid: EntityUid) -> Option<&ContentId> {
         self.dialogue.npc_defs.get(&uid)
     }
+
+    /// Snapshot of all bound `(EntityUid, ContentId)` NPC entries in `EntityUid` order.
+    pub(crate) fn npc_def_entries(&self) -> Vec<(EntityUid, ContentId)> {
+        self.dialogue
+            .npc_defs
+            .iter()
+            .map(|(uid, id)| (*uid, id.clone()))
+            .collect()
+    }
+
+    /// Removes the NPC definition binding for `uid`.
+    pub(crate) fn remove_npc_definition(&mut self, uid: EntityUid) {
+        self.dialogue.npc_defs.remove(&uid);
+    }
 }
 
 fn dialogue_event(event: DialogueEvent) -> GameEvent {

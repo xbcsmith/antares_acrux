@@ -235,6 +235,13 @@
             yaw_deg: 40.0,
             snap_to_terrain: false,
             initial_animation: Idle,
+            equipment: {
+                "head": "crypt_hood",
+                "chest": "crypt_robe",
+                "back": "crypt_cloak",
+                "waist": "travelers_belt",
+                "boots": "leather_boots",
+            },
             ai_profile: (
                 behavior: Patrol(route_mode: PingPong, pause_seconds: 2.0),
             ),

@@ -240,7 +240,6 @@ dependencies = [
 name = "acrux-domain"
 version = "0.1.0"
 dependencies = [
- "ordered-float",
  "ron",
  "serde",
  "tempfile",
@@ -305,6 +304,7 @@ dependencies = [
  "egui 0.38.0",
  "flate2",
  "gltf",
+ "image",
  "rfd",
  "rodio 0.23.0",
  "ron",
@@ -344,7 +344,6 @@ dependencies = [
  "bevy_procedural_tilemaps",
  "noise",
  "noiz",
- "ordered-float",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "serde",
@@ -4829,12 +4828,23 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -6184,8 +6194,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
- "rand 0.8.8",
- "serde",
 ]
 
 [[package]]
@@ -6717,7 +6725,6 @@ dependencies = [
  "libc",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
- "serde",
 ]
 
 [[package]]
@@ -6778,7 +6785,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 dependencies = [
  "getrandom 0.2.17",
- "serde",
 ]
 
 [[package]]

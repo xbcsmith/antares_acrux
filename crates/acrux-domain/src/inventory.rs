@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! The 64-slot backpack and 7-slot equipment containers.
+//! The 64-slot backpack and 13-slot equipment containers.
 
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
@@ -77,35 +77,53 @@ impl Inventory {
     }
 }
 
-/// The seven equipment slots.
+/// The thirteen paper-doll equipment slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EquipSlot {
     /// Main-hand or two-handed weapon.
     Weapon,
-    /// Body armor.
-    Armor,
     /// Off-hand shield.
     Shield,
-    /// Head.
+    /// Headgear (helmet, hood, hat, crown).
     Helmet,
-    /// Feet.
+    /// Shoulders (pauldrons, mantle).
+    Shoulders,
+    /// Back (cloak, cape).
+    Cloak,
+    /// Body armor or clothing.
+    Armor,
+    /// Hands (gloves, gauntlets, bracers).
+    Gloves,
+    /// Waist (belt, sash).
+    Belt,
+    /// Legs (pants, leggings, cuisses).
+    Legs,
+    /// Feet (boots, greaves).
     Boots,
-    /// First ring or amulet.
-    Accessory1,
-    /// Second ring or amulet.
-    Accessory2,
+    /// Neck (amulet, necklace, talisman).
+    Amulet,
+    /// Left-hand ring.
+    Ring1,
+    /// Right-hand ring.
+    Ring2,
 }
 
 impl EquipSlot {
     /// Every slot in display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 13] = [
         Self::Weapon,
-        Self::Armor,
         Self::Shield,
         Self::Helmet,
+        Self::Shoulders,
+        Self::Cloak,
+        Self::Armor,
+        Self::Gloves,
+        Self::Belt,
+        Self::Legs,
         Self::Boots,
-        Self::Accessory1,
-        Self::Accessory2,
+        Self::Amulet,
+        Self::Ring1,
+        Self::Ring2,
     ];
 }
 

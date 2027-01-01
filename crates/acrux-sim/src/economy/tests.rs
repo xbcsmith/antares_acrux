@@ -62,8 +62,8 @@ pub(crate) fn rules() -> RulesContent {
 
 pub(crate) fn sim_with_party(gold: u64) -> (Simulation, Vec<EntityUid>) {
     let definition: PartyDefinition = ron::from_str(&format!(
-        r#"(starting_gold: {gold}, members: [
-        (id: "roland", name: "Roland", model_id: "hero", class_id: Some("knight"), race_id: Some("human")),
+        r#"(members: [
+        (id: "roland", name: "Roland", model_id: "hero", class_id: Some("knight"), race_id: Some("human"), starting_gold: {gold}),
         (id: "sera", name: "Sera", model_id: "hero", class_id: Some("cleric"), race_id: Some("human")),
     ])"#
     ))
@@ -303,4 +303,62 @@ fn test_looted_area_container_stays_looted_after_leaving_and_loading() {
     let again = EntityUid::new();
     sim.register_area_container(again, "crypt/chest", authored);
     assert_eq!(sim.container(again).map(|c| c.items.len()), Some(0));
+}
+
+#[test]
+fn test_equip_item_respects_character_sheet_alignment() {
+    let mut r = rules();
+    r.classes = acrux_domain::classes::ClassDatabase::from_ron(
+        r#"[(id: "knight", name: "Knight", hit_die: 10, proficiencies: ["martial_melee"])]"#,
+    )
+    .expect("classes");
+    r.items = acrux_domain::items::ItemDatabase::from_ron(
+        r#"[
+        (id: "good_blade", name: "Good Blade", item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee)), alignment_restriction: Some(GoodOnly)),
+        (id: "evil_blade", name: "Evil Blade", item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee)), alignment_restriction: Some(EvilOnly)),
+        (id: "plain_blade", name: "Plain Blade", item_type: Weapon((damage: (count: 1, sides: 8, bonus: 0), classification: MartialMelee))),
+    ]"#,
+    )
+    .expect("items");
+
+    let cases = [
+        ("Good", "good_blade", true),
+        ("Good", "evil_blade", false),
+        ("Good", "plain_blade", true),
+        ("Neutral", "good_blade", false),
+        ("Neutral", "evil_blade", false),
+        ("Neutral", "plain_blade", true),
+        ("Evil", "good_blade", false),
+        ("Evil", "evil_blade", true),
+        ("Evil", "plain_blade", true),
+    ];
+
+    for (alignment, item_id, expect_ok) in cases {
+        let def: PartyDefinition = ron::from_str(&format!(
+            r#"(members: [(
+                id: "hero",
+                name: "Hero",
+                model_id: "hero",
+                class_id: Some("knight"),
+                race_id: Some("human"),
+                alignment: {alignment},
+                starting_items: ["{item_id}"],
+            )])"#
+        ))
+        .expect("party");
+        let mut sim = Simulation::new(9);
+        sim.set_rules(r.clone());
+        sim.spawn_party(&def, WorldPos::ZERO, 0.0, &FlatGround)
+            .expect("party");
+        let uid = sim.party().expect("party").lead_member_uid();
+        let events = sim.step(GameCommand::Economy(EconomyCommand::Equip {
+            member: uid,
+            inventory_index: 0,
+        }));
+        assert_eq!(
+            !rejected(&events),
+            expect_ok,
+            "alignment={alignment}, item={item_id}"
+        );
+    }
 }

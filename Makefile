@@ -4,6 +4,16 @@
 # Makefile for Acrux workspace
 
 CARGO        ?= cargo
+BLENDER      ?= /Applications/Blender.app/Contents/MacOS/Blender
+LOD0_TRIS    ?= 2000
+LOD1_TRIS    ?= 700
+GEAR_LOD0_TRIS ?= 400
+GEAR_LOD1_TRIS ?= 160
+SCALE_ADJUST ?= 1.0
+OFFSET       ?= 0,0,0
+YAW_DEG      ?= 0
+REF_HEIGHT_M ?= 1.80
+GRIP_RATIO   ?= 0.18
 PROJECT_NAME  = acrux
 CAMPAIGN     ?= data/test_campaign
 AREA         ?= outdoor_meadow
@@ -57,6 +67,21 @@ gen-test-glbs: ; $(info $(M) generating test campaign .glb fixtures...) @ ## Reg
 
 gen-test-audio: ; $(info $(M) generating test campaign .wav fixtures...) @ ## Regenerate .wav fixtures in data/test_campaign
 	$Q $(CARGO) run -p acrux-cli -- campaign generate-test-audio data/test_campaign
+
+bake-humanoid: ; $(info $(M) baking humanoid template $(INPUT) -> $(OUTPUT)...) @ ## Bake a humanoid .glb into an embedded .ahmt template (INPUT=... OUTPUT=...)
+	$Q $(BLENDER) --background --python scripts/bake_humanoid_template.py -- \
+		--input "$(INPUT)" --output "$(OUTPUT)" \
+		--lod0-tris $(LOD0_TRIS) --lod1-tris $(LOD1_TRIS)
+
+bake-gear: ; $(info $(M) baking gear template $(INPUT) [slot=$(SLOT)] -> $(OUTPUT)...) @ ## Scale-normalize and bake standalone weapon/gear .glb into campaign .glb or .ahmt (INPUT=... SLOT=... OUTPUT=...)
+	$Q $(BLENDER) --background --python scripts/bake_gear_template.py -- \
+		--input "$(INPUT)" --slot "$(SLOT)" --output "$(OUTPUT)" \
+		--lod0-tris $(GEAR_LOD0_TRIS) --lod1-tris $(GEAR_LOD1_TRIS) \
+		--scale-adjust $(SCALE_ADJUST) --offset "$(OFFSET)" --yaw-deg $(YAW_DEG) \
+		--ref-height-m $(REF_HEIGHT_M) --grip-ratio $(GRIP_RATIO) \
+		$(if $(REF_BODY),--reference-body "$(REF_BODY)",) \
+		$(if $(PRESERVE_TEXTURES),--preserve-textures,) \
+		$(if $(DEBUG_GLB),--export-debug-glb "$(DEBUG_GLB)",)
 
 format: ; $(info $(M) formatting Rust code...) @ ## Format all Rust crates with cargo fmt
 	$Q $(CARGO) fmt --all
@@ -117,5 +142,5 @@ help: ## Show available Make targets
 		awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: all build build-release build-linux build-aarch64 build-windows build-macos install-deps-fedora \
-	run run-outdoor run-dungeon run-sdk verify-headless validate gen-test-glbs gen-test-audio \
+	run run-outdoor run-dungeon run-sdk verify-headless validate gen-test-glbs gen-test-audio bake-humanoid bake-gear \
 	format format-check check lint test doctest audit md-lint megalint doc clean help

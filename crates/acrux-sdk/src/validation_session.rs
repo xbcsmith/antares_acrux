@@ -51,6 +51,11 @@ pub(crate) fn validate_system_rules(db: &ContentDatabase) -> Vec<CampaignValidat
         .collect()
 }
 
+use acrux_domain::character::CharacterLore;
+
+/// Supported campaign portrait image extensions (lowercase).
+pub const PORTRAIT_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
 pub(crate) fn validate_party(db: &ContentDatabase) -> Vec<CampaignValidationError> {
     let Some(party) = &db.party else {
         return vec![CampaignValidationError::MissingPartyFile];
@@ -61,7 +66,7 @@ pub(crate) fn validate_party(db: &ContentDatabase) -> Vec<CampaignValidationErro
             reason: err.to_string(),
         });
     }
-    for member in &party.members {
+    for member in party.members.iter().chain(&party.recruits) {
         validate_member(db, member, &mut findings);
     }
     findings
@@ -88,6 +93,68 @@ fn validate_member(
             "portrait_color components must be within 0..=1, got {:?}",
             member.portrait_color
         )));
+    }
+
+    if let Some(path) = member.portrait_path.as_deref() {
+        match validate_campaign_relative_path(&db.campaign_root, path) {
+            Err(err) => findings.push(CampaignValidationError::InvalidCharacterPortrait {
+                member_id: member.id.clone(),
+                path: path.to_string(),
+                reason: err.to_string(),
+            }),
+            Ok(resolved) if !resolved.is_file() => {
+                findings.push(CampaignValidationError::InvalidCharacterPortrait {
+                    member_id: member.id.clone(),
+                    path: path.to_string(),
+                    reason: "portrait file does not exist".to_string(),
+                });
+            }
+            Ok(resolved) => {
+                let ext = resolved
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                if !ext
+                    .as_deref()
+                    .is_some_and(|e| PORTRAIT_EXTENSIONS.contains(&e))
+                {
+                    findings.push(CampaignValidationError::InvalidCharacterPortrait {
+                        member_id: member.id.clone(),
+                        path: path.to_string(),
+                        reason: format!(
+                            "unsupported portrait extension; expected one of {}",
+                            PORTRAIT_EXTENSIONS.join(", ")
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(path) = member.lore_file.as_deref() {
+        match validate_campaign_relative_path(&db.campaign_root, path) {
+            Err(err) => findings.push(CampaignValidationError::InvalidCharacterLore {
+                member_id: member.id.clone(),
+                path: path.to_string(),
+                reason: err.to_string(),
+            }),
+            Ok(resolved) if !resolved.is_file() => {
+                findings.push(CampaignValidationError::InvalidCharacterLore {
+                    member_id: member.id.clone(),
+                    path: path.to_string(),
+                    reason: "lore file does not exist".to_string(),
+                });
+            }
+            Ok(resolved) => {
+                if let Err(err) = CharacterLore::load_from_file(&resolved) {
+                    findings.push(CampaignValidationError::InvalidCharacterLore {
+                        member_id: member.id.clone(),
+                        path: path.to_string(),
+                        reason: err.to_string(),
+                    });
+                }
+            }
+        }
     }
 
     if let Some(stats) = &member.stats {
@@ -126,8 +193,25 @@ fn validate_member(
         findings.push(unknown_model("model_id".to_string(), &member.model_id));
         return;
     };
+    let is_procedural_actor = matches!(
+        model.visual_source(),
+        Some(ModelVisualSource::Procedural(ProceduralModelSpec::Actor(_)))
+    );
     let resolved_sockets = model.resolved_sockets();
-    for socket in member.equipment.keys() {
+    for (socket, equip_id) in &member.equipment {
+        let is_skinned_gear = db
+            .models
+            .get(equip_id)
+            .is_some_and(|m| match m.visual_source() {
+                Some(ModelVisualSource::Ahmt { .. }) => true,
+                Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(g))) => {
+                    g.template.is_skinned()
+                }
+                _ => false,
+            });
+        if is_procedural_actor && is_skinned_gear {
+            continue;
+        }
         let key = EquipmentSocket::from_key(socket);
         if resolved_sockets.bone_name(&key).is_none() {
             findings.push(CampaignValidationError::UnknownPartyEquipmentSocket {
@@ -137,10 +221,6 @@ fn validate_member(
             });
         }
     }
-    let is_procedural_actor = matches!(
-        model.visual_source(),
-        Some(ModelVisualSource::Procedural(ProceduralModelSpec::Actor(_)))
-    );
     if !is_procedural_actor {
         for action in LOCOMOTION {
             if model.animations.clip_name(action).is_none() {

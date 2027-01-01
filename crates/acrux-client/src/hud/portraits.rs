@@ -21,6 +21,8 @@ use bevy::prelude::*;
 
 const ENTRY_WIDTH_PX: f32 = 100.0;
 const SWATCH_HEIGHT_PX: f32 = 44.0;
+/// Height of the portrait image frame in pixels.
+pub const PORTRAIT_HEIGHT_PX: f32 = 64.0;
 const LEAD_BACKGROUND: Color = Color::srgb(0.27, 0.22, 0.10);
 const ENTRY_BACKGROUND: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.30, 0.72, 0.34);
@@ -180,6 +182,8 @@ pub(super) fn rebuild_portraits(
     mut commands: Commands,
     session: Res<GameSession>,
     settings: Res<ClientSettings>,
+    asset_server: Option<Res<AssetServer>>,
+    images: Option<Res<Assets<Image>>>,
     mut roster: ResMut<PortraitRoster>,
     mut strips: Query<(Entity, &mut Node), With<PortraitStrip>>,
 ) {
@@ -226,18 +230,64 @@ pub(super) fn rebuild_portraits(
         ));
         entry.observe(on_portrait_press);
         entry.with_children(|entry| {
-            entry
-                .spawn((
-                    Node {
-                        height: Val::Px(SWATCH_HEIGHT_PX),
-                        padding: UiRect::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(r, g, b)),
-                ))
-                .with_children(|swatch| {
-                    swatch.spawn(label(key, 12.0, TEXT_COLOR));
-                });
+            match (
+                &member.portrait_path,
+                asset_server.as_deref(),
+                images.as_deref(),
+            ) {
+                (Some(path), Some(server), Some(_)) => {
+                    let handle: Handle<Image> = server.load(path.clone());
+                    entry
+                        .spawn((
+                            Node {
+                                height: Val::Px(PORTRAIT_HEIGHT_PX),
+                                width: Val::Percent(100.0),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(r, g, b)),
+                        ))
+                        .with_children(|frame| {
+                            frame.spawn((
+                                ImageNode::new(handle),
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    height: Val::Percent(100.0),
+                                    ..default()
+                                },
+                            ));
+                            frame
+                                .spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        top: Val::Px(2.0),
+                                        left: Val::Px(3.0),
+                                        padding: UiRect::axes(Val::Px(3.0), Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.72)),
+                                ))
+                                .with_children(|badge| {
+                                    badge.spawn(label(key, 11.0, TEXT_COLOR));
+                                });
+                        });
+                }
+                _ => {
+                    entry
+                        .spawn((
+                            Node {
+                                height: Val::Px(SWATCH_HEIGHT_PX),
+                                padding: UiRect::all(Val::Px(2.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(r, g, b)),
+                        ))
+                        .with_children(|swatch| {
+                            swatch.spawn(label(key, 12.0, TEXT_COLOR));
+                        });
+                }
+            }
             entry.spawn(label(member.name.clone(), 13.0, TEXT_COLOR));
             entry
                 .spawn((

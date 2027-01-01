@@ -4,6 +4,7 @@
 //! Cross-reference and tactical-value validation of the rules databases.
 
 use crate::database::ContentDatabase;
+use crate::editor::dialogue_ops::{self, ServiceDialogueStatus, TargetSlot};
 use crate::validation_error::CampaignValidationError;
 use acrux_domain::areas::AreaDefinition;
 use acrux_domain::dialogue::{CheckKind, DialogueAction, DialogueCondition};
@@ -421,6 +422,81 @@ fn validate_economy(db: &ContentDatabase, rules: &RulesContent, out: &mut Findin
                 refs.condition("service_catalog", c);
             }
         }
+        if let Some(sw) = &npc.combat_switch {
+            refs.monster("combat_switch.monster_id", &sw.monster_id);
+            for support_id in &sw.support_monsters {
+                refs.monster("combat_switch.support_monsters", support_id);
+            }
+        }
+        if let Some(flag) = &npc.suppress_flag
+            && flag.trim().is_empty()
+        {
+            out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                npc_id: npc.id.clone(),
+                reason: "suppress_flag must not be empty".to_string(),
+            });
+        }
+        if let Some(sw) = &npc.combat_switch {
+            if sw.support_monsters.len() > acrux_domain::npc::MAX_SUPPORT_MONSTERS {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: format!(
+                        "support_monsters has {} entries (max {})",
+                        sw.support_monsters.len(),
+                        acrux_domain::npc::MAX_SUPPORT_MONSTERS
+                    ),
+                });
+            }
+            if sw.trigger_flag.trim().is_empty() {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "trigger_flag must not be empty".to_string(),
+                });
+            }
+            if sw
+                .defeat_flag
+                .as_deref()
+                .is_some_and(|f| f.trim().is_empty())
+            {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "defeat_flag must not be empty when set".to_string(),
+                });
+            }
+            if sw.defeat_flag.as_deref() == Some(sw.trigger_flag.as_str()) {
+                out.push(CampaignValidationError::InvalidNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    reason: "defeat_flag must differ from trigger_flag".to_string(),
+                });
+            }
+            if let Some(dialogue_id) = &npc.dialogue_id
+                && let Some(tree) = rules.dialogues.get(dialogue_id)
+                && !sw.trigger_flag.trim().is_empty()
+                && !dialogue_ops::dialogue_sets_flag(tree, &sw.trigger_flag, true)
+            {
+                out.push(CampaignValidationError::UntriggeredNpcCombatSwitch {
+                    npc_id: npc.id.clone(),
+                    dialogue_id: dialogue_id.clone(),
+                    trigger_flag: sw.trigger_flag.clone(),
+                });
+            }
+        }
+        if let Some(dialogue_id) = &npc.dialogue_id
+            && let Some(tree) = rules.dialogues.get(dialogue_id)
+            && let ServiceDialogueStatus::MissingActions(missing) =
+                dialogue_ops::service_dialogue_status(npc, std::slice::from_ref(tree))
+        {
+            let missing_services = missing
+                .iter()
+                .map(|kind| kind.label())
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(CampaignValidationError::MissingNpcServiceAction {
+                npc_id: npc.id.clone(),
+                dialogue_id: dialogue_id.clone(),
+                missing_services,
+            });
+        }
     }
     for template in rules.stock_templates.iter() {
         let mut refs = Refs {
@@ -489,6 +565,33 @@ fn validate_story(db: &ContentDatabase, rules: &RulesContent, out: &mut Findings
         }
     }
     for tree in rules.dialogues.iter() {
+        let report = dialogue_ops::analyze_dialogue_graph(tree);
+        if report.missing_root {
+            out.push(CampaignValidationError::MissingDialogueRoot {
+                dialogue_id: tree.id.clone(),
+                root: tree.root,
+            });
+        }
+        for broken in report.broken_targets {
+            let slot = match broken.slot {
+                TargetSlot::Choice => "choice",
+                TargetSlot::CheckSuccess => "check.on_success",
+                TargetSlot::CheckFailure => "check.on_failure",
+            };
+            out.push(CampaignValidationError::BrokenDialogueTarget {
+                dialogue_id: tree.id.clone(),
+                from_node: broken.from_node,
+                target: broken.missing_target,
+                slot,
+            });
+        }
+        for node_id in report.unreachable {
+            out.push(CampaignValidationError::UnreachableDialogueNode {
+                dialogue_id: tree.id.clone(),
+                node_id,
+            });
+        }
+
         let mut refs = Refs {
             rules,
             db,

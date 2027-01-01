@@ -292,6 +292,7 @@ fn test_procedural_stronghold_upgrades_swaps_collider_rebakes_and_accepts_non_fa
             .insert(ModelAssetDef {
                 id: ruined_id.clone(),
                 glb_path: String::new(),
+                ahmt_path: String::new(),
                 procedural: Some(ProceduralModelSpec::Building(ProceduralBuildingSpec {
                     footprint_m: [ruined_ext[0] * 2.0, ruined_ext[2] * 2.0],
                     ruin_factor: 0.75,
@@ -313,6 +314,7 @@ fn test_procedural_stronghold_upgrades_swaps_collider_rebakes_and_accepts_non_fa
             .insert(ModelAssetDef {
                 id: tier1_id.clone(),
                 glb_path: String::new(),
+                ahmt_path: String::new(),
                 procedural: Some(ProceduralModelSpec::Building(ProceduralBuildingSpec {
                     footprint_m: [tier1_ext[0] * 2.0, tier1_ext[2] * 2.0],
                     ruin_factor: 0.0,

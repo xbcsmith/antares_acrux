@@ -21,6 +21,9 @@ repository = "https://github.com/xbcsmith/acrux"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# Apple ld warns that __eh_frame exceeds 16MB for the large Bevy client binary.
+# It only affects C++/Obj-C exception unwinding performance, which Rust does not use.
+linker_messages = "allow"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
@@ -58,7 +61,6 @@ landmass_rerecast = "0.4.0"
 # Procedural noise & math
 noiz = "0.6.0"
 noise = "0.9.0"
-ordered-float = { version = "5.5.1", features = ["serde"] }
 bytemuck = { version = "1.24", features = ["derive"] }
 
 # Serialization & data
@@ -84,6 +86,7 @@ serde_norway = "0.9.42"
 # Campaign Builder GUI (`acrux-sdk`, `gui` feature)
 eframe = "0.38.0"
 egui = "0.38.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rfd = "0.18.0"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav"] }
 dirs = "7.0.0"

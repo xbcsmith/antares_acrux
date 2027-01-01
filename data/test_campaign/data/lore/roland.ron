@@ -1,0 +1,9 @@
+(
+    backstory: "Born to a garrison family along the Silver March, Sir Roland swore his knightly oath before the eastern watchtowers fell silent. He leads the expedition to reclaim lost outposts and keep faith with the frontier settlements.",
+    profile: (
+        title: "Knight-Errant of the Silver March",
+        archetype: "Stalwart Guardian",
+        core_motivation: "Protect the frontier settlements and restore the watch.",
+        combat_style: "Shield-and-longsword frontline anchor.",
+    ),
+)

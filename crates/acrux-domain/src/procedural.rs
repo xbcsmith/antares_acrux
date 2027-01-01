@@ -231,6 +231,146 @@ pub enum MaterialSlot {
     Trim,
 }
 
+/// Built-in base body mesh template for [`BipedSpec`] procedural actors.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum HumanoidTemplate {
+    /// Pure procedural elliptical-loft mannequin skeleton.
+    #[default]
+    ProceduralLoft,
+    /// Decimated, canonically rigged regular-build female skinned humanoid template.
+    FemaleRegular,
+    /// Decimated, canonically rigged slender female skinned humanoid template.
+    FemaleThin,
+    /// Decimated, canonically rigged muscular female skinned humanoid template.
+    FemaleBrute,
+    /// Decimated, canonically rigged compact/short female skinned humanoid template.
+    FemaleShort,
+    /// Decimated, canonically rigged short/stout female skinned humanoid template.
+    FemaleStout,
+    /// Decimated, canonically rigged regular-build male skinned humanoid template.
+    MaleRegular,
+    /// Decimated, canonically rigged slender male skinned humanoid template.
+    MaleThin,
+    /// Decimated, canonically rigged muscular male skinned humanoid template.
+    MaleBrute,
+    /// Decimated, canonically rigged compact/short male skinned humanoid template.
+    MaleShort,
+    /// Decimated, canonically rigged short/stout male skinned humanoid template.
+    MaleStout,
+}
+
+impl HumanoidTemplate {
+    /// All ten baked-in skinned humanoid `.ahmt` templates.
+    pub const BAKED_IN: [Self; 10] = [
+        Self::FemaleRegular,
+        Self::FemaleThin,
+        Self::FemaleBrute,
+        Self::FemaleShort,
+        Self::FemaleStout,
+        Self::MaleRegular,
+        Self::MaleThin,
+        Self::MaleBrute,
+        Self::MaleShort,
+        Self::MaleStout,
+    ];
+
+    /// Every humanoid template variant, including [`Self::ProceduralLoft`].
+    pub const ALL: [Self; 11] = [
+        Self::ProceduralLoft,
+        Self::FemaleRegular,
+        Self::FemaleThin,
+        Self::FemaleBrute,
+        Self::FemaleShort,
+        Self::FemaleStout,
+        Self::MaleRegular,
+        Self::MaleThin,
+        Self::MaleBrute,
+        Self::MaleShort,
+        Self::MaleStout,
+    ];
+
+    /// Human-readable label for UI selectors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::FemaleRegular.label(), "Female Regular");
+    /// assert_eq!(HumanoidTemplate::MaleBrute.label(), "Male Brute");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "Procedural Loft",
+            Self::FemaleRegular => "Female Regular",
+            Self::FemaleThin => "Female Thin",
+            Self::FemaleBrute => "Female Brute",
+            Self::FemaleShort => "Female Short",
+            Self::FemaleStout => "Female Stout",
+            Self::MaleRegular => "Male Regular",
+            Self::MaleThin => "Male Thin",
+            Self::MaleBrute => "Male Brute",
+            Self::MaleShort => "Male Short",
+            Self::MaleStout => "Male Stout",
+        }
+    }
+
+    /// Lowercase `snake_case` content-id slug for this template.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::FemaleShort.slug(), "female_short");
+    /// ```
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "procedural_loft",
+            Self::FemaleRegular => "female_regular",
+            Self::FemaleThin => "female_thin",
+            Self::FemaleBrute => "female_brute",
+            Self::FemaleShort => "female_short",
+            Self::FemaleStout => "female_stout",
+            Self::MaleRegular => "male_regular",
+            Self::MaleThin => "male_thin",
+            Self::MaleBrute => "male_brute",
+            Self::MaleShort => "male_short",
+            Self::MaleStout => "male_stout",
+        }
+    }
+
+    /// Serialized enum variant name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::HumanoidTemplate;
+    ///
+    /// assert_eq!(HumanoidTemplate::MaleThin.variant_name(), "MaleThin");
+    /// ```
+    #[must_use]
+    pub const fn variant_name(self) -> &'static str {
+        match self {
+            Self::ProceduralLoft => "ProceduralLoft",
+            Self::FemaleRegular => "FemaleRegular",
+            Self::FemaleThin => "FemaleThin",
+            Self::FemaleBrute => "FemaleBrute",
+            Self::FemaleShort => "FemaleShort",
+            Self::FemaleStout => "FemaleStout",
+            Self::MaleRegular => "MaleRegular",
+            Self::MaleThin => "MaleThin",
+            Self::MaleBrute => "MaleBrute",
+            Self::MaleShort => "MaleShort",
+            Self::MaleStout => "MaleStout",
+        }
+    }
+}
+
 /// Specification for a procedural tree with branching skeleton and leaf canopy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProceduralTreeSpec {
@@ -640,6 +780,12 @@ impl ActorMaterialSpec {
 /// Parametric proportions for a bipedal humanoid or monster skeleton.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BipedSpec {
+    /// Built-in skinned base mesh template (defaults to [`HumanoidTemplate::ProceduralLoft`]).
+    #[serde(default)]
+    pub template: HumanoidTemplate,
+    /// Optional campaign-relative `.ahmt` base body template path overriding `template`.
+    #[serde(default)]
+    pub template_path: Option<String>,
     /// Total standing height in meters (`0.40..=4.50`).
     pub height_m: f32,
     /// Head height fraction (`0.08..=0.25`).
@@ -665,6 +811,8 @@ pub struct BipedSpec {
 impl Default for BipedSpec {
     fn default() -> Self {
         Self {
+            template: HumanoidTemplate::default(),
+            template_path: None,
             height_m: 1.80,
             head_ratio: 0.13,
             torso_ratio: 0.32,
@@ -686,6 +834,14 @@ impl BipedSpec {
     ///
     /// Returns a descriptive error string when any proportion is invalid.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(ref path) = self.template_path {
+            let trimmed = path.trim();
+            if trimmed.is_empty() || !trimmed.to_ascii_lowercase().ends_with(".ahmt") {
+                return Err(format!(
+                    "biped template_path '{path}' must be a non-empty path ending with .ahmt"
+                ));
+            }
+        }
         check_f32_range("height_m", self.height_m, 0.40, 4.50)?;
         check_f32_range("head_ratio", self.head_ratio, 0.08, 0.25)?;
         check_f32_range("torso_ratio", self.torso_ratio, 0.22, 0.45)?;
@@ -1077,6 +1233,201 @@ impl ProceduralActorSpec {
     }
 }
 
+/// Built-in embedded neutral-clay silhouette template for [`ProceduralGearSpec`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum GearTemplate {
+    /// Straight double-edged one-handed blade.
+    #[default]
+    StraightSword,
+    /// Long two-handed blade.
+    GreatSword,
+    /// Compact short blade or dagger.
+    Dagger,
+    /// Long polearm with axe head and spike.
+    Halberd,
+    /// Straight hardwood staff or pole.
+    Staff,
+    /// Recurved ranged bow.
+    ShortBow,
+    /// Tapered kite shield.
+    KiteShield,
+    /// Circular buckler or round shield.
+    RoundShield,
+    /// Open-faced domed helmet with cheek guards.
+    OpenHelm,
+    /// Full closed visored helmet.
+    ClosedHelm,
+    /// Draped cloth hood and shoulder cowl.
+    DrapedHood,
+    /// Fitted leather hood and collar.
+    LeatherHood,
+    /// Wide-brimmed pointed caster hat.
+    PointedHat,
+    /// Sculpted metal circlet crown.
+    CrownCirclet,
+    /// Full-length GPU-skinned cloth robe (chest to ankles).
+    MageRobe,
+    /// GPU-skinned belted leather tunic.
+    LeatherTunic,
+    /// GPU-skinned sleeved fitted female leather tunic.
+    FemaleLeatherTunic,
+    /// GPU-skinned fitted female leather pants.
+    FemaleLeatherPants,
+    /// GPU-skinned wide traveling cloak / cape.
+    TravelingCloak,
+    /// GPU-skinned sleek draped cloak / cape.
+    DrapedCloak,
+    /// GPU-skinned adventurer boots.
+    LeatherBoots,
+    /// GPU-skinned thigh-high leather boots.
+    ThighHighBoots,
+    /// GPU-skinned articulated steel plate pauldrons.
+    PlatePauldrons,
+    /// GPU-skinned fitted leather gloves / gauntlets.
+    LeatherGloves,
+    /// GPU-skinned adventurer waist belt with buckle and pouch.
+    LeatherBelt,
+}
+
+impl GearTemplate {
+    /// Returns every built-in gear template in deterministic display order.
+    pub const ALL: [Self; 25] = [
+        Self::StraightSword,
+        Self::GreatSword,
+        Self::Dagger,
+        Self::Halberd,
+        Self::Staff,
+        Self::ShortBow,
+        Self::KiteShield,
+        Self::RoundShield,
+        Self::OpenHelm,
+        Self::ClosedHelm,
+        Self::DrapedHood,
+        Self::LeatherHood,
+        Self::PointedHat,
+        Self::CrownCirclet,
+        Self::MageRobe,
+        Self::LeatherTunic,
+        Self::FemaleLeatherTunic,
+        Self::FemaleLeatherPants,
+        Self::TravelingCloak,
+        Self::DrapedCloak,
+        Self::LeatherBoots,
+        Self::ThighHighBoots,
+        Self::PlatePauldrons,
+        Self::LeatherGloves,
+        Self::LeatherBelt,
+    ];
+
+    /// Returns `true` when this template is a 19-bone GPU-skinned body garment
+    /// that deforms to the wearer's [`BipedSpec`] rather than a rigid socket prop.
+    #[must_use]
+    pub const fn is_skinned(self) -> bool {
+        matches!(
+            self,
+            Self::MageRobe
+                | Self::LeatherTunic
+                | Self::FemaleLeatherTunic
+                | Self::FemaleLeatherPants
+                | Self::TravelingCloak
+                | Self::DrapedCloak
+                | Self::LeatherBoots
+                | Self::ThighHighBoots
+                | Self::PlatePauldrons
+                | Self::LeatherGloves
+                | Self::LeatherBelt
+        )
+    }
+}
+
+/// Genre-agnostic procedural equipment and prop specification.
+///
+/// Uses a baked neutral-clay `.ahmt` silhouette template (built-in via
+/// [`Self::template`] or campaign-supplied via [`Self::template_path`]) and
+/// applies parametric scale, per-axis proportions, and PBR materials at runtime.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProceduralGearSpec {
+    /// Built-in embedded silhouette template.
+    pub template: GearTemplate,
+    /// Optional campaign-relative `.ahmt` file overriding [`Self::template`].
+    pub template_path: Option<String>,
+    /// Deterministic variant seed.
+    pub seed: u64,
+    /// Number of cached visual variants (`1..=16`).
+    pub variant_count: u8,
+    /// Uniform scale multiplier (`0.10..=5.0`).
+    pub scale: f32,
+    /// Per-axis scale multiplier (`0.20..=4.0` per axis).
+    pub axis_scale: [f32; 3],
+    /// Primary surface material (blade, shield face, helmet shell).
+    pub primary: ActorMaterialSpec,
+    /// Secondary surface material (grip, shaft, backing).
+    pub secondary: ActorMaterialSpec,
+    /// Accent/trim surface material (crossguard, rim, hardware).
+    pub trim: ActorMaterialSpec,
+}
+
+impl Default for ProceduralGearSpec {
+    fn default() -> Self {
+        Self {
+            template: GearTemplate::StraightSword,
+            template_path: None,
+            seed: 1,
+            variant_count: 1,
+            scale: 1.0,
+            axis_scale: [1.0, 1.0, 1.0],
+            primary: ActorMaterialSpec {
+                base_color: [0.62, 0.64, 0.68, 1.0],
+                roughness: 0.36,
+                metallic: 0.78,
+                emissive: [0.0, 0.0, 0.0, 0.0],
+            },
+            secondary: ActorMaterialSpec {
+                base_color: [0.34, 0.24, 0.16, 1.0],
+                roughness: 0.80,
+                metallic: 0.05,
+                emissive: [0.0, 0.0, 0.0, 0.0],
+            },
+            trim: ActorMaterialSpec {
+                base_color: [0.74, 0.62, 0.34, 1.0],
+                roughness: 0.38,
+                metallic: 0.70,
+                emissive: [0.0, 0.0, 0.0, 0.0],
+            },
+        }
+    }
+}
+
+impl ProceduralGearSpec {
+    /// Validates gear template path, scale bounds, and material slots.
+    ///
+    /// # Errors
+    ///
+    /// Returns a descriptive error string when any invariant is violated.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(ref path) = self.template_path {
+            let trimmed = path.trim();
+            if trimmed.is_empty() || !trimmed.to_ascii_lowercase().ends_with(".ahmt") {
+                return Err(format!(
+                    "gear template_path '{path}' must be a non-empty path ending with .ahmt"
+                ));
+            }
+        }
+        check_u8_range("variant_count", self.variant_count, 1, 16)?;
+        check_f32_range("scale", self.scale, 0.10, 5.0)?;
+        for (idx, axis) in self.axis_scale.iter().enumerate() {
+            check_f32_range(&format!("axis_scale[{idx}]"), *axis, 0.20, 4.0)?;
+        }
+        self.primary.validate("primary")?;
+        self.secondary.validate("secondary")?;
+        self.trim.validate("trim")?;
+        Ok(())
+    }
+}
+
 /// Unified procedural 3D model specification embedded in `ModelAssetDef`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ProceduralModelSpec {
@@ -1090,9 +1441,86 @@ pub enum ProceduralModelSpec {
     Building(ProceduralBuildingSpec),
     /// Articulated procedural character, NPC, or monster.
     Actor(ProceduralActorSpec),
+    /// Socketed or ground procedural weapon, shield, headgear, or prop.
+    Gear(ProceduralGearSpec),
 }
 
 impl ProceduralModelSpec {
+    /// Serialized variant names of every procedural model kind.
+    pub const KIND_NAMES: [&'static str; 6] =
+        ["Actor", "Gear", "Tree", "Shrub", "Boulder", "Building"];
+
+    /// Returns the serialized variant name of this procedural specification.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::{HumanoidTemplate, ProceduralModelSpec};
+    ///
+    /// let spec = ProceduralModelSpec::humanoid_template(HumanoidTemplate::FemaleRegular);
+    /// assert_eq!(spec.kind_name(), "Actor");
+    /// ```
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Tree(_) => "Tree",
+            Self::Shrub(_) => "Shrub",
+            Self::Boulder(_) => "Boulder",
+            Self::Building(_) => "Building",
+            Self::Actor(_) => "Actor",
+            Self::Gear(_) => "Gear",
+        }
+    }
+
+    /// Creates a biped procedural actor spec using `template`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::{BodyPlan, HumanoidTemplate, ProceduralModelSpec};
+    ///
+    /// let spec = ProceduralModelSpec::humanoid_template(HumanoidTemplate::MaleBrute);
+    /// assert!(matches!(
+    ///     spec,
+    ///     ProceduralModelSpec::Actor(ref actor)
+    ///         if matches!(actor.body_plan, BodyPlan::Biped(ref b) if b.template == HumanoidTemplate::MaleBrute)
+    /// ));
+    /// ```
+    #[must_use]
+    pub fn humanoid_template(template: HumanoidTemplate) -> Self {
+        Self::Actor(ProceduralActorSpec {
+            body_plan: BodyPlan::Biped(BipedSpec {
+                template,
+                ..BipedSpec::default()
+            }),
+            ..ProceduralActorSpec::default()
+        })
+    }
+
+    /// Creates a default specification for a procedural kind name (`"Actor"`,
+    /// `"Tree"`, `"Shrub"`, `"Boulder"`, or `"Building"`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::procedural::ProceduralModelSpec;
+    ///
+    /// assert_eq!(ProceduralModelSpec::default_for_kind("Boulder").map(|s| s.kind_name()), Some("Boulder"));
+    /// assert!(ProceduralModelSpec::default_for_kind("Unknown").is_none());
+    /// ```
+    #[must_use]
+    pub fn default_for_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "Actor" => Some(Self::humanoid_template(HumanoidTemplate::MaleRegular)),
+            "Gear" => Some(Self::Gear(ProceduralGearSpec::default())),
+            "Tree" => Some(Self::Tree(ProceduralTreeSpec::default())),
+            "Shrub" => Some(Self::Shrub(ProceduralShrubSpec::default())),
+            "Boulder" => Some(Self::Boulder(ProceduralBoulderSpec::default())),
+            "Building" => Some(Self::Building(ProceduralBuildingSpec::default())),
+            _ => None,
+        }
+    }
+
     /// Validates all fields of the procedural specification.
     ///
     /// # Errors
@@ -1105,6 +1533,7 @@ impl ProceduralModelSpec {
             Self::Boulder(spec) => spec.validate(),
             Self::Building(spec) => spec.validate(),
             Self::Actor(spec) => spec.validate(),
+            Self::Gear(spec) => spec.validate(),
         }
     }
 
@@ -1117,6 +1546,7 @@ impl ProceduralModelSpec {
             Self::Boulder(s) => s.variant_count,
             Self::Building(_) => 1,
             Self::Actor(s) => s.variant_count,
+            Self::Gear(s) => s.variant_count,
         }
     }
 
@@ -1129,6 +1559,7 @@ impl ProceduralModelSpec {
             Self::Boulder(s) => s.seed,
             Self::Building(s) => s.seed,
             Self::Actor(s) => s.seed,
+            Self::Gear(s) => s.seed,
         }
     }
 
@@ -1224,7 +1655,14 @@ impl ProceduralModelSpec {
                 head: Some("head".to_string()),
                 back: Some("back".to_string()),
                 chest: Some("chest".to_string()),
-                extra: Default::default(),
+                extra: std::collections::BTreeMap::from([
+                    ("back_weapon".to_string(), "back".to_string()),
+                    ("shoulders".to_string(), "chest".to_string()),
+                    ("hands".to_string(), "hand_r".to_string()),
+                    ("waist".to_string(), "hips".to_string()),
+                    ("legs".to_string(), "hips".to_string()),
+                    ("boots".to_string(), "foot_l".to_string()),
+                ]),
             },
             BodyPlan::MultiLegged(_) => ModelSockets {
                 hand_r: None,
@@ -1261,7 +1699,7 @@ impl ProceduralModelSpec {
                 radius: t.trunk_radius_m,
                 height: (t.height_m * t.branch_start_ratio.max(0.45)).max(1.5),
             },
-            Self::Shrub(_) => ColliderSpec::None,
+            Self::Shrub(_) | Self::Gear(_) => ColliderSpec::None,
             Self::Boulder(b) => ColliderSpec::Sphere { radius: b.radius_m },
             Self::Building(b) => ColliderSpec::Cuboid {
                 half_extents: [

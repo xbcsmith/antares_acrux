@@ -32,6 +32,16 @@ pub enum MerchantTab {
     Sell,
 }
 
+/// Which tab of the character sheet is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CharacterSheetTab {
+    /// Attributes, pools, and worn equipment.
+    #[default]
+    Stats,
+    /// Character profile metadata and narrative backstory.
+    Bio,
+}
+
 /// Something the player did on a screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScreenAction {
@@ -48,6 +58,8 @@ pub enum ScreenAction {
     SelectMember(EntityUid),
     /// Choose the merchant tab.
     MerchantTab(MerchantTab),
+    /// Choose the character sheet tab.
+    CharacterSheetTab(CharacterSheetTab),
     /// Show another service of the same NPC.
     SwitchRole {
         /// NPC.
@@ -203,6 +215,8 @@ pub enum ScreenAction {
         /// Feat.
         feat_id: ContentId,
     },
+    /// Rotate the 3D full-model portrait on the Character Sheet by `delta` radians.
+    RotatePortrait(f32),
 }
 
 /// A spell chosen in the spellbook during combat, for the tactical bar to aim.
@@ -232,7 +246,7 @@ pub struct ActionOutcome {
 }
 
 /// Open screens and the choices made on them.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug)]
 pub struct ScreenState {
     /// Open screens.
     pub stack: ScreenStack,
@@ -240,6 +254,10 @@ pub struct ScreenState {
     pub selected: Option<EntityUid>,
     /// Merchant tab.
     pub merchant_tab: MerchantTab,
+    /// Character sheet tab.
+    pub character_sheet_tab: CharacterSheetTab,
+    /// Interactive 3D portrait turntable yaw in radians.
+    pub portrait_yaw_rad: f32,
     /// Slots from the last [`SaveEvent::Slots`].
     pub slots: Vec<SaveSlotInfo>,
     /// Text in the save-name box.
@@ -272,6 +290,33 @@ pub struct ScreenState {
     pub stronghold_tab: StrongholdTab,
     /// Gold the treasury buttons move; `None` uses the default.
     pub treasury_amount: Option<u64>,
+}
+
+impl Default for ScreenState {
+    fn default() -> Self {
+        Self {
+            stack: ScreenStack::default(),
+            selected: None,
+            merchant_tab: MerchantTab::default(),
+            character_sheet_tab: CharacterSheetTab::default(),
+            portrait_yaw_rad: super::portrait_studio::DEFAULT_PORTRAIT_YAW_RAD,
+            slots: Vec::new(),
+            slot_name: String::new(),
+            notice: None,
+            target: None,
+            confirm_delete: None,
+            confirm_quit: false,
+            title_load: false,
+            title_resume: false,
+            new_game_requested: false,
+            autosave_pending: false,
+            rebinding: None,
+            reload_area: None,
+            creation: CreationDraft::default(),
+            stronghold_tab: StrongholdTab::default(),
+            treasury_amount: None,
+        }
+    }
 }
 
 impl ScreenState {
@@ -472,6 +517,10 @@ impl ScreenState {
             }
             ScreenAction::SelectMember(uid) => self.selected = Some(uid),
             ScreenAction::MerchantTab(tab) => self.merchant_tab = tab,
+            ScreenAction::CharacterSheetTab(tab) => self.character_sheet_tab = tab,
+            ScreenAction::RotatePortrait(delta) => {
+                self.portrait_yaw_rad += delta;
+            }
             ScreenAction::SelectTarget(uid) => self.target = Some(uid),
             ScreenAction::StrongholdTab(tab) => self.stronghold_tab = tab,
             ScreenAction::TreasuryAmount(amount) => self.treasury_amount = Some(amount),
@@ -727,5 +776,58 @@ mod tests {
         }));
         assert_eq!(state.reload_area, Some(None));
         assert!(state.stack.is_empty());
+    }
+
+    #[test]
+    fn test_character_sheet_tab_action_switches_between_stats_and_bio() {
+        let rules = rules();
+        let party = test_party(&rules);
+        let mut state = ScreenState::default();
+        assert_eq!(state.character_sheet_tab, CharacterSheetTab::Stats);
+
+        state.apply(
+            ScreenAction::CharacterSheetTab(CharacterSheetTab::Bio),
+            &party,
+            false,
+        );
+        assert_eq!(state.character_sheet_tab, CharacterSheetTab::Bio);
+
+        // Switching party members preserves the active character sheet tab.
+        if let Some(other) = party.members().get(1) {
+            state.apply(ScreenAction::SelectMember(other.uid), &party, false);
+            assert_eq!(state.character_sheet_tab, CharacterSheetTab::Bio);
+        }
+
+        state.apply(
+            ScreenAction::CharacterSheetTab(CharacterSheetTab::Stats),
+            &party,
+            true,
+        );
+        assert_eq!(state.character_sheet_tab, CharacterSheetTab::Stats);
+    }
+
+    #[test]
+    fn test_rotate_portrait_action_updates_yaw_without_sim_commands() {
+        let rules = rules();
+        let party = test_party(&rules);
+        let mut state = ScreenState::default();
+        let initial = state.portrait_yaw_rad;
+
+        let outcome = state.apply(ScreenAction::RotatePortrait(0.5), &party, false);
+        assert!(outcome.commands.is_empty());
+        assert!((state.portrait_yaw_rad - (initial + 0.5)).abs() < 1e-6);
+
+        let reset = state.apply(
+            ScreenAction::RotatePortrait(initial - state.portrait_yaw_rad),
+            &party,
+            true,
+        );
+        assert!(reset.commands.is_empty());
+        assert!(
+            (state.portrait_yaw_rad - initial).abs() < 1e-6,
+            "got {}, expected {}",
+            state.portrait_yaw_rad,
+            initial
+        );
     }
 }

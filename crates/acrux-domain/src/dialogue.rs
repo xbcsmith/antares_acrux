@@ -695,6 +695,33 @@ impl DialogueDatabase {
         Ok(Self { trees })
     }
 
+    /// Inserts or replaces a tree in the in-memory database without running
+    /// load-time node validation.
+    ///
+    /// Useful when constructing or validating partially authored dialogue graphs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::dialogue::{DialogueDatabase, DialogueTree};
+    /// use acrux_domain::types::ContentId;
+    /// use std::collections::BTreeMap;
+    ///
+    /// let mut db = DialogueDatabase::default();
+    /// let tree = DialogueTree {
+    ///     id: ContentId::new("test")?,
+    ///     speaker: "Elder".to_string(),
+    ///     root: 1,
+    ///     nodes: BTreeMap::new(),
+    /// };
+    /// db.insert(tree);
+    /// assert!(db.get(&ContentId::new("test")?).is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn insert(&mut self, tree: DialogueTree) {
+        self.trees.insert(tree.id.clone(), tree);
+    }
+
     /// Looks up a tree.
     #[must_use]
     pub fn get(&self, id: &ContentId) -> Option<&DialogueTree> {
@@ -748,7 +775,7 @@ mod tests {
         let db = DialogueDatabase::from_ron_str(include_str!(
             "../../../data/test_campaign/data/dialogues.ron"
         ))?;
-        let Some(tree) = db.iter().next() else {
+        let Some(tree) = db.iter().find(|t| t.id.as_str() == "elder_greeting") else {
             return Err(DialogueError::Unavailable(0));
         };
         let offered = |gold| -> Vec<usize> {

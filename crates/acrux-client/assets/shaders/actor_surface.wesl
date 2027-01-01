@@ -12,6 +12,7 @@ import acrux_client::wind_common::{WindField, wind_value_noise, compute_tree_dis
 
 import bevy_pbr::render::{
     mesh_functions,
+    skinning,
     view_transformations::position_world_to_clip,
 };
 
@@ -52,7 +53,15 @@ var<uniform> actor: ActorSurfaceUniform;
 fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(vertex_no_morph, vertex_no_morph.instance_index);
-    let world_from_local = mesh_functions::get_world_from_local(vertex_no_morph.instance_index);
+    let mesh_world_from_local = mesh_functions::get_world_from_local(vertex_no_morph.instance_index);
+@if(SKINNED)
+    var world_from_local = skinning::skin_model(
+        vertex.joint_indices,
+        vertex.joint_weights,
+        vertex_no_morph.instance_index,
+    );
+@else
+    var world_from_local = mesh_world_from_local;
 
     var wind_weights = vec2<f32>(0.0, 0.0);
 @if(VERTEX_UVS_B)
@@ -83,7 +92,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 
-@if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS)
+@if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS && SKINNED)
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+@if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS && !SKINNED)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal,
         vertex_no_morph.instance_index,
@@ -95,7 +106,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         vertex_no_morph.instance_index,
     );
 
-@if(!PREPASS_PIPELINE && VERTEX_NORMALS)
+@if(!PREPASS_PIPELINE && VERTEX_NORMALS && SKINNED)
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+@if(!PREPASS_PIPELINE && VERTEX_NORMALS && !SKINNED)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal,
         vertex_no_morph.instance_index,
@@ -111,6 +124,13 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     out.color = vertex.color;
 
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
+@if(SKINNED)
+    let prev_model = skinning::skin_prev_model(
+        vertex.joint_indices,
+        vertex.joint_weights,
+        vertex_no_morph.instance_index,
+    );
+@else
     let prev_model = mesh_functions::get_previous_world_from_local(vertex_no_morph.instance_index);
     out.previous_world_position = mesh_functions::mesh_position_local_to_world(
         prev_model,
@@ -124,7 +144,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @if(VISIBILITY_RANGE_DITHER)
     out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
         vertex_no_morph.instance_index,
-        world_from_local[3],
+        mesh_world_from_local[3],
     );
 
     return out;

@@ -15,7 +15,6 @@ bevy_math = { version = "0.20", default-features = false, features = ["std"] }
 bevy_procedural_tilemaps.workspace = true
 noise.workspace = true
 noiz.workspace = true
-ordered-float.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 serde.workspace = true

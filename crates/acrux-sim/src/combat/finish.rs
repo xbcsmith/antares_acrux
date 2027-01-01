@@ -57,6 +57,9 @@ impl Simulation {
             .filter(|uid| self.combat.monsters.get(uid).is_some_and(|r| r.dead))
             .collect();
         let mut carried = if outcome == CombatOutcome::Victory {
+            if let Some(flag) = encounter.defeat_flag {
+                self.economy.flags.set(&flag, true);
+            }
             self.reward(&dead, &mut summary)
         } else {
             BTreeMap::new()

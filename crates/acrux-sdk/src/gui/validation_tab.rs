@@ -5,6 +5,7 @@
 //! installs `.tar.gz` campaign archives.
 
 use crate::editor::EditorProject;
+use crate::editor::dialogue_ops;
 use crate::editor::validate::{Finding, validate_project};
 use crate::packager::CampaignPackager;
 use crate::validation::Severity;
@@ -79,6 +80,40 @@ pub fn show(
         }
         if ui.button("Install package...").clicked() {
             status = install();
+        }
+        let has_service_findings = state
+            .findings
+            .as_ref()
+            .is_some_and(|fs| fs.iter().any(|f| f.is_missing_npc_service_action));
+        if has_service_findings && ui.button("Repair Service Dialogues").clicked() {
+            match dialogue_ops::repair_all_service_dialogues(project) {
+                Ok(repaired) => {
+                    status = Some(format!("Repaired {repaired} service dialogue(s)"));
+                    match validate_project(project) {
+                        Ok(findings) => state.findings = Some(findings),
+                        Err(err) => status = Some(err.to_string()),
+                    }
+                }
+                Err(err) => status = Some(err.to_string()),
+            }
+            ui.ctx().request_repaint();
+        }
+        let has_combat_trigger_findings = state
+            .findings
+            .as_ref()
+            .is_some_and(|fs| fs.iter().any(|f| f.is_untriggered_npc_combat_switch));
+        if has_combat_trigger_findings && ui.button("Repair Combat Triggers").clicked() {
+            match dialogue_ops::repair_all_combat_triggers(project) {
+                Ok(repaired) => {
+                    status = Some(format!("Repaired {repaired} combat trigger(s)"));
+                    match validate_project(project) {
+                        Ok(findings) => state.findings = Some(findings),
+                        Err(err) => status = Some(err.to_string()),
+                    }
+                }
+                Err(err) => status = Some(err.to_string()),
+            }
+            ui.ctx().request_repaint();
         }
     });
     let Some(findings) = &state.findings else {

@@ -4,7 +4,9 @@
 //! Equipping rules: proficiency, alignment, race tags, curses, and two-handers.
 
 use super::database::ItemDatabase;
-use super::types::{Alignment, ArmorClassification, BonusAttribute, Item, ItemType, WeaponData};
+use super::types::{
+    AccessorySlot, Alignment, ArmorClassification, BonusAttribute, Item, ItemType, WeaponData,
+};
 use crate::inventory::{EquipSlot, Equipment, Inventory};
 use crate::types::ContentId;
 use std::collections::BTreeSet;
@@ -60,21 +62,30 @@ pub fn slot_for(item: &Item, equipment: &Equipment) -> Option<EquipSlot> {
         ItemType::Armor(data) => Some(match data.classification {
             ArmorClassification::Shield => EquipSlot::Shield,
             ArmorClassification::Helmet => EquipSlot::Helmet,
+            ArmorClassification::Shoulders => EquipSlot::Shoulders,
+            ArmorClassification::Cloak => EquipSlot::Cloak,
+            ArmorClassification::Gloves => EquipSlot::Gloves,
+            ArmorClassification::Legs => EquipSlot::Legs,
             ArmorClassification::Boots => EquipSlot::Boots,
             ArmorClassification::Light
             | ArmorClassification::Medium
             | ArmorClassification::Heavy
             | ArmorClassification::Clothing => EquipSlot::Armor,
         }),
-        ItemType::Accessory(_) => {
-            if equipment.get(EquipSlot::Accessory1).is_none()
-                || equipment.get(EquipSlot::Accessory2).is_some()
-            {
-                Some(EquipSlot::Accessory1)
-            } else {
-                Some(EquipSlot::Accessory2)
+        ItemType::Accessory(data) => Some(match data.slot {
+            AccessorySlot::Cloak => EquipSlot::Cloak,
+            AccessorySlot::Belt => EquipSlot::Belt,
+            AccessorySlot::Amulet => EquipSlot::Amulet,
+            AccessorySlot::Ring => {
+                if equipment.get(EquipSlot::Ring1).is_none()
+                    || equipment.get(EquipSlot::Ring2).is_some()
+                {
+                    EquipSlot::Ring1
+                } else {
+                    EquipSlot::Ring2
+                }
             }
-        }
+        }),
         ItemType::Consumable(_) | ItemType::Ammo(_) | ItemType::Quest(_) => None,
     }
 }
@@ -323,5 +334,50 @@ mod tests {
             assert_eq!(result.err(), error, "{worn:?} then {next}");
             assert_eq!(inventory.items.len(), backpack, "{worn:?} then {next}");
         }
+    }
+
+    #[test]
+    fn test_slot_for_expanded_paper_doll_slots_routes_and_unequips_cleanly() {
+        let items = ItemDatabase::from_ron(include_str!(
+            "../../../../data/test_campaign/data/items.ron"
+        ));
+        let Ok(items) = items else {
+            return assert!(items.is_ok());
+        };
+        let profs: BTreeSet<ContentId> = ["light_armor"].into_iter().filter_map(id).collect();
+        let wearer = Wearer {
+            proficiencies: &profs,
+            alignment: Alignment::Neutral,
+            forbidden_tags: &BTreeSet::new(),
+        };
+        let cases = [
+            ("plate_pauldrons", EquipSlot::Shoulders),
+            ("knight_cloak", EquipSlot::Cloak),
+            ("leather_gloves", EquipSlot::Gloves),
+            ("female_leather_pants", EquipSlot::Legs),
+            ("leather_boots", EquipSlot::Boots),
+            ("travelers_belt", EquipSlot::Belt),
+            ("warding_amulet", EquipSlot::Amulet),
+            ("silver_ring", EquipSlot::Ring1),
+            ("silver_ring", EquipSlot::Ring2),
+        ];
+        let mut inventory = Inventory::default();
+        let mut equipment = Equipment::default();
+        for (name, expected_slot) in cases {
+            let Some(item_id) = id(name) else {
+                return assert!(id(name).is_some());
+            };
+            assert_eq!(inventory.add(item_id, 0), Ok(()));
+            let idx = inventory.items.len() - 1;
+            let equipped_slot = equip(&mut inventory, &mut equipment, idx, &items, wearer);
+            assert_eq!(equipped_slot, Ok(expected_slot), "item {name}");
+            assert!(equipment.get(expected_slot).is_some());
+        }
+        // Removing every slot returns all items to backpack.
+        for (_, slot) in cases {
+            assert!(unequip(&mut inventory, &mut equipment, slot, &items).is_ok());
+            assert!(equipment.get(slot).is_none());
+        }
+        assert_eq!(inventory.items.len(), cases.len());
     }
 }

@@ -39,6 +39,7 @@ mod egui_system;
 mod feedback;
 mod layout;
 mod levelup;
+mod portrait_studio;
 mod preferences;
 mod routing;
 mod saves;
@@ -54,13 +55,18 @@ mod view_town;
 
 pub use creation::{
     ATTRIBUTES, AttributeRow, CreationDraft, CreationEdit, CreationError, CreationStep, FeatRow,
-    MAX_NAME_CHARS, attribute_label, attribute_rows, describe_prerequisite, feat_rows,
-    preview_sheet, slug_from_name, unique_slug,
+    MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, attribute_label, attribute_rows, describe_prerequisite,
+    feat_rows, preview_sheet, slug_from_name, unique_slug,
 };
 pub use draw_common::DrawCtx;
 pub use feedback::describe_event;
 pub use layout::{COLUMN_GAP, column_widths};
 pub use levelup::{ClassChoice, LevelUpView, levelup_members, levelup_view, member_feat_rows};
+pub use portrait_studio::{
+    DEFAULT_PORTRAIT_YAW_RAD, PORTRAIT_CAMERA_ORDER, PORTRAIT_STUDIO_HEIGHT, PORTRAIT_STUDIO_LAYER,
+    PORTRAIT_STUDIO_ORIGIN, PORTRAIT_STUDIO_WIDTH, PortraitStudioState, mannequin_needs_rebuild,
+    studio_camera_transform,
+};
 pub use preferences::{
     DisplayPrefs, MAX_UI_SCALE, MIN_UI_SCALE, PlayerPreferences, PreferencesPath, WINDOW_SIZES,
     apply_preferences, default_preferences_path, preferences_path_from,
@@ -70,7 +76,8 @@ pub use routing::{
 };
 pub use saves::{SaveDirectory, default_save_dir, save_dir_from};
 pub use state::{
-    ActionOutcome, MerchantTab, ResetKeyMap, ScreenAction, ScreenState, SpellSelected,
+    ActionOutcome, CharacterSheetTab, MerchantTab, ResetKeyMap, ScreenAction, ScreenState,
+    SpellSelected,
 };
 pub use stronghold_feedback::describe_stronghold_event;
 pub use systems::{AUTOSAVE_SLOT, QUICKSAVE_SLOT, ScreenTargets, ShowTitle};
@@ -151,7 +158,19 @@ impl Plugin for ScreensPlugin {
             .resource_mut::<EguiGlobalSettings>()
             .enable_absorb_bevy_input_system = true;
         app.init_resource::<PlayerPreferences>()
-            .add_systems(Update, apply_preferences)
+            .add_systems(Startup, portrait_studio::setup_portrait_studio)
+            .add_systems(
+                Update,
+                (
+                    apply_preferences,
+                    (
+                        portrait_studio::sync_portrait_studio,
+                        portrait_studio::propagate_portrait_studio_layer,
+                    )
+                        .chain()
+                        .after(AcruxSet::Sync),
+                ),
+            )
             .add_systems(EguiPrimaryContextPass, egui_system::draw_screens);
     }
 }

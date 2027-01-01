@@ -67,6 +67,24 @@ pub enum CampaignValidationError {
         /// Parser error details.
         reason: String,
     },
+    /// A model's `.ahmt` file does not exist on disk inside the campaign root.
+    #[error("Model '{model_id}' references missing .ahmt file '{path}'")]
+    MissingAhmtFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Missing campaign-relative `.ahmt` path.
+        path: String,
+    },
+    /// An `.ahmt` file failed binary parsing or structural validation.
+    #[error("Model '{model_id}' has invalid .ahmt file '{path}': {reason}")]
+    InvalidAhmtFile {
+        /// Model identifier.
+        model_id: ContentId,
+        /// Campaign-relative path to the invalid `.ahmt`.
+        path: String,
+        /// Parser error details.
+        reason: String,
+    },
     /// A model requested a `scene_index` outside the scenes present in its `.glb`.
     #[error(
         "Model '{model_id}' requests scene_index {scene_index}, but .glb has {available_scenes} scene(s)"
@@ -231,6 +249,26 @@ pub enum CampaignValidationError {
     InvalidPartyMember {
         /// Party member identifier.
         member_id: ContentId,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A party member's `portrait_path` is unsafe, missing, or uses an unsupported image extension.
+    #[error("Party member '{member_id}' has invalid portrait '{path}': {reason}")]
+    InvalidCharacterPortrait {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Configured campaign-relative portrait path.
+        path: String,
+        /// Validation failure explanation.
+        reason: String,
+    },
+    /// A party member's `lore_file` is unsafe, missing, or fails RON parsing.
+    #[error("Party member '{member_id}' has invalid lore file '{path}': {reason}")]
+    InvalidCharacterLore {
+        /// Party member identifier.
+        member_id: ContentId,
+        /// Configured campaign-relative lore path.
+        path: String,
         /// Validation failure explanation.
         reason: String,
     },
@@ -519,6 +557,69 @@ pub enum CampaignValidationError {
         /// Unused script identifier.
         script_id: ContentId,
     },
+    /// A dialogue tree's `root` node ID does not exist in its `nodes` map.
+    #[error("Dialogue '{dialogue_id}' root node {root} does not exist in nodes")]
+    MissingDialogueRoot {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Missing root node identifier.
+        root: u16,
+    },
+    /// A dialogue choice or skill check targets a node ID absent from `nodes`.
+    #[error(
+        "Dialogue '{dialogue_id}' node {from_node} ({slot}) references missing target node {target}"
+    )]
+    BrokenDialogueTarget {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Source node containing the broken reference.
+        from_node: u16,
+        /// Missing target node identifier.
+        target: u16,
+        /// Which field held the target (`choice`, `check.on_success`, or `check.on_failure`).
+        slot: &'static str,
+    },
+    /// A dialogue node exists in `nodes` but is unreachable from `root`.
+    #[error("Dialogue '{dialogue_id}' node {node_id} is unreachable from root")]
+    UnreachableDialogueNode {
+        /// Dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Unreachable node identifier.
+        node_id: u16,
+    },
+    /// A service NPC's dialogue omits a reachable action for one or more enabled services.
+    #[error(
+        "NPC '{npc_id}' dialogue '{dialogue_id}' is missing reachable service action(s): {missing_services}"
+    )]
+    MissingNpcServiceAction {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Linked dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Comma-separated labels of missing service actions.
+        missing_services: String,
+    },
+    /// An NPC's `combat_switch` or `suppress_flag` has an invalid configuration.
+    #[error("NPC '{npc_id}' has invalid combat switch: {reason}")]
+    InvalidNpcCombatSwitch {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Validation failure reason.
+        reason: String,
+    },
+    /// An NPC has both `combat_switch` and `dialogue_id`, but no reachable
+    /// dialogue action sets `trigger_flag` to `true`.
+    #[error(
+        "NPC '{npc_id}' dialogue '{dialogue_id}' does not set combat trigger_flag '{trigger_flag}' to true"
+    )]
+    UntriggeredNpcCombatSwitch {
+        /// NPC definition identifier.
+        npc_id: ContentId,
+        /// Linked dialogue tree identifier.
+        dialogue_id: ContentId,
+        /// Expected trigger flag key.
+        trigger_flag: String,
+    },
 }
 
 impl CampaignValidationError {
@@ -538,11 +639,16 @@ impl CampaignValidationError {
             | Self::OverlappingBuildingPads { .. }
             | Self::MissingProceduralCollider { .. }
             | Self::ProceduralColliderMismatch { .. }
-            | Self::UnreferencedScript { .. } => Severity::Warning,
+            | Self::UnreferencedScript { .. }
+            | Self::UnreachableDialogueNode { .. }
+            | Self::MissingNpcServiceAction { .. }
+            | Self::UntriggeredNpcCombatSwitch { .. } => Severity::Warning,
             Self::MissingStartingArea { .. }
             | Self::UnsafeModelPath { .. }
             | Self::MissingGlbFile { .. }
             | Self::InvalidGlbFile { .. }
+            | Self::MissingAhmtFile { .. }
+            | Self::InvalidAhmtFile { .. }
             | Self::InvalidGlbSceneIndex { .. }
             | Self::MissingGlbSocketBone { .. }
             | Self::MissingGlbAnimationClip { .. }
@@ -576,7 +682,12 @@ impl CampaignValidationError {
             | Self::InvalidEventName { .. }
             | Self::MissingDialogueFunction { .. }
             | Self::DuplicateCompanionCharacter { .. }
-            | Self::InvalidStrongholdPrerequisite { .. } => Severity::Error,
+            | Self::InvalidStrongholdPrerequisite { .. }
+            | Self::MissingDialogueRoot { .. }
+            | Self::BrokenDialogueTarget { .. }
+            | Self::InvalidCharacterPortrait { .. }
+            | Self::InvalidCharacterLore { .. }
+            | Self::InvalidNpcCombatSwitch { .. } => Severity::Error,
         }
     }
 }

@@ -118,8 +118,8 @@ pub static QUEST_RECORD: Shape = Shape::Struct(&[
     ("main_quest", &NO),
 ]);
 
-static ALIGNMENT: Shape = Shape::Choice(&["Good", "Neutral", "Evil"]);
-static SCOPE: Shape = Shape::Choice(&[
+pub static ALIGNMENT: Shape = Shape::Choice(&["Good", "Neutral", "Evil"]);
+pub(crate) static SCOPE: Shape = Shape::Choice(&[
     "ActiveLeader",
     "BestInParty",
     "AnyPartyMember",
@@ -127,7 +127,7 @@ static SCOPE: Shape = Shape::Choice(&[
 ]);
 static SCRIPT_CALL: Shape = Shape::Struct(&[("script_id", &SCRIPT), ("function", &TEXT)]);
 
-static CONDITIONS: Shape = Shape::List(&CONDITION);
+pub(crate) static CONDITIONS: Shape = Shape::List(&CONDITION);
 static CONDITION: Shape = Shape::Enum(&[
     Variant {
         name: "HasQuest",
@@ -302,7 +302,7 @@ static ACTION: Shape = Shape::Enum(&[
         payload: Payload::Value(&SCRIPT_CALL),
     },
 ]);
-static ACTIONS: Shape = Shape::List(&ACTION);
+pub(crate) static ACTIONS: Shape = Shape::List(&ACTION);
 
 static NODE_ID: Shape = Shape::Int {
     default: 1,
@@ -310,12 +310,12 @@ static NODE_ID: Shape = Shape::Int {
     max: 65_535,
 };
 static OPT_NODE: Shape = Shape::Optional(&NODE_ID);
-static DC: Shape = Shape::Int {
+pub(crate) static DC: Shape = Shape::Int {
     default: 12,
     min: -100,
     max: 100,
 };
-static CHECK_KIND: Shape = Shape::Enum(&[
+pub(crate) static CHECK_KIND: Shape = Shape::Enum(&[
     Variant {
         name: "Skill",
         payload: Payload::Value(&Shape::Struct(&[("skill_id", &SKILL)])),
@@ -325,7 +325,7 @@ static CHECK_KIND: Shape = Shape::Enum(&[
         payload: Payload::Value(&Shape::Struct(&[("attribute", &ATTRIBUTE)])),
     },
 ]);
-static CHECK: Shape = Shape::Struct(&[
+pub(crate) static CHECK: Shape = Shape::Struct(&[
     ("kind", &CHECK_KIND),
     ("dc", &DC),
     ("scope", &SCOPE),
@@ -335,7 +335,7 @@ static CHECK: Shape = Shape::Struct(&[
     ("failure_actions", &ACTIONS),
 ]);
 static OPT_CHECK: Shape = Shape::Optional(&CHECK);
-static CHOICE: Shape = Shape::Struct(&[
+pub(crate) static CHOICE: Shape = Shape::Struct(&[
     ("text", &NAME),
     ("target", &OPT_NODE),
     ("conditions", &CONDITIONS),
@@ -411,6 +411,16 @@ static FEATURES: Shape = Shape::Struct(&[
     ("trainable_skill_ids", &SKILLS),
 ]);
 static OPT_FACTION: Shape = Shape::Optional(&ID);
+static COMBAT_EVENT_TYPE: Shape = Shape::Choice(&["Normal", "Boss", "Ambush", "Scripted"]);
+static MONSTERS: Shape = Shape::List(&MONSTER);
+static NPC_COMBAT_SWITCH: Shape = Shape::Struct(&[
+    ("trigger_flag", &TEXT),
+    ("monster_id", &MONSTER),
+    ("support_monsters", &MONSTERS),
+    ("defeat_flag", &OPT_TEXT),
+    ("combat_type", &COMBAT_EVENT_TYPE),
+]);
+static OPT_NPC_COMBAT_SWITCH: Shape = Shape::Optional(&NPC_COMBAT_SWITCH);
 
 /// `NpcDefinition` (`npcs.ron`).
 pub static NPC_RECORD: Shape = Shape::Struct(&[
@@ -427,6 +437,8 @@ pub static NPC_RECORD: Shape = Shape::Struct(&[
     ("economy", &ECONOMY),
     ("training_fee_base", &U32),
     ("scripts", &BINDINGS),
+    ("combat_switch", &OPT_NPC_COMBAT_SWITCH),
+    ("suppress_flag", &OPT_TEXT),
 ]);
 
 static OPT_PRICE: Shape = Shape::Optional(&U32);

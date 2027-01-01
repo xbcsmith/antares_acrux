@@ -18,6 +18,10 @@ pub struct Finding {
     pub severity: Severity,
     /// Human-readable description.
     pub message: String,
+    /// Whether this finding is a missing NPC service dialogue action.
+    pub is_missing_npc_service_action: bool,
+    /// Whether this finding is an untriggered NPC combat switch warning.
+    pub is_untriggered_npc_combat_switch: bool,
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), EditorError> {
@@ -91,6 +95,8 @@ pub fn validate_project(project: &EditorProject) -> Result<Vec<Finding>, EditorE
             return Ok(vec![Finding {
                 severity: Severity::Error,
                 message: err.to_string(),
+                is_missing_npc_service_action: false,
+                is_untriggered_npc_combat_switch: false,
             }]);
         }
     };
@@ -100,6 +106,14 @@ pub fn validate_project(project: &EditorProject) -> Result<Vec<Finding>, EditorE
         .map(|finding| Finding {
             severity: finding.severity(),
             message: finding.to_string(),
+            is_missing_npc_service_action: matches!(
+                finding,
+                crate::validation::CampaignValidationError::MissingNpcServiceAction { .. }
+            ),
+            is_untriggered_npc_combat_switch: matches!(
+                finding,
+                crate::validation::CampaignValidationError::UntriggeredNpcCombatSwitch { .. }
+            ),
         })
         .collect())
 }

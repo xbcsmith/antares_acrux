@@ -9,10 +9,15 @@ mod area_marks;
 mod area_panels;
 mod area_tab;
 mod audio;
+mod characters_tab;
 mod dialogs;
+mod dialogues_tab;
 mod form;
 mod highlight;
+mod model_preview;
 mod models_tab;
+mod npcs_tab;
+mod portrait_picker;
 mod records;
 mod scripts_tab;
 mod validation_tab;
@@ -68,7 +73,10 @@ impl Tab {
 #[derive(Default)]
 struct TabStates {
     records: records::RecordsState,
+    characters: characters_tab::CharactersState,
+    pub dialogues: dialogues_tab::DialoguesState,
     models: models_tab::ModelsState,
+    npcs: npcs_tab::NpcsState,
     scripts: scripts_tab::ScriptsState,
     areas: area_tab::AreaState,
     validation: validation_tab::ValidationState,
@@ -127,9 +135,17 @@ impl SdkApp {
         let Some(project) = &mut self.project else {
             return false;
         };
+        let lore_saved = match self.states.characters.flush_dirty_lore(project.root()) {
+            Ok(saved) => saved,
+            Err(err) => {
+                self.status = format!("Save failed: {err}");
+                return false;
+            }
+        };
         match project.save() {
             Ok(written) => {
-                self.status = format!("Saved {} file(s)", written.len());
+                let total = written.len() + usize::from(lore_saved);
+                self.status = format!("Saved {total} file(s)");
                 true
             }
             Err(err) => {
@@ -141,6 +157,7 @@ impl SdkApp {
 
     fn is_dirty(&self) -> bool {
         self.project.as_ref().is_some_and(EditorProject::is_dirty)
+            || self.states.characters.is_lore_dirty()
     }
 
     /// Runs `action` now, or after asking about unsaved changes.
@@ -274,8 +291,11 @@ impl SdkApp {
 
     fn central(&mut self, ui: &mut egui::Ui) {
         let Some(project) = &mut self.project else {
-            ui.heading("Acrux Campaign Builder");
-            ui.label("Create a new campaign or open a campaign folder.");
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() / 3.0);
+                ui.heading("Acrux Campaign Builder");
+                ui.label("Create a new campaign or open a campaign folder.");
+            });
             return;
         };
         // Edits made while one widget stays focused or dragged undo together.
@@ -288,6 +308,7 @@ impl SdkApp {
         let coalesce = coalesce.as_deref();
         let states = &mut self.states;
         let mut playtest = None;
+        let mut open_dialogue = None;
         let status = match self.tab {
             Tab::Table(Table::Models) => {
                 let available = ui.available_size();
@@ -329,6 +350,28 @@ impl SdkApp {
                 });
                 status
             }
+            Tab::Table(Table::Party) => characters_tab::show(
+                ui,
+                project,
+                &mut states.records,
+                &mut states.characters,
+                coalesce,
+            ),
+            Tab::Table(Table::Dialogues) => {
+                dialogues_tab::show(ui, project, &mut states.dialogues, coalesce)
+            }
+            Tab::Table(Table::Npcs) => {
+                let outcome = npcs_tab::show(
+                    ui,
+                    project,
+                    &mut states.records,
+                    &mut states.npcs,
+                    &mut self.audio,
+                    coalesce,
+                );
+                open_dialogue = outcome.open_dialogue;
+                outcome.status
+            }
             Tab::Table(table) => records::show(
                 ui,
                 project,
@@ -348,6 +391,14 @@ impl SdkApp {
         };
         if let Some(status) = status {
             self.status = status;
+        }
+        if let Some(dialogue_id) = open_dialogue {
+            if states.dialogues.select_by_id(project, &dialogue_id) {
+                self.tab = Tab::Table(Table::Dialogues);
+                ui.ctx().request_repaint();
+            } else {
+                self.status = format!("Dialogue '{dialogue_id}' was not found");
+            }
         }
         if let Some((area, spawn)) = playtest {
             self.playtest(area, spawn);

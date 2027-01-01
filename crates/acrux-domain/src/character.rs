@@ -13,6 +13,168 @@ use crate::system_rules::{HpGain, LevelRules};
 use crate::types::ContentId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use thiserror::Error;
+
+/// Character biological sex / gender presentation.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::character::Sex;
+///
+/// assert_eq!(Sex::default(), Sex::Male);
+/// assert_eq!(Sex::Female.label(), "Female");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Sex {
+    /// Male presentation.
+    #[default]
+    Male,
+    /// Female presentation.
+    Female,
+    /// Non-binary or other presentation.
+    Other,
+}
+
+impl Sex {
+    /// Human-readable display label for this sex.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::character::Sex;
+    ///
+    /// assert_eq!(Sex::Male.label(), "Male");
+    /// assert_eq!(Sex::Female.label(), "Female");
+    /// assert_eq!(Sex::Other.label(), "Other");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Male => "Male",
+            Self::Female => "Female",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// Structured narrative profile fields stored in an external character lore file.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::character::CharacterProfile;
+///
+/// let profile = CharacterProfile::default();
+/// assert!(profile.title.is_empty());
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterProfile {
+    /// Formal title or epithet (e.g., "Knight-Errant of the Silver Gate").
+    #[serde(default)]
+    pub title: String,
+    /// Narrative archetype (e.g., "Stalwart Guardian").
+    #[serde(default)]
+    pub archetype: String,
+    /// Driving personal goal or motivation.
+    #[serde(default)]
+    pub core_motivation: String,
+    /// Preferred tactical approach in combat.
+    #[serde(default)]
+    pub combat_style: String,
+}
+
+/// Errors produced when loading or parsing external character lore files.
+#[derive(Error, Debug)]
+pub enum LoreError {
+    /// Failed to read the lore file from disk.
+    #[error("Failed to read character lore file '{path}': {source}")]
+    Io {
+        /// File path.
+        path: String,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+    /// Failed to parse the lore RON syntax.
+    #[error("Failed to parse character lore RON: {0}")]
+    Parse(#[from] ron::error::SpannedError),
+    /// Invalid or unsafe campaign-relative lore path.
+    #[error("Invalid character lore path: {0}")]
+    Path(String),
+}
+
+/// External narrative biography and structured profile for a character.
+///
+/// Stored in campaign-relative RON files (for example `data/lore/roland.ron`)
+/// and resolved into [`crate::party::PartyMemberDef::lore`] at campaign load.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::character::CharacterLore;
+///
+/// let lore = CharacterLore::from_ron(r#"(
+///     backstory: "Sworn to defend the borderlands.",
+///     profile: (title: "Knight-Errant", archetype: "Guardian"),
+/// )"#)?;
+/// assert_eq!(lore.profile.title, "Knight-Errant");
+/// assert_eq!(lore.backstory, "Sworn to defend the borderlands.");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterLore {
+    /// Multi-paragraph narrative backstory.
+    #[serde(default)]
+    pub backstory: String,
+    /// Structured character profile metadata.
+    #[serde(default)]
+    pub profile: CharacterProfile,
+}
+
+impl CharacterLore {
+    /// Parses a [`CharacterLore`] value from RON text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreError::Parse`] if the RON text is malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::character::CharacterLore;
+    ///
+    /// let lore = CharacterLore::from_ron("()")?;
+    /// assert!(lore.backstory.is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn from_ron(text: &str) -> Result<Self, LoreError> {
+        Ok(ron::from_str(text)?)
+    }
+
+    /// Loads and parses a [`CharacterLore`] RON file from `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreError::Io`] on read failure or [`LoreError::Parse`] on
+    /// invalid RON.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::character::{CharacterLore, LoreError};
+    ///
+    /// let missing = std::env::temp_dir().join("acrux_no_such_lore.ron");
+    /// assert!(matches!(CharacterLore::load_from_file(&missing), Err(LoreError::Io { .. })));
+    /// ```
+    pub fn load_from_file(path: &Path) -> Result<Self, LoreError> {
+        let text = std::fs::read_to_string(path).map_err(|source| LoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Self::from_ron(&text)
+    }
+}
 
 /// Levels a character holds in one class beyond its primary class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +248,9 @@ pub struct CharacterSheet {
     /// Moral alignment.
     #[serde(default)]
     pub alignment: Alignment,
+    /// Character sex.
+    #[serde(default)]
+    pub sex: Sex,
     /// Feats in `feats.ron` this character has taken.
     #[serde(default)]
     pub feats: BTreeSet<ContentId>,
@@ -204,6 +369,7 @@ impl CharacterSheet {
             known_spells: BTreeSet::new(),
             skill_ranks: BTreeMap::new(),
             alignment: Alignment::default(),
+            sex: Sex::default(),
             feats: BTreeSet::new(),
             extra_classes: Vec::new(),
             feat_bonuses: FeatBonuses::default(),
@@ -246,6 +412,35 @@ impl CharacterSheet {
             &mut self.stats.luck,
         ] {
             attribute.reset();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_character_lore_from_ron_with_various_inputs_returns_expected() {
+        let cases = [
+            (
+                r#"(backstory: "Born in the north.", profile: (title: "Warden", archetype: "Protector", core_motivation: "Duty", combat_style: "Shield wall"))"#,
+                Some(("Born in the north.", "Warden", "Protector")),
+            ),
+            ("()", Some(("", "", ""))),
+            ("(backstory: 123)", None),
+        ];
+        for (input, expected) in cases {
+            let parsed = CharacterLore::from_ron(input);
+            match expected {
+                Some((backstory, title, archetype)) => {
+                    let lore = parsed.unwrap_or_else(|e| panic!("expected ok for {input:?}: {e}"));
+                    assert_eq!(lore.backstory, backstory);
+                    assert_eq!(lore.profile.title, title);
+                    assert_eq!(lore.profile.archetype, archetype);
+                }
+                None => assert!(parsed.is_err(), "expected err for {input:?}"),
+            }
         }
     }
 }

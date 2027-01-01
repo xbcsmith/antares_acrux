@@ -10,6 +10,7 @@ use acrux_domain::models::EquipmentSocket;
 use acrux_domain::types::ContentId;
 use bevy::prelude::*;
 
+use crate::area_loader::AreaActorEntity;
 use crate::combat_anim::CombatPose;
 use crate::gltf_avatar::AvatarEquipment;
 use crate::session::{GameSession, InteractableEntity, PartyAvatar};
@@ -55,24 +56,40 @@ pub(super) fn sync_body_visuals(
     }
 }
 
-/// Dresses each avatar in what its member currently wears.
+/// Dresses each avatar in what its member currently wears and toggles main-hand
+/// weapons between `"back_weapon"` (sheathed out of combat) and `"hand_r"`
+/// (drawn in combat) for both party avatars and armed area actors.
+#[allow(clippy::type_complexity)]
 pub(super) fn sync_equipment_models(
     session: Res<GameSession>,
     mut avatars: Query<(&PartyAvatar, &mut AvatarEquipment)>,
+    mut area_actors: Query<&mut AvatarEquipment, (With<AreaActorEntity>, Without<PartyAvatar>)>,
 ) {
     let items = &session.0.rules().items;
+    let weapons_drawn = session.0.combat_active();
     for (avatar, mut equipment) in &mut avatars {
         let Some(member) = session.0.party().and_then(|p| p.member(avatar.uid)) else {
             continue;
         };
         let worn: BTreeMap<EquipmentSocket, ContentId> = member
-            .visible_equipment(items)
+            .visible_equipment_with_stance(items, weapons_drawn)
             .into_iter()
             .map(|(socket, model)| (EquipmentSocket::from_key(&socket), model))
             .collect();
         // Only write on change, so the socket system stays idle otherwise.
         if equipment.equipped != worn {
             equipment.equipped = worn;
+        }
+    }
+
+    let back_socket = EquipmentSocket::Custom("back_weapon".to_string());
+    for mut equipment in &mut area_actors {
+        if weapons_drawn {
+            if let Some(model) = equipment.equipped.remove(&back_socket) {
+                equipment.equipped.insert(EquipmentSocket::HandR, model);
+            }
+        } else if let Some(model) = equipment.equipped.remove(&EquipmentSocket::HandR) {
+            equipment.equipped.insert(back_socket.clone(), model);
         }
     }
 }

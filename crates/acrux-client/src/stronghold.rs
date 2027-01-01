@@ -244,6 +244,7 @@ fn sync_roster(
             None => commands.entity(entity).despawn(),
         }
     }
+    let items = &session.0.rules().items;
     for (slot, member) in party.members().iter().enumerate() {
         if !shown.contains(&member.uid) {
             spawn_avatar(
@@ -251,6 +252,7 @@ fn sync_roster(
                 area_id,
                 slot,
                 member,
+                items,
                 &model_db,
                 &mut visuals,
             );

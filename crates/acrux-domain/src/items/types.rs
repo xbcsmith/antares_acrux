@@ -59,9 +59,17 @@ pub enum ArmorClassification {
     Clothing,
     /// Off-hand shield.
     Shield,
-    /// Helmet.
+    /// Helmet, hood, or hat.
     Helmet,
-    /// Boots.
+    /// Shoulder armor or pauldrons.
+    Shoulders,
+    /// Back cloak or cape.
+    Cloak,
+    /// Hand gloves, gauntlets, or bracers.
+    Gloves,
+    /// Leg armor, trousers, or leggings.
+    Legs,
+    /// Boots or greaves.
     Boots,
 }
 
@@ -338,8 +346,22 @@ impl Item {
             }),
             ItemType::Armor(data) => match data.classification {
                 ArmorClassification::Clothing => None,
+                ArmorClassification::Helmet
+                | ArmorClassification::Shoulders
+                | ArmorClassification::Cloak
+                | ArmorClassification::Gloves
+                | ArmorClassification::Legs
+                | ArmorClassification::Boots
+                    if data.ac_bonus == 0 =>
+                {
+                    None
+                }
                 ArmorClassification::Light
                 | ArmorClassification::Helmet
+                | ArmorClassification::Shoulders
+                | ArmorClassification::Cloak
+                | ArmorClassification::Gloves
+                | ArmorClassification::Legs
                 | ArmorClassification::Boots => Some("light_armor"),
                 ArmorClassification::Medium => Some("medium_armor"),
                 ArmorClassification::Heavy => Some("heavy_armor"),

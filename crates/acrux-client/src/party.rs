@@ -21,6 +21,7 @@ use crate::gltf_avatar::{
 };
 use crate::navigation::HostWorld;
 use crate::procedural_models::{ModelVisualParams, attach_actor_visual, stable_variant_seed};
+use crate::screens::ScreenTargets;
 use crate::session::{
     AcruxSet, CameraState, ClientSettings, GameLog, GameSession, InteractableEntity, PartyAvatar,
     SimCommand, SimEvent, WorldLayer, ensure_session,
@@ -29,6 +30,7 @@ use crate::sky::SkyClock;
 use crate::terrain_render::{ActiveTerrainState, TerrainFocus};
 use acrux_domain::areas::{AreaActorSpawn, AreaDefinition};
 use acrux_domain::interaction::{ActorKind, InteractableDef, InteractableKind, PropKind};
+use acrux_domain::items::ItemDatabase;
 use acrux_domain::models::{AnimationAction, EquipmentSocket};
 use acrux_domain::party::Character;
 use acrux_domain::types::{ContentId, EntityUid, WorldPos};
@@ -111,13 +113,14 @@ pub(crate) fn spawn_avatar(
     area_id: &ContentId,
     slot: usize,
     member: &Character,
+    items: &ItemDatabase,
     model_db: &ModelDatabaseResource,
     visuals: &mut ModelVisualParams<'_>,
 ) {
     let equipped: BTreeMap<EquipmentSocket, ContentId> = member
-        .equipment
-        .iter()
-        .map(|(k, v)| (EquipmentSocket::from_key(k), v.clone()))
+        .visible_equipment_with_stance(items, false)
+        .into_iter()
+        .map(|(k, v)| (EquipmentSocket::from_key(&k), v))
         .collect();
 
     let root = commands
@@ -263,12 +266,14 @@ fn setup_area_session(
         (_, true) => {
             // A loaded game: keep the restored party and only bring back its avatars.
             if let Some(party) = session.0.party().cloned() {
+                let items = &session.0.rules().items;
                 for (slot, member) in party.members().iter().enumerate() {
                     spawn_avatar(
                         &mut commands,
                         &area_id,
                         slot,
                         member,
+                        items,
                         &model_db,
                         &mut visuals,
                     );
@@ -282,12 +287,14 @@ fn setup_area_session(
                 .cloned()
         }) {
             Ok(party) => {
+                let items = &session.0.rules().items;
                 for (slot, member) in party.members().iter().enumerate() {
                     spawn_avatar(
                         &mut commands,
                         &area_id,
                         slot,
                         member,
+                        items,
                         &model_db,
                         &mut visuals,
                     );
@@ -348,6 +355,14 @@ fn setup_area_session(
         ));
         laid_down.push(entity);
     }
+    let suppressed_npcs: std::collections::BTreeSet<ContentId> = area
+        .actors
+        .iter()
+        .filter(|def| def.kind == ActorKind::Npc)
+        .filter_map(|def| def.definition_id.as_ref())
+        .filter(|npc_id| session.0.should_suppress_npc(npc_id))
+        .cloned()
+        .collect();
     let mut register = |entity: Entity,
                         name: &str,
                         kind: InteractableKind,
@@ -386,6 +401,19 @@ fn setup_area_session(
         }
         if let Some(def) = area.actors.iter().find(|a| a.id == actor.actor_id) {
             if fallen.contains(&&def.id) {
+                buried.push(entity);
+                continue;
+            }
+            if def.kind == ActorKind::Npc
+                && def
+                    .definition_id
+                    .as_ref()
+                    .is_some_and(|npc_id| suppressed_npcs.contains(npc_id))
+            {
+                debug!(
+                    "Suppressing NPC '{}' ({:?}) on area spawn",
+                    def.id, def.definition_id
+                );
                 buried.push(entity);
                 continue;
             }
@@ -548,6 +576,8 @@ fn apply_script_notices(
     mut events: MessageReader<SimEvent>,
     mut commands: Commands,
     mut campaign: Option<ResMut<ActiveCampaign>>,
+    session: Option<Res<GameSession>>,
+    mut screen_targets: Option<ResMut<ScreenTargets>>,
     mut state: ResMut<PartySpawnState>,
     terrain: Res<ActiveTerrainState>,
     model_db: Res<ModelDatabaseResource>,
@@ -592,13 +622,17 @@ fn apply_script_notices(
                 else {
                     continue;
                 };
+                let yaw_deg = session
+                    .as_ref()
+                    .and_then(|s| s.0.actor(*uid))
+                    .map_or(0.0, |a| a.yaw_rad.to_degrees());
                 let spawn = AreaActorSpawn {
                     id: actor_id,
                     name: name.clone(),
                     kind,
                     model_id: model_id.clone(),
                     position: *position,
-                    yaw_deg: 0.0,
+                    yaw_deg,
                     snap_to_terrain: false,
                     initial_animation: AnimationAction::Idle,
                     equipment: BTreeMap::new(),
@@ -631,6 +665,9 @@ fn apply_script_notices(
                 ));
             }
             ScriptNotice::ActorDespawned { uid } => {
+                if let Some(targets) = screen_targets.as_deref_mut() {
+                    targets.npcs.remove(uid);
+                }
                 for (entity, prop) in &visuals {
                     if prop.uid == *uid {
                         commands.entity(entity).try_despawn();

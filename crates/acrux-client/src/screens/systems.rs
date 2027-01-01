@@ -21,6 +21,7 @@ use acrux_domain::config::KeyMap;
 use acrux_domain::interaction::PropKind;
 use acrux_domain::inventory::Inventory;
 use acrux_domain::types::{ContentId, EntityUid};
+use acrux_protocol::dialogue::DialogueCommand;
 use acrux_protocol::save::SaveCommand;
 use acrux_protocol::script::{ScriptNotice, ServiceKind};
 use acrux_protocol::{GameCommand, GameEvent};
@@ -237,6 +238,9 @@ pub fn open_from_interactions(
         }
         // A conversation can ask for a service screen outright.
         if let GameEvent::Script(ScriptNotice::ServiceRequested { npc_id, service }) = event {
+            if session.0.dialogue_active() {
+                commands_out.write(SimCommand(GameCommand::Dialogue(DialogueCommand::End)));
+            }
             let role = match service {
                 ServiceKind::Inn => NpcRole::Inn,
                 ServiceKind::Merchant => NpcRole::Merchant,
@@ -257,10 +261,14 @@ pub fn open_from_interactions(
             .get(target_uid)
             .and_then(|id| session.0.rules().npcs.get(id))
         {
-            npc_roles(&npc.features).first().map(|role| Screen::Npc {
-                npc_id: npc.id.clone(),
-                role: *role,
-            })
+            if npc.dialogue_id.is_some() || session.0.dialogue_active() {
+                None
+            } else {
+                npc_roles(&npc.features).first().map(|role| Screen::Npc {
+                    npc_id: npc.id.clone(),
+                    role: *role,
+                })
+            }
         } else if targets.containers.contains(target_uid) || session.0.is_body(*target_uid) {
             Some(Screen::Container { uid: *target_uid })
         } else {
@@ -492,4 +500,161 @@ pub fn capture_rebind(
     }
     session.0.set_key_overrides(Some(map));
     state.rebinding = None;
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+    use acrux_domain::dialogue::DialogueDatabase;
+    use acrux_domain::interaction::InteractableKind;
+    use acrux_domain::npc::NpcDatabase;
+    use acrux_domain::party::PartyDefinition;
+    use acrux_domain::rules::RulesContent;
+    use acrux_domain::types::WorldPos;
+    use acrux_sim::{FlatGround, SimInteractable, Simulation};
+
+    fn id(slug: &str) -> ContentId {
+        ContentId::new(slug).expect("valid test slug")
+    }
+
+    #[test]
+    fn test_open_from_interactions_defers_to_dialogue_when_npc_has_dialogue_id() {
+        let rules = RulesContent {
+            npcs: NpcDatabase::from_ron(
+                r#"[
+                (
+                    id: "direct_smith",
+                    name: "Direct Smith",
+                    features: (is_merchant: true),
+                ),
+                (
+                    id: "talk_smith",
+                    name: "Talk Smith",
+                    features: (is_merchant: true),
+                    dialogue_id: Some("smith_talk"),
+                ),
+            ]"#,
+            )
+            .expect("npcs parse"),
+            dialogues: DialogueDatabase::from_ron_str(
+                r#"[(
+                id: "smith_talk",
+                speaker: "Talk Smith",
+                root: 1,
+                nodes: {
+                    1: (text: "Hello.", choices: [(text: "Farewell.")]),
+                },
+            )]"#,
+            )
+            .expect("dialogues parse"),
+            ..RulesContent::default()
+        };
+        let party_def: PartyDefinition = ron::from_str(
+            r#"(starting_gold: 10, members: [
+                (id: "roland", name: "Roland", model_id: "hero")
+            ])"#,
+        )
+        .expect("party parses");
+
+        let cases = [
+            (
+                "vendor without dialogue_id opens Screen::Npc directly",
+                "direct_smith",
+                false,
+                false,
+                Some(Screen::Npc {
+                    npc_id: id("direct_smith"),
+                    role: NpcRole::Merchant,
+                }),
+                false,
+            ),
+            (
+                "vendor with dialogue_id defers to dialogue",
+                "talk_smith",
+                false,
+                false,
+                None,
+                false,
+            ),
+            (
+                "ServiceRequested opens Screen::Npc and ends active dialogue",
+                "talk_smith",
+                true,
+                true,
+                Some(Screen::Npc {
+                    npc_id: id("talk_smith"),
+                    role: NpcRole::Merchant,
+                }),
+                true,
+            ),
+        ];
+
+        for (
+            label,
+            npc_slug,
+            begin_dialogue,
+            send_service_requested,
+            expected_screen,
+            expect_dialogue_end,
+        ) in cases
+        {
+            let mut sim = Simulation::new(1);
+            sim.set_rules(rules.clone());
+            sim.spawn_party(&party_def, WorldPos::ZERO, 0.0, &FlatGround)
+                .expect("party spawns");
+            let uid = sim.register_interactable(SimInteractable {
+                name: npc_slug.to_string(),
+                kind: InteractableKind::Npc,
+                position: WorldPos::from_xyz(1.0, 0.0, 0.0),
+                radius_m: 2.0,
+            });
+            if begin_dialogue {
+                sim.step(GameCommand::Dialogue(DialogueCommand::Begin {
+                    tree_id: id("smith_talk"),
+                    npc_uid: Some(uid),
+                }));
+                assert!(sim.dialogue_active(), "{label}: dialogue should be active");
+            }
+
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins);
+            app.add_message::<SimEvent>();
+            app.add_message::<SimCommand>();
+            app.insert_resource(GameSession(sim));
+            app.insert_resource(ScreenState::default());
+            app.insert_resource(ScreenTargets {
+                npcs: BTreeMap::from([(uid, id(npc_slug))]),
+                containers: BTreeSet::new(),
+            });
+            app.add_systems(Update, open_from_interactions);
+
+            let event = if send_service_requested {
+                GameEvent::Script(ScriptNotice::ServiceRequested {
+                    npc_id: id(npc_slug),
+                    service: ServiceKind::Merchant,
+                })
+            } else {
+                GameEvent::Interacted {
+                    actor_uid: EntityUid::new(),
+                    target_uid: uid,
+                    kind: InteractableKind::Npc,
+                    name: npc_slug.to_string(),
+                }
+            };
+            app.world_mut().write_message(SimEvent(event));
+            app.update();
+
+            let top = app.world().resource::<ScreenState>().stack.top().cloned();
+            assert_eq!(top, expected_screen, "{label}");
+
+            let ended_dialogue = app
+                .world_mut()
+                .resource_mut::<Messages<SimCommand>>()
+                .drain()
+                .any(|SimCommand(cmd)| matches!(cmd, GameCommand::Dialogue(DialogueCommand::End)));
+            assert_eq!(ended_dialogue, expect_dialogue_end, "{label}");
+        }
+    }
 }

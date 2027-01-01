@@ -670,6 +670,10 @@ mod tests {
             stealth_modifier: 0,
             sheet: Some(sheet),
             conditions: Vec::new(),
+            sex: crate::character::Sex::default(),
+            portrait_path: None,
+            description: String::new(),
+            lore: None,
         };
         let none = ModifierRule {
             base: 10,

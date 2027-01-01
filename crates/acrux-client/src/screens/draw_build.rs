@@ -5,11 +5,13 @@
 //! click records a [`ScreenAction`]; the view models decide what is allowed.
 
 use super::creation::{
-    ATTRIBUTES, CreationEdit, CreationStep, FeatRow, attribute_label, attribute_rows, feat_rows,
+    ATTRIBUTES, CreationEdit, CreationStep, FeatRow, MAX_DESCRIPTION_CHARS, attribute_label,
+    attribute_rows, feat_rows,
 };
 use super::draw_common::{DrawCtx, as_gate, gated_button, member_bar, notice_line};
 use super::levelup::{levelup_members, levelup_view, member_feat_rows};
 use super::state::ScreenAction;
+use acrux_domain::character::Sex;
 use acrux_domain::items::types::Alignment;
 use bevy_egui::egui;
 
@@ -39,6 +41,23 @@ pub fn draw_creation(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
             let mut name = draft.name.clone();
             if ui.text_edit_singleline(&mut name).changed() {
                 edit(ctx, CreationEdit::SetName(name));
+            }
+            ui.add_space(6.0);
+            ui.label("Sex:");
+            ui.horizontal(|ui| {
+                for sex in [Sex::Male, Sex::Female, Sex::Other] {
+                    if ui.selectable_label(draft.sex == sex, sex.label()).clicked() {
+                        edit(ctx, CreationEdit::SetSex(sex));
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(format!(
+                "Description (optional, max {MAX_DESCRIPTION_CHARS} chars):"
+            ));
+            let mut description = draft.description.clone();
+            if ui.text_edit_singleline(&mut description).changed() {
+                edit(ctx, CreationEdit::SetDescription(description));
             }
         }
         CreationStep::Race => {
@@ -139,9 +158,19 @@ pub fn draw_creation(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
                 )
             };
             ui.label(format!("Name: {}", draft.name.trim()));
+            ui.label(format!("Sex: {}", draft.sex.label()));
             ui.label(format!("Race: {}", name_of(&draft.race, true)));
             ui.label(format!("Class: {}", name_of(&draft.class, false)));
             ui.label(format!("Alignment: {:?}", draft.alignment));
+            if !draft.description.trim().is_empty() {
+                ui.label(format!("Description: {}", draft.description.trim()));
+            }
+            let attrs: Vec<String> = ATTRIBUTES
+                .iter()
+                .zip(draft.scores)
+                .map(|(attr, score)| format!("{} {score}", attribute_label(*attr)))
+                .collect();
+            ui.label(format!("Attributes: {}", attrs.join(", ")));
             ui.label(format!(
                 "Feat: {}",
                 draft.feat.as_ref().map_or("none".to_string(), |f| ctx

@@ -63,8 +63,6 @@ fn spawn_lead(app: &mut App, at: Vec3) {
     };
     let definition = PartyDefinition {
         recruits: Vec::new(),
-        starting_gems: 0,
-        starting_gold: 0,
         members: vec![PartyMemberDef {
             id: id.clone(),
             name: "Hero".to_string(),
@@ -79,6 +77,14 @@ fn spawn_lead(app: &mut App, at: Vec3) {
             starting_items: Vec::new(),
             known_spells: Vec::new(),
             in_party: true,
+            sex: Default::default(),
+            alignment: Default::default(),
+            portrait_path: None,
+            description: String::new(),
+            lore_file: None,
+            lore: None,
+            starting_gold: 0,
+            starting_gems: 0,
         }],
     };
     let world = ClientMovementWorld {

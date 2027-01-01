@@ -7,7 +7,10 @@ use super::draw_common::{
     DrawCtx, as_gate, gated_button, gold_line, member_bar, notice_line, pool_bar,
 };
 use super::layout::columns;
-use super::state::ScreenAction;
+use super::portrait_studio::{
+    DEFAULT_PORTRAIT_YAW_RAD, PORTRAIT_STUDIO_HEIGHT, PORTRAIT_STUDIO_WIDTH,
+};
+use super::state::{CharacterSheetTab, ScreenAction};
 use super::view_items::inventory_view;
 use bevy_egui::egui;
 
@@ -26,51 +29,159 @@ pub fn draw_inventory(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
         ui.label("This character has no sheet.");
         return;
     };
+    let mut portrait_column = |ui: &mut egui::Ui| {
+        let aspect = PORTRAIT_STUDIO_WIDTH as f32 / PORTRAIT_STUDIO_HEIGHT as f32;
+        let width = ui.available_width().max(120.0);
+        let size = egui::vec2(width, (width / aspect).max(160.0));
+        if let Some(tex_id) = ctx.portrait_texture {
+            let response = ui.add(
+                egui::Image::new(egui::load::SizedTexture::new(tex_id, size))
+                    .sense(egui::Sense::drag()),
+            );
+            if response.dragged() {
+                let delta = response.drag_delta().x;
+                if delta.abs() > f32::EPSILON {
+                    ctx.act(ScreenAction::RotatePortrait(delta * 0.01));
+                }
+            }
+        } else {
+            let [r, g, b] = character.portrait_color;
+            let color = egui::Color32::from_rgb(
+                (r.clamp(0.0, 1.0) * 255.0) as u8,
+                (g.clamp(0.0, 1.0) * 255.0) as u8,
+                (b.clamp(0.0, 1.0) * 255.0) as u8,
+            );
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().rect_filled(rect, 4.0, color);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &character.name,
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.weak("Drag to rotate");
+            if ui.button("Reset View").clicked() {
+                ctx.act(ScreenAction::RotatePortrait(
+                    DEFAULT_PORTRAIT_YAW_RAD - ctx.state.portrait_yaw_rad,
+                ));
+            }
+        });
+    };
     let mut sheet_column = |ui: &mut egui::Ui| {
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(
+                    ctx.state.character_sheet_tab == CharacterSheetTab::Stats,
+                    "Stats & Gear",
+                )
+                .clicked()
+            {
+                ctx.act(ScreenAction::CharacterSheetTab(CharacterSheetTab::Stats));
+            }
+            if ui
+                .selectable_label(
+                    ctx.state.character_sheet_tab == CharacterSheetTab::Bio,
+                    "Bio",
+                )
+                .clicked()
+            {
+                ctx.act(ScreenAction::CharacterSheetTab(CharacterSheetTab::Bio));
+            }
+        });
+        ui.separator();
         if let Some(summary) = &view.summary {
             ui.heading(&summary.name);
-            ui.label(format!("{}, level {}", summary.title, summary.level));
-            pool_bar(ui, "HP", summary.hp, egui::Color32::from_rgb(150, 40, 40));
-            pool_bar(ui, "SP", summary.sp, egui::Color32::from_rgb(40, 80, 160));
             ui.label(format!(
-                "XP {} / {}",
-                summary.experience, summary.next_level_xp
+                "{} {} - Level {} ({:?})",
+                summary.sex.label(),
+                summary.title,
+                summary.level,
+                summary.alignment
             ));
-            egui::Grid::new("stat_grid").show(ui, |ui| {
-                for (name, current, base) in &summary.stats {
-                    ui.label(*name);
-                    if current == base {
-                        ui.label(base.to_string());
-                    } else {
-                        ui.label(format!("{current} ({base})"));
-                    }
-                    ui.end_row();
-                }
-            });
-            ui.label(format!("Armor bonus: {:+}", summary.armor_bonus));
-        }
-        ui.separator();
-        ui.strong("Equipment");
-        for slot in &view.slots {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}:", slot.label));
-                match &slot.item {
-                    Some((_, name)) => {
-                        ui.label(name);
-                        let gate = if ctx.in_combat {
-                            Err("Not during combat")
-                        } else {
-                            Ok(())
-                        };
-                        if gated_button(ui, "Remove", gate) {
-                            ctx.act(ScreenAction::Unequip(slot.slot));
+            if !summary.description.is_empty() {
+                ui.label(egui::RichText::new(&summary.description).italics());
+            }
+            match ctx.state.character_sheet_tab {
+                CharacterSheetTab::Stats => {
+                    pool_bar(ui, "HP", summary.hp, egui::Color32::from_rgb(150, 40, 40));
+                    pool_bar(ui, "SP", summary.sp, egui::Color32::from_rgb(40, 80, 160));
+                    ui.label(format!(
+                        "XP {} / {}",
+                        summary.experience, summary.next_level_xp
+                    ));
+                    egui::Grid::new("stat_grid").show(ui, |ui| {
+                        for (name, current, base) in &summary.stats {
+                            ui.label(*name);
+                            if current == base {
+                                ui.label(base.to_string());
+                            } else {
+                                ui.label(format!("{current} ({base})"));
+                            }
+                            ui.end_row();
                         }
-                    }
-                    None => {
-                        ui.weak("empty");
+                    });
+                    ui.label(format!("Armor bonus: {:+}", summary.armor_bonus));
+                    ui.separator();
+                    ui.strong("Equipment");
+                    for slot in &view.slots {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}:", slot.label));
+                            match &slot.item {
+                                Some((_, name)) => {
+                                    ui.label(name);
+                                    let gate = if ctx.in_combat {
+                                        Err("Not during combat")
+                                    } else {
+                                        Ok(())
+                                    };
+                                    if gated_button(ui, "Remove", gate) {
+                                        ctx.act(ScreenAction::Unequip(slot.slot));
+                                    }
+                                }
+                                None => {
+                                    ui.weak("empty");
+                                }
+                            }
+                        });
                     }
                 }
-            });
+                CharacterSheetTab::Bio => {
+                    ui.separator();
+                    if let Some(lore) = &summary.lore {
+                        let profile_rows = [
+                            ("Title", lore.profile.title.as_str()),
+                            ("Archetype", lore.profile.archetype.as_str()),
+                            ("Motivation", lore.profile.core_motivation.as_str()),
+                            ("Combat Style", lore.profile.combat_style.as_str()),
+                        ];
+                        let has_profile = profile_rows.iter().any(|(_, val)| !val.is_empty());
+                        if has_profile {
+                            egui::Grid::new("lore_profile_grid")
+                                .num_columns(2)
+                                .show(ui, |ui| {
+                                    for (label, value) in profile_rows {
+                                        if !value.is_empty() {
+                                            ui.strong(label);
+                                            ui.label(value);
+                                            ui.end_row();
+                                        }
+                                    }
+                                });
+                            ui.add_space(6.0);
+                        }
+                        if !lore.backstory.trim().is_empty() {
+                            ui.label(&lore.backstory);
+                        } else if !has_profile {
+                            ui.weak("No biography recorded.");
+                        }
+                    } else {
+                        ui.weak("No biography recorded.");
+                    }
+                }
+            }
         }
     };
     let mut backpack_column = |ui: &mut egui::Ui| {
@@ -141,8 +252,12 @@ pub fn draw_inventory(ui: &mut egui::Ui, ctx: &DrawCtx<'_>) {
     columns(
         ui,
         "inventory",
-        &[1.0, 1.7],
-        &mut [&mut sheet_column, &mut backpack_column],
+        &[1.0, 1.35, 1.45],
+        &mut [
+            &mut portrait_column,
+            &mut sheet_column,
+            &mut backpack_column,
+        ],
     );
     notice_line(ui, ctx);
 }

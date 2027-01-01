@@ -1550,7 +1550,8 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `TerrainNoiseConfig`.
   - Replaced hardcoded stronghold kind enums with campaign-authored
     `StrongholdDefinition::kind: ContentId`.
-- **Headless mesh, rig, and pose generators (`crates/acrux-terrain/src/procgen/`)**:
+- **Headless mesh, rig, and pose generators
+  (`crates/acrux-terrain/src/procgen/`)**:
   - Added `builder.rs` (`ProcLod::{Lod0, Lod1}`, `ProcSubMesh`,
     `ProcObjectMesh`, `MeshBuilder`), `tree.rs`, `shrub.rs`, `boulder.rs`,
     `building.rs`, `actor.rs` (`build_actor_rig`, `flatten_actor_rig`), and
@@ -1558,7 +1559,8 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `generate_procedural_object`.
   - Updated `crates/acrux-terrain/src/scatter.rs` to pick weighted variants and
     emit deterministic `variant_seed` values per `ScatterInstance`.
-- **Shared WESL wind library and Bevy `0.20.1` materials (`crates/acrux-client/`)**:
+- **Shared WESL wind library and Bevy `0.20.1` materials
+  (`crates/acrux-client/`)**:
   - Added `wind.rs` and `assets/shaders/wind_common.wesl`
     (`embedded://acrux_client/wind_common.wesl`, imported as
     `acrux_client::wind_common`) with 32-byte `WindFieldUniform` /
@@ -1580,10 +1582,10 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `acrux_client::wind_common`, support all five `GroundcoverShape` patch
     geometries, and expand `GrassWindUniform` from 144 to 176 bytes with the
     shared 32-byte `WindFieldUniform` and `emissive_color`.
-  - Added `procedural_models.rs` (`ProceduralModelCache`, `ProceduralModelPlugin`)
-    and `actor_animator.rs` (`BoundActorSkeleton`, `ActorLookTarget`) for
-    on-demand mesh/material caching, bone hierarchy playback, and head look-at
-    clamping.
+  - Added `procedural_models.rs` (`ProceduralModelCache`,
+    `ProceduralModelPlugin`) and `actor_animator.rs` (`BoundActorSkeleton`,
+    `ActorLookTarget`) for on-demand mesh/material caching, bone hierarchy
+    playback, and head look-at clamping.
 - **SDK authoring, live previews, and fixture migration (`crates/acrux-sdk/`,
   `data/test_campaign/`)**:
   - Added five procedural `CampaignValidationError` variants
@@ -1605,3 +1607,772 @@ Implemented Pattern A genre-agnostic procedural 3D asset generation across
     `dead_tree`), and converted starter campaign templates
     (`crates/acrux-sdk/templates/{models.ron,area.ron}` and `scaffold.rs`) to
     100% procedural with zero generated `.glb` files.
+
+## Campaign Authoring Tutorials
+
+- **New tutorials (`docs/tutorials/`)**:
+  - Added `create_a_campaign_with_the_cli.md`, which walks a new user through
+    `acrux-cli campaign init`, editing the scaffolded RON files, `validate`,
+    playing with `acrux-client`, and `package` / `install`.
+  - Added `create_a_campaign_with_the_sdk_ui.md`, which covers launching
+    `acrux-sdk --features gui`, the **New campaign** dialog, the content tabs,
+    the Areas tools, **Validation**, **Playtest From Cursor**, and packaging.
+  - The two are separate documents because the workflows differ; both produce
+    the same on-disk campaign and cross-link each other.
+  - Linked both from the README Documentation list. Command output shown in the
+    CLI tutorial was captured from a real run.
+
+## Skinned Procedural Humanoid Templates and Headless Blender Baker
+
+Replaced the segmented mannequin look on bipedal humanoids with a reusable
+headless Blender baking pipeline feeding compact embedded `.ahmt` binary
+templates and GPU vertex skinning:
+
+- **Headless Blender baker (`scripts/bake_humanoid_template.py`, `Makefile`)**:
+  - Added `make bake-humanoid INPUT=... OUTPUT=...` running Blender headlessly
+    to normalize any clay humanoid `.glb` (`+Y` up, `+Z` forward, feet grounded
+    at `Y = 0`, unit height), strip clay textures, decimate into symmetric
+    `LOD0` (`2,000` tris) and `LOD1` (`700` tris), auto-detect anatomical
+    landmarks (crotch, waist, chest, shoulders, elbows, wrists, neck, head,
+    knees, ankles) to build Acrux's canonical 19-bone `Biped` armature, compute
+    smooth 4-influence heat-map weights (`ARMATURE_AUTO` with geometric capsule
+    fallback), bake crevice ambient occlusion, classify anatomical material
+    zones (`Skin`, `UpperOutfit`, `LowerOutfit`, `BootsTrim`), and write a
+    versioned little-endian `.ahmt` file.
+  - Baked `temp/humanoid_female_5_rigged.glb` (`5.18 MB`, `18,980` tris,
+    unrigged) into
+    `crates/acrux-terrain/assets/humanoid_templates/female_average.ahmt`
+    (`76.4 KB` for both LOD0 and LOD1).
+- **Domain and terrain skinned template loader
+  (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`, `builder.rs`,
+  `actor.rs`)**:
+  - Added `HumanoidTemplate` (`ProceduralLoft`, `FemaleAverage`) on
+    `BipedSpec::template` (`#[serde(default)]`).
+  - Extended `ProcSubMesh` with optional `joint_indices` and `joint_weights` and
+    `GeneratedActorRig` with optional `skinned_mesh` and `inverse_bind_poses`.
+  - Implemented zero-dependency `.ahmt` parsing (`parse_humanoid_template`,
+    `load_builtin_template`), parametric `BipedSpec` deformation (`height_m`,
+    `build_bulk`, `shoulder_width_ratio`, `hip_width_ratio`, `head_ratio`,
+    `posture_hunch_deg`) applied consistently to bind-pose vertices and bones
+    with recomputed smooth normals and inverse bind matrices, A-pose-to-relaxed
+    standing rest rotations, anatomical surface splitting (`ActorPrimary` skin,
+    `ActorSecondary` tunic/shaded trousers, `ActorTrim` boots/belt), and shared
+    CPU skinning in `pose_actor_rig` / `flatten_actor_rig`.
+- **Client GPU skinning, SDK preview, and test campaign (`crates/acrux-client/`,
+  `crates/acrux-sdk/`, `data/test_campaign/`)**:
+  - Added `@if(SKINNED)` vertex skinning (`skinning::skin_model`,
+    `skinning::skin_normals`, `skinning::skin_prev_model`) to
+    `assets/shaders/actor_surface.wesl`.
+  - Updated `procedural_models.rs` to upload `ATTRIBUTE_JOINT_INDEX` /
+    `ATTRIBUTE_JOINT_WEIGHT`, cache `SkinnedMeshInverseBindposes`, and spawn
+    Bevy `SkinnedMesh` children bound to the canonical `BoundActorSkeleton` bone
+    entities while keeping modular attachments and sockets intact.
+  - Updated `PreviewMesh::from_actor_rig` in `acrux-sdk` to share
+    `pose_actor_rig` so the SDK 3D preview renders animated skinned humanoids,
+    and enabled `template: FemaleAverage` on `hero_ranger`, `hero_cleric`, and
+    `hero_mage` in `data/test_campaign/data/models.ron`.
+- **Body-conforming garments, upgraded attachments, and scale-normalizing gear
+  baker (`scripts/bake_humanoid_template.py`, `scripts/bake_gear_template.py`,
+  `humanoid_template.rs`, `actor.rs`)**:
+  - Added anatomical seam bisection (`bmesh.ops.bisect_plane` at boot tops,
+    waist belt, neckline, and wrist cuffs) in `bake_humanoid_template.py` so
+    decimated material zone transitions stay crisp (`female_average.ahmt`:
+    `85.8 KB`, `2,212` tris LOD0 / `826` tris LOD1).
+  - Replaced rigid cylinder `TorsoGarment` barrels on templated humanoids with
+    GPU-skinned bodice shells extruded along deformed body normals, smoothly
+    weighted pleated skirts (`hips` + `thigh_{l,r}` + `shin_{l,r}` with hem wind
+    sway and inner lining), tailored trim waist sashes, and 3D belt/boot relief.
+  - Upgraded `Headgear` (template-fitted `head_metrics`, open-fronted cowl
+    `Hood`, open-face cheek-guard `Helmet`, arched double-walled brim
+    `PointedHat`), shoulder-wrapping pleated `Cloak` (`12x8` smooth-normal
+    double-walled shell), and curved 3-lame `Pauldrons` in `actor.rs`.
+  - Added `scripts/bake_gear_template.py` and `make bake-gear` to rescale
+    standalone `1.0`-scale gear `.glb` assets into canonical unit-height
+    anatomical slot fit boxes (`head`, `shoulders`, `chest`, `back`, `hands`,
+    `legs`, `feet`) and export compact weighted `.ahmt` gear templates.
+- **Data-driven campaign gear and custom `.ahmt` loading
+  (`scripts/bake_gear_template.py`, `acrux-domain`, `acrux-terrain`,
+  `acrux-client`, `acrux-sdk`)**:
+  - Extended `scripts/bake_gear_template.py` and `make bake-gear` with `weapon`
+    and `shield` slots, `--ref-height-m`, `--grip-ratio`, and
+    `--preserve-textures` so any standalone `1.0`-scale `.glb` can be exported
+    either as a socket-aligned, meter-scaled `.glb` (weapons, shields, rigid
+    helms in `<campaign>/assets/models/`) or as a weighted `.ahmt` mesh (skinned
+    armor/clothing).
+  - Added `ModelAssetDef::ahmt_path` (`ModelVisualSource::Ahmt` between `Glb`
+    and `Procedural`) and `BipedSpec::template_path` in `acrux-domain` so
+    campaigns can load custom skinned humanoid bodies and equippable `.ahmt`
+    armor directly from `<campaign>/assets/...` without recompiling Rust, and
+    mapped `EquipSlot::Boots` to the `"boots"` visual slot in
+    `Character::visible_equipment`.
+  - Added `build_actor_rig_with_template`, `build_skinned_gear_mesh`, and
+    `build_static_ahmt_mesh` in `acrux-terrain` so campaign `.ahmt` armor
+    deforms to each wearer's `BipedSpec` and remaps its skinning weights onto
+    the wearer's live skeleton.
+  - Updated `acrux-client` (`ProceduralModelCache`, `BoundActorSkeleton`,
+    `attach_actor_visual`, `attach_skinned_ahmt_gear`, and
+    `sync_avatar_equipment_sockets`) to load campaign-relative `.ahmt` assets
+    securely via `validate_campaign_relative_path`, bind equipped `.ahmt` armor
+    onto the wearer's live 19-joint `SkinnedMesh` hierarchy, and despawn
+    attachments cleanly on unequip.
+  - Updated `acrux-sdk` with `MissingAhmtFile` / `InvalidAhmtFile` validation,
+    schema form fields (`ahmt_path` and `template_path`), 3D `MeshLibrary`
+    previews for `.ahmt` models, and session validation exemptions for skinned
+    `.ahmt` gear on procedural actors.
+- **Full 8-variant built-in humanoid body library and SDK `.ahmt` inspector
+  (`crates/acrux-terrain/assets/humanoid_templates/`, `acrux-domain`,
+  `acrux-terrain`, `acrux-sdk`, `data/test_campaign`)**:
+  - Baked all 8 male and female body templates (`female_regular`, `female_thin`,
+    `female_brute`, `female_short`, `male_regular`, `male_thin`, `male_brute`,
+    `male_short`) into `crates/acrux-terrain/assets/humanoid_templates/*.ahmt`
+    (~86 KB each, ~2,200 tris LOD0 / ~830 tris LOD1) and replaced
+    `FemaleAverage` with all 8 variants on `HumanoidTemplate`,
+    `load_builtin_template`, and the SDK's `HUMANOID_TEMPLATE` dropdown.
+  - Updated `crates/acrux-sdk/src/gui/models_tab.rs` and `editor/preview.rs` so
+    both `BipedSpec::template_path` and standalone `ModelAssetDef::ahmt_path`
+    models render live 3D previews in the SDK Models inspector and area
+    viewport.
+  - Updated `data/test_campaign/data/models.ron` to showcase the new male and
+    female body variants across party heroes and NPCs.
+  - Added baked-in template creation and live procedural model switching on the
+    SDK Models tab (`crates/acrux-domain/src/procedural.rs`,
+    `crates/acrux-sdk/src/editor/model_templates.rs`, `editor/project.rs`,
+    `editor/schema/world.rs`, `gui/models_tab.rs`, and `gui/records.rs`):
+    clicking `Add` now creates a ready-to-preview baked-in humanoid model
+    instead of a placeholder `.glb` path, `New from Template...` exposes all 8
+    baked-in humanoid templates plus procedural presets, and the Model Inspector
+    allows switching any existing model's baked-in humanoid template or
+    procedural kind in place.
+
+---
+
+## Dialogue Runtime, Test Campaign, Validation, and SDK Editor (Phases 1-5)
+
+### Phase 1: Dialogue Runtime and Client Choice Dispatch
+
+- **Sim Dialogue Engine (`crates/acrux-sim/`)**: Added `ChoiceOutcome`,
+  `start_dialogue`, `choose_dialogue_option`, and `DialogueSession` management
+  supporting node/choice conditions, `ChoiceCheck` skill and attribute rolls,
+  `DialogueAction` side effects (`StartQuest`, `GiveItem`, `TakeItem`,
+  `GiveGold`, `TakeGold`, `SetFlag`, `OpenMerchant`, `OpenTraining`,
+  `OpenSkillTraining`, `OpenInn`, `OpenTemple`), and NPC service transitions.
+- **Client HUD (`crates/acrux-client/`)**: Wired `DialogueUi` with clickable and
+  keyboard-selectable choices (`1`-`9`), skill-check DC/scope badges, and
+  seamless transitions from dialogue actions into merchant, training, skill
+  training, inn, and temple service screens.
+
+### Phase 2: Test Campaign Dialogue Authoring and Integration Tests
+
+- **Test Campaign (`data/test_campaign/`)**: Populated `data/dialogues.ron` and
+  linked `data/npcs.ron` (`elder_maren`, `merchant_bram`, `trainer_valen`,
+  `skill_master_lyra`, `innkeeper_rowan`, `priest_seraphina`, and quest NPCs)
+  with reachable service and branching-check conversations.
+- **Headless Verification**: Added integration tests verifying dialogue flows,
+  skill checks, and service transitions against `data/test_campaign`.
+
+### Phase 3: Headless Dialogue Graph Operations and Campaign Validation
+
+- **Dialogue Operations (`crates/acrux-sdk/src/editor/dialogue_ops.rs`)**:
+  Implemented `DialogueTemplateKind` (`SimpleGreeting`, `BranchingCheck`,
+  `QuestGiver`), `new_dialogue_from_template`, node CRUD (`add_node`,
+  `duplicate_node`, `delete_node_and_retarget`), `analyze_dialogue_graph`
+  (reachability, depths, unreachable nodes, broken targets),
+  `service_dialogue_status`, `create_or_repair_service_dialogue`,
+  `remove_service_actions_for_npc`, and `repair_all_service_dialogues`.
+- **Campaign Validation (`crates/acrux-sdk/src/validation_error.rs`,
+  `validation_rules.rs`)**: Added `MissingDialogueRoot`, `BrokenDialogueTarget`,
+  `UnreachableDialogueNode`, and `MissingNpcServiceAction` checks to
+  `Validator`.
+
+### Phase 4: Dedicated SDK Dialogue Editor (`Table::Dialogues`)
+
+- **Three-Column Dialogue Editor (`crates/acrux-sdk/src/gui/dialogues_tab.rs`,
+  `gui/mod.rs`)**: Replaced the generic record form for `Table::Dialogues` with
+  a three-column editor featuring template creation (`New from Template...`),
+  filtered tree list, node graph diagnostics (reachable/unreachable badges,
+  broken target warnings, depth labels), target node pickers, condition/action
+  editors, `DialoguesState::select_by_id`, and an interactive
+  `ConversationPreview` simulator.
+
+### Phase 5: SDK NPC Service-Dialogue Inspector and Validation Repair
+
+- **NPCs Tab (`crates/acrux-sdk/src/gui/npcs_tab.rs`, `gui/mod.rs`)**: Added a
+  `340.0` px Service Dialogue Inspector beside `Table::Npcs` displaying detected
+  service roles (`Merchant`, `Trainer`, `Skill Trainer (N skills)`, `Innkeeper`,
+  `Priest`), color-coded `ServiceDialogueStatus` indicators, one-click
+  `"Auto-Create Service Dialogue"`, `"Add Missing Service Choices"`,
+  `"Clean Up Disabled Service Choices"`, `"Open in Dialogue Editor"` navigation
+  to `Table::Dialogues`, and an optional per-session
+  `"Auto-create/sync dialogue when toggling service roles"` toggle.
+- **Validation Tab (`crates/acrux-sdk/src/gui/validation_tab.rs`,
+  `editor/validate.rs`)**: Added `is_missing_npc_service_action` tracking on
+  `Finding` and a `"Repair Service Dialogues"` bulk action invoking
+  `dialogue_ops::repair_all_service_dialogues` and refreshing validation.
+- **Integration Test (`crates/acrux-sdk/tests/sdk_builder_tests.rs`)**: Added
+  `test_repair_all_service_dialogues_fixes_merchant_and_trainer_findings`
+  verifying the end-to-end validate, repair, save, and re-validate workflow.
+
+## Character Identity, Portraits, Lore, and 3D Sheet Previews
+
+Full character identity, 2D HUD portraits, external narrative lore, and live 3D
+character sheet previews are implemented across `acrux-domain`,
+`acrux-protocol`, `acrux-sim`, `acrux-sdk`, and `acrux-client`:
+
+### Phase 1: Domain Character Schema, Lore Model, and Simulation Wiring
+
+- **Identity & Lore (`crates/acrux-domain/src/character.rs`)**: Added `Sex`
+  (`Male`, `Female`, `Other`) with `Sex::label`, `CharacterProfile` (`title`,
+  `archetype`, `core_motivation`, `combat_style`), `LoreError`, and
+  `CharacterLore` (`from_ron`, `load_from_file`), plus `sex: Sex` on
+  `CharacterSheet`.
+- **Party & Per-Character Purse (`crates/acrux-domain/src/party.rs`)**: Removed
+  top-level `starting_gold` and `starting_gems` from `CharactersFile` and
+  `PartyDefinition`. Added `sex`, `alignment`, `portrait_path`, `description`,
+  `lore_file`, `lore` (`#[serde(skip)]`), `starting_gold`, and `starting_gems`
+  to `PartyMemberDef`, and `sex`, `portrait_path`, `description`, and `lore` to
+  runtime `Character`. `Party::spawn` sums per-character starting gold and gems
+  into the shared party purse; `Party::attach_sheets` copies `sex` and
+  `alignment`; `PartyDefinition::load_lore` resolves `lore_file` entries via
+  `validate_campaign_relative_path`.
+- **Creation, Recruiting, & Alignment Equip Fix**: Extended `create_character`
+  (`crates/acrux-domain/src/point_buy.rs`), `BuildCommand::CreateCharacter`
+  (`crates/acrux-protocol/src/build.rs`), and `acrux-sim/src/builds.rs`. Updated
+  `acrux-sim/src/recruiting.rs` so recruits grant their
+  `starting_gold`/`starting_gems` once on first recruitment (never on inn
+  rejoin). Fixed hardcoded `Alignment::Neutral` / `Alignment::default()` in
+  `acrux-sim/src/economy/items.rs` and `acrux-client/src/screens/view_items.rs`
+  to enforce `sheet.alignment`. Wired `PartyDefinition::load_lore` into
+  `ContentDatabase::load_campaign` (`crates/acrux-sdk/src/database.rs`).
+
+### Phase 2: SDK Schema, Campaign Validation, and Fixture Updates
+
+- **Schema & Document (`crates/acrux-sdk/src/editor/schema/world.rs`,
+  `story.rs`, `document.rs`)**: Added `SEX`, `CHARACTER_PROFILE`,
+  `CHARACTER_LORE`, and exposed `ALIGNMENT`; updated `MEMBER` with all new
+  fields; removed `PARTY_SETTINGS` and switched `Table::Party` to
+  `Layout::Wrapped("characters")` with `Some(RefKind::Character)`.
+- **Validation (`crates/acrux-sdk/src/validation_session.rs`,
+  `validation_error.rs`)**: Added `PORTRAIT_EXTENSIONS`,
+  `InvalidCharacterPortrait`, and `InvalidCharacterLore`; extended
+  `validate_party` to validate both `party.members` and `party.recruits`
+  including portrait path/extension and lore RON parsing.
+- **Fixtures**: Updated `crates/acrux-sdk/templates/characters.ron` and
+  `data/test_campaign/data/characters.ron` with per-character currency, sex,
+  alignment, descriptions, `data/test_campaign/data/lore/roland.ron`, and
+  `data/test_campaign/assets/portraits/{roland,seraphine}.png`.
+
+### Phase 3: SDK Character Inspector and Portrait Picker Window
+
+- **Portrait Grid Picker (`crates/acrux-sdk/src/gui/portrait_picker.rs`)**:
+  Implemented `scan_campaign_portraits`, `import_portrait_file`, and
+  `PortraitPickerState` modal grid window with mtime-cached `image` thumbnails,
+  search filter, refresh, external import into `assets/portraits/`, and clear.
+- **Shared 3D Preview & Characters Tab
+  (`crates/acrux-sdk/src/gui/model_preview.rs`, `models_tab.rs`,
+  `characters_tab.rs`, `gui/mod.rs`)**: Extracted shared 3D preview
+  loading/rendering into `model_preview.rs`; added three-column
+  `characters_tab.rs` with HUD portrait preview + picker launch, 3D model orbit
+  preview, and inline external Lore editor wired to `Table::Party`.
+
+### Phase 4: Client HUD Portraits, Creation Wizard, and Sheet Bio Panel
+
+- **HUD Portraits (`crates/acrux-client/src/hud/portraits.rs`)**: Added
+  `PORTRAIT_HEIGHT_PX` and `ImageNode` loading with `portrait_color` fallback
+  tint and translucent hotkey badge, keeping headless `Option<Res<AssetServer>>`
+  compatibility.
+- **Creation & Sheet Bio (`crates/acrux-client/src/screens/creation.rs`,
+  `draw_build.rs`, `state.rs`, `view_items.rs`, `draw_inventory.rs`)**: Added
+  `Sex` selector and `Description` input (`MAX_DESCRIPTION_CHARS = 140`) to
+  character creation; added `CharacterSheetTab` (`Stats` / `Bio`), identity
+  subtitle, `lore.profile` grid, and wrapped `lore.backstory` to the Character
+  Sheet.
+
+### Phase 5: Live 3D Game-Model Full Portrait on the Client Character Sheet
+
+- **Portrait Studio (`crates/acrux-client/src/screens/portrait_studio.rs`,
+  `egui_system.rs`, `draw_inventory.rs`, `state.rs`, `screens/mod.rs`)**: Added
+  offscreen `RenderLayers::layer(31)` camera (`384x512` `Bgra8UnormSrgb` render
+  target, active only while `Screen::Inventory` is open), lighting,
+  equipment-synced 3D mannequin via `attach_actor_visual`, and layer
+  propagation; upgraded `draw_inventory.rs` to a 3-column Character Sheet layout
+  (`920x540`) with drag-to-rotate `ScreenAction::RotatePortrait` and headless
+  fallback.
+
+---
+
+## NPC Combat Trigger and Peaceful Removal System
+
+Implemented flag-triggered NPC-to-combat transformation, support-monster
+flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
+
+- **Domain Model (`crates/acrux-domain/src/npc.rs`)**: Added
+  `MAX_SUPPORT_MONSTERS`, `CombatEventType` (`Normal`, `Boss`, `Ambush`,
+  `Scripted` with `allows_flee`), `NpcCombatSwitch` (`trigger_flag`,
+  `monster_id`, `support_monsters`, `defeat_flag`, `combat_type`),
+  `NpcDefinition::{combat_switch, suppress_flag}`, and
+  `NpcDefinition::is_suppressed`.
+- **Authoritative Simulation (`crates/acrux-sim/src/combat/npc_switch.rs`,
+  `mod.rs`, `movement.rs`, `finish.rs`, `simulation.rs`)**: Added
+  `Simulation::process_npc_combat_switches` (running after dialogue/script
+  dispatch in `Simulation::step`), navmesh-projected `support_spawn_positions`,
+  `Simulation::can_flee` and boss no-flee rejection in `cmd_flee`, victory-only
+  `defeat_flag` assignment in `Simulation::finish` (advancing `CustomFlag`
+  quests), and `Simulation::should_suppress_npc`.
+- **Client Integration (`crates/acrux-client/src/party.rs`, `combat/hud.rs`)**:
+  Added NPC spawn suppression in `spawn_party` on area entry/reload, yaw
+  preservation and `ScreenTargets::npcs` cleanup in `apply_script_notices`, and
+  `"Boss - No Flee"` action-bar feedback in `combat/hud.rs`.
+- **SDK Schema, Validation & UI (`crates/acrux-sdk/`)**: Exposed
+  `COMBAT_EVENT_TYPE`, `NPC_COMBAT_SWITCH`, `combat_switch`, and `suppress_flag`
+  in `editor/schema/story.rs`; added `InvalidNpcCombatSwitch` and
+  `UntriggeredNpcCombatSwitch` checks in `validation_rules.rs`; added
+  `dialogue_sets_flag`, `default_combat_switch_for_npc`,
+  `append_combat_trigger_branch`, and `repair_all_combat_triggers` in
+  `editor/dialogue_ops.rs`; added the Combat Trigger & Removal inspector panel
+  in `gui/npcs_tab.rs` and `"Repair Combat Triggers"` in
+  `gui/validation_tab.rs`.
+- **Test Campaign Showcase (`data/test_campaign/data/`)**: Added
+  `wayfarer_ambusher` in `monsters.ron` and wired `wayfarer` in `npcs.ron` +
+  `wayfarer_challenge` in `dialogues.ron` with both a `Boss` combat branch (with
+  `goblin` support) and a peaceful `wayfarer_pacified` resolution.
+
+## Combat Detection and Reinforcement Reference
+
+- Added `docs/reference/combat_detection_and_reinforcements.md` documenting how
+  exploration combat triggers (`ai_profile.perception` in `areas/*.ron`) differ
+  from mid-combat reinforcement joining (`perception_radius_m` in
+  `monsters.ron`, default `15.0` m flat XZ circle with no LOS/FOV/stealth
+  check), how to configure or disable each in RON data, and why nearby goblins
+  can be pulled into the `meadow_goblin` fight.
+
+## Stout Humanoid Body Templates (`FemaleStout` and `MaleStout`)
+
+- **Baked `.ahmt` Templates
+  (`crates/acrux-terrain/assets/humanoid_templates/`)**: Baked
+  `temp/humanoid_female_stout.glb` -> `female_stout.ahmt` (88.7 KB, 2,268 LOD0
+  tris / 888 LOD1 tris) and `temp/humanoid_male_stout.glb` -> `male_stout.ahmt`
+  (88.3 KB, 2,266 LOD0 tris / 864 LOD1 tris) via `make bake-humanoid`.
+- **Domain & Terrain (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`)**: Added
+  `HumanoidTemplate::FemaleStout` and `HumanoidTemplate::MaleStout` (expanding
+  `HumanoidTemplate::BAKED_IN` to 10 variants and `HumanoidTemplate::ALL` to 11
+  variants), embedded both `.ahmt` assets with lazy `OnceLock` caches in
+  `load_builtin_template`, and extended built-in template rig tests.
+- **SDK (`crates/acrux-sdk/src/editor/schema/procedural.rs`,
+  `editor/model_templates.rs`, `gui/models_tab.rs`)**: Added `"FemaleStout"` and
+  `"MaleStout"` to the `HUMANOID_TEMPLATE` schema dropdown (and automatically
+  exposed them in `New from Template...` and the Model Inspector via
+  `HumanoidTemplate::BAKED_IN`), and updated `model_templates` tests.
+- **Test Campaign (`data/test_campaign/data/models.ron`)**: Updated
+  `hero_warden` (used by Brannoc Vale) to `template: MaleStout`,
+  `height_m: 1.50`, `build_bulk: 1.05`, and matching capsule collider
+  (`radius: 0.38`, `height: 0.90`).
+
+## Linter and Integration Test Maintenance
+
+- **Unused Dependency Cleanup (`Cargo.toml`, `crates/acrux-domain/Cargo.toml`,
+  `crates/acrux-terrain/Cargo.toml`)**: Removed the unused `ordered-float`
+  dependency to clear the `cargo::unused_dependencies` warning.
+- **Phase 1 Integration (`crates/acrux-client/tests/phase1_integration.rs`)**:
+  Updated `test_client_loads_outdoor_meadow_and_switches_to_dungeon_crypt` to
+  expect all 3 placed structures authored in `outdoor_meadow.ron` (the two ruin
+  pillars and `monster_wyrm_3`).
+- **Phase 2 Integration (`crates/acrux-client/tests/phase2_integration.rs`)**:
+  Optimized `test_every_interactable_is_reachable_by_approach_then_interact` to
+  reuse the headless app across non-combat interactions (closing dialogues with
+  `DialogueCommand::End`) and exit the frame loop as soon as each interactable
+  is reached, cutting runtime from ~96 s to ~22 s.
+
+## Embedded Procedural Gear Templates and Hood Geometry
+
+- **Multi-Pass Decimation and Socket-Local Gear Baking
+  (`scripts/bake_humanoid_template.py`, `scripts/bake_gear_template.py`)**:
+  Updated `duplicate_and_decimate` to iterate up to 4 collapse passes for dense
+  raw scans, and added `--socket-local` and `--auto-upright` flags to
+  `bake_gear_template.py` so standalone untextured `.glb` gear meshes bake into
+  compact socket-local `.ahmt` templates (~14-38 KB each, 200 KB total across 9
+  silhouettes).
+- **Embedded Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/*.ahmt`)**: Baked 9
+  genre-agnostic neutral-clay templates (`straight_sword`, `great_sword`,
+  `dagger`, `halberd`, `staff`, `short_bow`, `kite_shield`, `round_shield`,
+  `open_helm`).
+- **Domain, Terrain, Client, and SDK (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-sdk/src/validation.rs`)**: Added `GearTemplate`,
+  `ProceduralGearSpec`, and `ProceduralModelSpec::Gear(...)` with embedded
+  `OnceLock` template loading, optional campaign-relative `template_path`
+  override validation and loading, parametric scaling, and PBR material slots.
+- **Procedural Hood Geometry (`crates/acrux-terrain/src/procgen/actor.rs`)**:
+  Reworked `HeadgearStyle::Hood` into a skull-hugging draped cowl with inward
+  jaw tuck and fitted neck collar ring.
+- **Test Campaign (`data/test_campaign/data/models.ron`,
+  `data/test_campaign/data/items.ron`)**: Switched `hero_knight` to the
+  procedural `MaleRegular` skinned template, removed redundant built-in helmets
+  on `hero_knight` and `hero_warden` (which equip `steel_helm`), replaced
+  placeholder box `.glb` entries (`iron_longsword`, `kite_shield`, `steel_helm`)
+  with `ProceduralModelSpec::Gear(...)`, and added procedural gear models for
+  `greatsword`, `halberd`, `short_bow`, `cursed_blade`, `iron_dagger`,
+  `wooden_staff`, and `round_shield`.
+
+## Skinned Procedural Gear, Head-Scale Fitting, and Equippable Clothing
+
+- **Headgear and Skinned Armor Templates
+  (`crates/acrux-terrain/assets/gear_templates/`)**: Re-baked `open_helm.ahmt`
+  to true skull width (`~0.20 m` for a `1.80 m` human) and baked 6 additional
+  templates from `/Users/bsmith/ai/armor/models/local/` (`closed_helm.ahmt`,
+  `draped_hood.ahmt`, `pointed_hat.ahmt`, `crown_circlet.ahmt`, plus 19-bone
+  GPU-skinned `mage_robe.ahmt` and `leather_jerkin.ahmt`). Added a `"robe"`
+  full-length slot to `scripts/bake_gear_template.py`.
+- **Skinned Procedural Gear & Wearer Head Scaling
+  (`crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Added
+  `GearTemplate::{ClosedHelm, DrapedHood, PointedHat, CrownCirclet, MageRobe, LeatherJerkin}`
+  with `GearTemplate::is_skinned()`, wired `attach_skinned_procedural_gear` to
+  deform skinned gear onto each wearer's `BipedSpec` and bind to their live
+  `SkinnedMesh`, scaled rigid `head`-socket gear proportionally to each wearer's
+  height/head ratio (including stout head bone height nudge), and allowed `0`-AC
+  cloth headwear (`ArmorClassification::Helmet` with `ac_bonus == 0`) without
+  requiring `light_armor` proficiency.
+- **Equippable Party Headgear and Clothing
+  (`data/test_campaign/data/models.ron`, `items.ron`, `characters.ron`)**:
+  Removed hardcoded `Headgear` and `TorsoGarment` attachments from the six hero
+  actors and moved them to equippable items (`ranger_hood`, `rogue_hood`,
+  `wizard_hat`, `mage_robe`, `cleric_robe`, `leather_jerkin`) so every hat,
+  hood, helm, robe, and jerkin can be unequipped or swapped in the inventory
+  screen.
+
+## Runtime Skull-Bounds Headgear Fitting
+
+- **Measured Head-Bone Skull Bounds
+  (`crates/acrux-terrain/src/procgen/builder.rs`,
+  `crates/acrux-terrain/src/procgen/actor.rs`,
+  `crates/acrux-client/src/actor_animator.rs`,
+  `crates/acrux-client/src/procedural_models.rs`)**: Added
+  `head_bounds: Option<(Vec3, Vec3)>` to `GeneratedActorRig` and
+  `BoundActorSkeleton`, computed in `"head"`-bone local space directly from
+  head-weighted skinned vertices (via `inverse_bind_poses`) or the procedural
+  head bone mesh.
+- **Exact Bounding-Box Headgear Fitting
+  (`crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Added
+  `compute_head_gear_fit` and wired `socket_fit_transform` to scale and seat
+  `OpenHelm`, `ClosedHelm`, `DrapedHood`, `PointedHat`, and `CrownCirclet`
+  directly against each wearer's measured skull bounding box so helmets, hoods,
+  and wizard hats enclose the skull cleanly across all 10 humanoid templates
+  without skull clipping.
+
+## Expanded 12-Slot Paper-Doll Equipment and Removable Cloaks
+
+- **12-Slot Equipment System (`crates/acrux-domain/src/inventory.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-domain/src/items/equipment_validation.rs`,
+  `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-client/src/screens/view_items.rs`,
+  `crates/acrux-sdk/src/editor/schema/content.rs`)**: Expanded `EquipSlot` from
+  7 slots to 12 dedicated paper-doll slots (`Weapon`, `Shield`, `Helmet`,
+  `Shoulders`, `Cloak`, `Armor`, `Gloves`, `Belt`, `Boots`, `Amulet`, `Ring1`,
+  `Ring2`), added `ArmorClassification::{Shoulders, Cloak, Gloves}` (with 0-AC
+  cloth headwear, cloaks, gloves, shoulders, and boots requiring no armor
+  proficiency), and routed `AccessorySlot::{Cloak, Belt, Amulet, Ring}` directly
+  to their dedicated slots so every slot appears with its own Remove button in
+  the inventory screen.
+- **Skinned Cloak & Boots Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/traveling_cloak.ahmt`,
+  `leather_boots.ahmt`, `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Baked
+  `traveling_cloak.ahmt` (31 KB) and `leather_boots.ahmt` (40 KB) as 19-bone
+  GPU-skinned templates and added
+  `GearTemplate::{TravelingCloak, LeatherBoots}`.
+- **Clean Hero Base Models & Removable Cloaks/Accessories
+  (`data/test_campaign/data/models.ron`, `items.ron`, `characters.ron`)**:
+  Cleared hardcoded `Cloak` and `Pauldrons` from all six hero
+  `Actor.attachments` so unequipping gear reveals clean base bodies, and added
+  equippable/removable cloaks (`knight_cloak`, `ranger_cloak`, `mage_cloak`,
+  `rogue_cloak`), `leather_boots`, `leather_gloves`, `travelers_belt`,
+  `warding_amulet`, and `silver_ring`.
+
+## Cloak Shoulder Alignment, Leather Tunic Swap, and Per-Axis Helmet Fitting
+
+- **Cloak, Tunic, and Leather Hood Baking (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Fixed `"back"` cloak baking
+  to pin the cloak collar directly to the neck/shoulder top (`z_neck - 0.015`,
+  hugging the upper back instead of floating mid-back), added a `"tunic"`
+  skinned slot spanning shoulders to mid-thigh, replaced `leather_jerkin.ahmt`
+  with `leather_tunic.ahmt` (`tunic_leather_00026.glb`), re-baked
+  `traveling_cloak.ahmt`, and baked `cloak_draped.ahmt` (`cloak_2_00021.glb`)
+  and `leather_hood.ahmt` (`leather_hood_00030.glb`).
+- **Per-Axis Helmet Fitting (`crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Updated
+  `compute_head_gear_fit` to return per-axis `(Vec3, Vec3)` scale so `OpenHelm`
+  and `ClosedHelm` fit each axis of `MaleStout`'s broader skull independently
+  without uniform aspect blow-up on depth and height.
+- **Test Campaign (`data/test_campaign/data/models.ron`, `items.ron`,
+  `characters.ron`)**: Removed `leather_jerkin` in favor of `leather_tunic`,
+  added `leather_hood`, and wired `knight_cloak`/`rogue_cloak` to `DrapedCloak`
+  and `ranger_cloak`/`mage_cloak` to `TravelingCloak` for side-by-side testing.
+
+## Solidify + Voxel-Fused Tunic and Open-Front Neck-Centered Cloaks
+
+- **Tunic Yaw Alignment and Solidify + Voxel-Fuse
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/leather_tunic.ahmt`)**: Aligned
+  `tunic_leather_00026.glb` (`--yaw-deg 28`) out of its three-quarter scan yaw,
+  added `--conform-torso` (Solidify + Voxel Remesh to fuse its <2 mm
+  double-walled hollow shell before collapse decimation, plus horizontal
+  torso-slice alignment and BVH `--body-clearance` against
+  `humanoid_female_regular.glb`), and restricted sleeveless `"tunic"` skinning
+  weights to `["hips", "spine", "chest"]` so lowering arms from A-pose never
+  pinches the armholes.
+- **Open-Front Neck-Centered Cloaks (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/cloak_draped.ahmt`,
+  `traveling_cloak.ahmt`)**: Centered `"back"` cloaks on the neck collar ring
+  instead of offsetting 15 cm behind the spine, aligned `cloak_2_00021.glb` to
+  `--yaw-deg -22`, and added `--open-front-cloak` to keep the 360-degree neck
+  collar and throat clasp intact while carving a clean V-lapel front opening
+  below the collarbone so arms, weapons, shields, and tunics remain
+  unobstructed.
+
+## Female Leather Outfit, Thigh-High Boots, Plate Pauldrons, and 13-Slot Paper Doll
+
+- **Gear Template Baker Improvements (`scripts/bake_gear_template.py`)**:
+  Applied `--yaw-deg` directly to vertex coordinates (preventing glTF
+  `QUATERNION` rotation mode from ignoring Euler yaw rotations), added
+  `"sleeved_tunic"` and `"thigh_boots"` slot presets, added `--conform-legs`
+  (severing midline scan-bridge triangles on close-standing boots and aligning
+  pelvis and left/right leg slices onto the reference humanoid before Solidify +
+  Voxel Remesh), and ordered torso un-pitching and `--arm-lift-deg` sleeve
+  rotation ahead of `solidify_and_voxel_fuse` with staggered `--body-clearance`
+  values so layered pants, thigh-high boots, and tunic skirts never clip or
+  Z-fight.
+- **Four New Skinned Gear Templates
+  (`crates/acrux-terrain/assets/gear_templates/`,
+  `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`)**: Baked and embedded
+  `female_leather_tunic.ahmt` (55.1 KB, 1,400/550 tris),
+  `female_leather_pants.ahmt` (43.7 KB, 1,100/440 tris), `thigh_high_boots.ahmt`
+  (43.7 KB, 1,100/440 tris), and `plate_pauldrons.ahmt` (40.0 KB, 1,000/400
+  tris), re-baked `leather_tunic.ahmt` with exact `--yaw-deg 28` alignment, and
+  added
+  `GearTemplate::{FemaleLeatherTunic, FemaleLeatherPants, ThighHighBoots, PlatePauldrons}`
+  (expanding `GearTemplate::ALL` to 23 built-in templates).
+- **13-Slot Paper-Doll `Legs` Equipment Slot
+  (`crates/acrux-domain/src/inventory.rs`,
+  `crates/acrux-domain/src/items/types.rs`,
+  `crates/acrux-domain/src/items/equipment_validation.rs`,
+  `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-client/src/screens/view_items.rs`,
+  `crates/acrux-sdk/src/editor/schema/content.rs`,
+  `crates/acrux-sdk/src/validation_session.rs`)**: Added `EquipSlot::Legs` and
+  `ArmorClassification::Legs` mapped to the `"legs"` visible equipment socket,
+  added default biped extra socket mappings (`shoulders`, `hands`, `legs`,
+  `boots`), and updated party socket validation to recognize skinned procedural
+  `Gear` templates so characters can wear and remove tunic, pants, boots, and
+  pauldrons independently.
+- **Test Campaign Outfits (`data/test_campaign/data/models.ron`, `items.ron`,
+  `characters.ron`)**: Added `female_leather_tunic`, `female_leather_pants`,
+  `thigh_high_boots`, and `plate_pauldrons` models and items; equipped Wren with
+  `female_leather_tunic` + `female_leather_pants` + `thigh_high_boots`, Ilvara
+  with `thigh_high_boots`, Sir Roland and Brannoc with `plate_pauldrons`, and
+  Corvin and Brannoc with `leather_tunic`.
+
+## Leather Boots Re-Bake and Cross-Template Skinned Gear Retargeting
+
+- **Mid-Calf `leather_boots.ahmt` and Standing-Pose Sleeve Weight Isolation
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Raised the `"feet"` slot
+  target height from `0.185` to `0.245` so mid-calf boots completely cover the
+  base humanoid `ZONE_BOOTS_TRIM` ankle seam, re-baked `leather_boots.ahmt`
+  (`40.3 KB`, `998`/`400` tris) from `temp/raw/leather_boots.glb` using
+  `--conform-legs` (Solidify + Voxel Remesh + left/right leg alignment onto
+  `humanoid_male_regular.glb`), increased `plate_pauldrons.ahmt` clearance over
+  cloak collars, and isolated torso/skirt vertices from arm bone weights in
+  `assign_gear_weights` so `female_leather_tunic.ahmt` sleeves lower cleanly in
+  standing pose without pinching the waist.
+- **Cross-Template Bind & Slice Retargeting
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`)**: Updated
+  `build_skinned_gear_mesh` (`retarget_and_clear_gear_positions`) to detect the
+  gear template's baked reference skeleton, map horizontal leg and torso slice
+  centers/extents and shoulder bind deltas onto the wearing humanoid template
+  (`FemaleThin`, `MaleRegular`, `MaleThin`, `MaleStout`, etc.), and enforce
+  barycentric point-triangle clearance against the wearer's relief-deformed body
+  mesh. Added `test_skinned_boots_enclose_feet_across_all_humanoid_templates`
+  verifying `LeatherBoots` and `ThighHighBoots` across all 10 built-in humanoid
+  templates.
+
+## Weapon Hand Orientation, Robe Sleeves, Gloves, and Waist Belts
+
+- **Weapon Orientation and Unequip Sync (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-client/src/party.rs`,
+  `crates/acrux-client/src/stronghold.rs`)**: Added `--flip-vertical` to
+  `scripts/bake_gear_template.py` and re-baked `straight_sword.ahmt`,
+  `great_sword.ahmt`, and `dagger.ahmt` so their grips sit at `y = 0` with
+  blades extending along `+Y` (hilt-down, tip-up). Added
+  `compute_hand_gear_transform` and wired it into `socket_fit_transform` for
+  `EquipmentSocket::HandR` and `EquipmentSocket::HandL` so rigid weapons extend
+  forward out of the palm instead of up through the forearm and shoulder.
+  Updated `spawn_avatar` to initialize `AvatarEquipment` from
+  `Character::visible_equipment` so unequipped weapons never appear on initial
+  spawn.
+- **Wrist-Trimmed Robe Sleeves (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/mage_robe.ahmt`)**: Added
+  `forearm_l`/`forearm_r` skinning and `--trim-sleeves-at-wrist` to
+  `scripts/bake_gear_template.py` and re-baked `mage_robe.ahmt` (`53.9 KB`,
+  `1,400`/`550` tris) so mage and cleric robe sleeves stop cleanly proximal to
+  both wrists while leaving both hands uncovered across all 10 humanoid
+  templates.
+- **Skinned Leather Gloves and Waist Belts
+  (`crates/acrux-domain/src/procedural.rs`, `crates/acrux-domain/src/party.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-sdk/src/editor/schema/procedural.rs`,
+  `data/test_campaign/data/{models,items,characters}.ron`)**: Added
+  `--conform-gloves` and `--conform-waist` to `scripts/bake_gear_template.py`,
+  baked and embedded `leather_gloves.ahmt` (`41.8 KB`, `1,100`/`440` tris) and
+  `leather_belt.ahmt` (`36.1 KB`, `900`/`360` tris, cleared over both bare
+  waists and leather tunics), added `GearTemplate::{LeatherGloves, LeatherBelt}`
+  (expanding `GearTemplate::ALL` to 25 built-in templates), mapped
+  `EquipSlot::Belt => "waist"` in `Character::visible_equipment` and biped
+  `default_sockets()`, wired `leather_gloves` and `travelers_belt` models and
+  item `model_id`s in `data/test_campaign`, and added regression tests for
+  weapon orientation, hilt-down blade geometry, robe sleeve clearance, and
+  glove/belt visibility.
+
+## Form-Fitting Second-Skin Armor, Body-Zone Culling, and Sharp Tailored Tunics
+
+- **Body-Derived Second-Skin Garment Generator
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-terrain/src/procgen/mod.rs`,
+  `crates/acrux-client/src/procedural_models.rs`)**: Added
+  `build_second_skin_gear_mesh` and `uses_second_skin_generator` for
+  `GearTemplate::{FemaleLeatherPants, LeatherBoots, ThighHighBoots, LeatherGloves}`.
+  Instead of inflating one voxel-fused scan across mismatched builds, tight
+  garments derive directly from the wearing actor's own `HumanoidTemplate` mesh
+  at runtime (2.5–4.6 mm outward offset along smooth normals, 1:1 shared bone
+  weights, exact horizontal/forearm plane clipping for razor-straight cuffs and
+  waistbands, grounded dark boot soles, crease AO, and closed inward rim bevels)
+  so pants, boots, thigh-high boots, and gloves fit all 10 male/female builds
+  like a second skin.
+- **Runtime Body-Zone Culling and Relief Suppression
+  (`crates/acrux-terrain/src/procgen/humanoid_template.rs`,
+  `crates/acrux-client/src/actor_animator.rs`,
+  `crates/acrux-client/src/procedural_models.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Slimmed the base humanoid
+  `ZONE_BOOTS_TRIM` relief from `0.0085H` to `0.0014H`, added `BodyCoverageMask`
+  and `build_masked_biped_body_mesh`, and wired `refresh_actor_body_coverage`
+  into `sync_avatar_equipment_sockets` so equipping or removing chest armor,
+  pants, boots, gloves, or belts immediately culls hidden bare-body triangles
+  and suppresses base-body waist/ankle trim zones without respawning the
+  skeleton.
+- **Sharp Tailored Baker and Surface Weight Transfer
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/`)**: Added `--sharp-tailored`
+  (tight `4.6 mm` bodice/sleeve cinch, ultra-fine `2.1 mm` watertight fuse, and
+  `DATA_TRANSFER` exact nearest-surface bone weights from the reference body
+  with skirt-arm isolation) and re-baked `female_leather_tunic.ahmt`
+  (`2,400`/`900` tris), `leather_tunic.ahmt` (`2,000`/`800` tris), and
+  `leather_belt.ahmt` (`1,180`/`420` tris), reducing runtime clearance in
+  `retarget_and_clear_gear_positions` to `0.0024H`. Added
+  `test_second_skin_gear_and_body_mask_cover_all_humanoid_templates` verifying
+  all 4 second-skin templates and body masking across all 10 built-in humanoid
+  templates.
+- **Restored Uniform Helmet Fit Scaling
+  (`crates/acrux-terrain/src/procgen/gear.rs`)**: Reverted the non-uniform
+  `1.10x`/`1.12x` per-axis helmet squash in `compute_head_gear_fit` back to
+  uniform scaling (`Vec3::splat(sx.max(sy).max(sz))` with `1.22x` width/depth
+  and `1.14x` capped cranium height) so `OpenHelm` and `ClosedHelm` preserve
+  their undistorted proportions and enclose skulls without clipping.
+- **Restored Non-Voxel Mage/Cleric Robe Fit with Wrist-Length Bell Sleeves
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/mage_robe.ahmt`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Replaced destructive
+  sleeve-face deletion and voxel remeshing on `mage_robe.ahmt` with smooth
+  non-destructive sleeve retraction along the arm axis (`|x|` from `0.360` to
+  `0.263`, torso untouched) and restored original `robe` bone weights
+  (`upper_arm_l/r`, no `forearm` pinch) while limiting `MageRobe` body masking
+  to `hide_torso` + `suppress_waist_relief`. Full-length bell sleeves now cover
+  both arms down to the wrists while leaving both hands uncovered.
+- **Proportionate Plate Pauldrons Across Regular and Stout Builds
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/plate_pauldrons.ahmt`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`)**: Reduced the
+  `"shoulders"` slot target width from `sh.x * 3.15` to `sh.x * 2.50` and
+  re-baked `plate_pauldrons.ahmt` (`47.8 KB`, `1,200`/`480` tris) using
+  `--sharp-tailored` (`--scale-adjust 1.06`, `--body-clearance 0.0085`, thin
+  watertight shell, exact surface bone weights) so pauldrons fit `MaleRegular`
+  (Sir Roland) and `FemaleRegular` cleanly without oversized shoulder pads.
+  Added joint-local girth scaling (`s_arm` clamped to `0.88..=1.38`) for
+  non-torso/arm bones in `retarget_and_clear_gear_positions` so `MaleStout`
+  (Brannoc) scales pauldron cups proportionally around broad dwarf deltoids.
+- **Compact Stout Helmet Fit Without Distorting Regular Skulls
+  (`crates/acrux-terrain/src/procgen/actor.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`)**: Tightened
+  `compute_head_local_bounds` to filter cranium vertices at `head_w >= 0.65`
+  (falling back to `>= 0.45`) and exclude the lower 25% neck/trapezius
+  transition from X/Z measurement so thick stout necks no longer inflate skull
+  bounds. Updated `compute_head_gear_fit` to keep 100% uniform scaling on
+  standard skulls (`skull_ext.x <= skull_ext.z * 0.94`, preserving `MaleRegular`
+  and `FemaleRegular` helmet geometry) while restraining Y/Z height on broad
+  round stout skulls (`skull_ext.x > skull_ext.z * 0.94`) so `MaleStout` and
+  `FemaleStout` helmets stay compact (`< 0.43 m` tall) with zero bobblehead
+  inflation or skull clipping.
+- **Out-of-Combat Back-Sheathed Weapons and Combat-Drawn Stance
+  (`crates/acrux-domain/src/party.rs`, `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-terrain/src/procgen/mod.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-client/src/party.rs`,
+  `crates/acrux-client/src/party/visuals.rs`,
+  `crates/acrux-client/src/screens/portrait_studio.rs`)**: Added
+  `Character::visible_equipment_with_stance` and the `"back_weapon"` socket
+  (mapped onto the canonical `"back"` skeleton bone so cloaks on `"back"` and
+  sheathed weapons coexist). Added `compute_back_weapon_transform` to mount
+  swords, greatswords, daggers, polearms, staves, and recurved bows diagonally
+  behind the upper back clear of cloaks and torsos. Wired
+  `weapons_drawn = session.0.combat_active()` into `sync_equipment_models` (for
+  both party avatars and armed area actors), `spawn_avatar`, and
+  `sync_portrait_studio` so weapons sit on actors' backs out of combat and draw
+  into `"hand_r"` during combat. Added regression tests covering stout helmet
+  compactness, back-weapon placement, and stance-dependent equipment sockets.
+- **Expanded Test Campaign Audio Fixtures (`crates/acrux-sdk/src/wav_builder.rs`,
+  `data/test_campaign/data/audio.ron`, `data/test_campaign/assets/audio/*.wav`,
+  `crates/acrux-sdk/tests/wav_builder_tests.rs`,
+  `crates/acrux-sdk/tests/campaign_validation_tests.rs`)**: Added 18
+  synthesized PCM16 mono `.wav` clips to `TEST_CLIPS` and `data/audio.ron`
+  (32 clips total): `exploration_theme`, `combat_theme`, `defeat_music`,
+  `victory_fanfare`, `defeat_sound`, `combat_hit`, `combat_miss`, `combat_heal`,
+  `shield_block`, `arrow_hit`, `arrow_hit_metal`, `arrow_miss`, `spell_cast`,
+  `spell_hit`, `spell_fizzle`, `door_open`, `chest_open`, and
+  `secret_passage`. Added deterministic synthesis recipes (`Metallic`, `Whoosh`,
+  `Impact`, `Creak`, `SecretPassage`, `HealChime`, `SpellCast`, `SpellHit`,
+  `SpellFizzle`, `BattleMelody`, `Dirge`, `DefeatSting`, `Fanfare`) and
+  regenerated `data/test_campaign/assets/audio/`.
+- **Test Campaign NPC Diversity and Tailored Outfits
+  (`data/test_campaign/data/models.ron`, `data/test_campaign/data/npcs.ron`,
+  `data/test_campaign/data/monsters.ron`,
+  `data/test_campaign/data/areas/outdoor_meadow.ron`,
+  `data/test_campaign/data/areas/dungeon_crypt.ron`,
+  `crates/acrux-sdk/tests/campaign_validation_tests.rs`)**: Replaced the shared
+  `TorsoGarment` cylindrical skirt attachment on `npc_elder` and
+  `npc_crypt_keeper` with `attachments: []` and added 5 distinct NPC actor
+  models (`npc_smith`, `npc_innkeeper`, `npc_priest`, `npc_trainer`,
+  `npc_wayfarer`) spanning varied humanoid templates (`FemaleShort`,
+  `MaleBrute`, `FemaleStout`, `MaleThin`, `FemaleRegular`, `MaleShort`,
+  `MaleRegular`), builds, heights, and skin tones. Added 17 tailored `.ahmt`
+  gear models (`elder_tunic`, `elder_pants`, `elder_cloak`, `smith_tunic`,
+  `smith_pauldrons`, `innkeeper_tunic`, `innkeeper_pants`, `priest_vestments`,
+  `priest_cloak`, `priest_circlet`, `trainer_tunic`, `trainer_pants`,
+  `wayfarer_tunic`, `wayfarer_cloak`, `crypt_hood`, `crypt_robe`, `crypt_cloak`)
+  and assigned distinct models and layered `equipment` outfits to every NPC in
+  `outdoor_meadow` and `dungeon_crypt` (87 total models in `models.ron`).

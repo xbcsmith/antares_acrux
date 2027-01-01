@@ -1,12 +1,16 @@
 // Every character. Those with in_party start in the party, and the first of
 // them is the initial Lead Character. The rest can be recruited.
 (
-    starting_gold: 50,
     characters: [
         (
             id: "hero",
             in_party: true,
             name: "Hero",
+            sex: Male,
+            alignment: Good,
+            description: "Stalwart leader of the expedition.",
+            starting_gold: 50,
+            starting_gems: 0,
             class_id: Some("adventurer"),
             race_id: Some("human"),
             model_id: "hero",
@@ -18,6 +22,11 @@
             id: "friend",
             in_party: true,
             name: "Friend",
+            sex: Female,
+            alignment: Neutral,
+            description: "Loyal companion from the borderlands.",
+            starting_gold: 0,
+            starting_gems: 0,
             class_id: Some("adventurer"),
             race_id: Some("human"),
             model_id: "hero",

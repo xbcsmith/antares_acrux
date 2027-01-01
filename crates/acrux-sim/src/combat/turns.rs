@@ -12,6 +12,7 @@ use crate::simulation::rejected;
 use acrux_domain::ai::AlertState;
 use acrux_domain::combat::math::{roll_initiative, sort_initiative};
 use acrux_domain::combat::turn::{TurnResources, movement_budget_m};
+use acrux_domain::npc::CombatEventType;
 use acrux_domain::types::EntityUid;
 use acrux_protocol::GameEvent;
 use acrux_protocol::combat::{CombatEvent, SpellAim};
@@ -93,6 +94,8 @@ impl Simulation {
             order: entries,
             current: 0,
             participants,
+            defeat_flag: None,
+            combat_type: CombatEventType::Normal,
         });
         out.push(CombatEvent::Started {
             encounter_uid,

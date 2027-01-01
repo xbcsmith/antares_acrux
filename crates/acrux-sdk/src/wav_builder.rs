@@ -35,6 +35,62 @@ enum Synth {
     Sweep { from_hz: f32, to_hz: f32, secs: f32 },
     /// One-shot decaying noise burst.
     Thud { secs: f32, smoothing: f32 },
+    /// Inharmonic metallic clang/ricochet with initial noise strike.
+    Metallic {
+        base_hz: f32,
+        secs: f32,
+        pitch_bend: f32,
+        strike_amp: f32,
+        body_mix: f32,
+    },
+    /// Airy whoosh combining filtered noise swell and frequency sweep.
+    Whoosh {
+        from_hz: f32,
+        to_hz: f32,
+        secs: f32,
+        smoothing: f32,
+        tone_mix: f32,
+    },
+    /// Punchy impact combining rapid low pitch drop and decaying noise crunch.
+    Impact {
+        from_hz: f32,
+        to_hz: f32,
+        secs: f32,
+        smoothing: f32,
+        noise_mix: f32,
+    },
+    /// Mechanical creak with an opening latch click and optional discovery chime.
+    Creak {
+        from_hz: f32,
+        to_hz: f32,
+        secs: f32,
+        latch_hz: f32,
+        chime_hz: Option<f32>,
+    },
+    /// Grinding low stone rumble paired with a mysterious minor chime.
+    SecretPassage { secs: f32 },
+    /// Ascending overlapping bell/chime arpeggio for healing effects.
+    HealChime { notes: &'static [f32], secs: f32 },
+    /// Magical cast sweep with fifth harmonic and shimmer vibrato.
+    SpellCast { from_hz: f32, to_hz: f32, secs: f32 },
+    /// Arcane impact burst with noise flash, shockwave sweep, and ring.
+    SpellHit { secs: f32 },
+    /// Sputtering descending magical misfire.
+    SpellFizzle { secs: f32 },
+    /// Rhythmic battle theme melody with percussive bass pulse.
+    BattleMelody {
+        notes: &'static [f32],
+        note_secs: f32,
+    },
+    /// Somber looping dirge with low octave undertone.
+    Dirge {
+        notes: &'static [f32],
+        note_secs: f32,
+    },
+    /// One-shot descending defeat sting ending on a low minor dyad.
+    DefeatSting,
+    /// One-shot ascending brass-like fanfare ending on a held major chord.
+    Fanfare,
 }
 
 const fn sweep(from_hz: f32, to_hz: f32, secs: f32) -> Synth {
@@ -46,7 +102,7 @@ const fn sweep(from_hz: f32, to_hz: f32, secs: f32) -> Synth {
 }
 
 /// Fixture clips as `(file stem, recipe, peak amplitude)`.
-const TEST_CLIPS: [(&str, Synth, f32); 14] = [
+const TEST_CLIPS: [(&str, Synth, f32); 32] = [
     (
         "meadow_theme",
         Synth::Melody {
@@ -103,6 +159,143 @@ const TEST_CLIPS: [(&str, Synth, f32); 14] = [
     ),
     ("interact_container", sweep(260.0, 390.0, 0.18), 0.45),
     ("interact_item", sweep(780.0, 1560.0, 0.15), 0.40),
+    (
+        "exploration_theme",
+        Synth::Melody {
+            notes: &[293.66, 369.99, 440.0, 587.33, 493.88, 440.0, 392.0, 329.63],
+            note_secs: 0.45,
+        },
+        0.35,
+    ),
+    (
+        "combat_theme",
+        Synth::BattleMelody {
+            notes: &[
+                146.83, 146.83, 220.0, 174.61, 146.83, 196.0, 220.0, 261.63, 220.0, 196.0, 174.61,
+                164.81,
+            ],
+            note_secs: 0.25,
+        },
+        0.42,
+    ),
+    (
+        "defeat_music",
+        Synth::Dirge {
+            notes: &[196.0, 174.61, 155.56, 130.81],
+            note_secs: 0.8,
+        },
+        0.38,
+    ),
+    ("victory_fanfare", Synth::Fanfare, 0.45),
+    ("defeat_sound", Synth::DefeatSting, 0.50),
+    (
+        "combat_hit",
+        Synth::Impact {
+            from_hz: 190.0,
+            to_hz: 52.0,
+            secs: 0.25,
+            smoothing: 0.22,
+            noise_mix: 0.75,
+        },
+        0.65,
+    ),
+    (
+        "combat_miss",
+        Synth::Whoosh {
+            from_hz: 440.0,
+            to_hz: 130.0,
+            secs: 0.24,
+            smoothing: 0.20,
+            tone_mix: 0.25,
+        },
+        0.50,
+    ),
+    (
+        "combat_heal",
+        Synth::HealChime {
+            notes: &[523.25, 659.25, 783.99, 987.77, 1046.50],
+            secs: 0.78,
+        },
+        0.45,
+    ),
+    (
+        "shield_block",
+        Synth::Metallic {
+            base_hz: 360.0,
+            secs: 0.34,
+            pitch_bend: -80.0,
+            strike_amp: 1.0,
+            body_mix: 0.45,
+        },
+        0.65,
+    ),
+    (
+        "arrow_hit",
+        Synth::Impact {
+            from_hz: 340.0,
+            to_hz: 90.0,
+            secs: 0.16,
+            smoothing: 0.38,
+            noise_mix: 0.65,
+        },
+        0.55,
+    ),
+    (
+        "arrow_hit_metal",
+        Synth::Metallic {
+            base_hz: 1220.0,
+            secs: 0.38,
+            pitch_bend: 260.0,
+            strike_amp: 0.75,
+            body_mix: 0.0,
+        },
+        0.55,
+    ),
+    (
+        "arrow_miss",
+        Synth::Whoosh {
+            from_hz: 1700.0,
+            to_hz: 650.0,
+            secs: 0.18,
+            smoothing: 0.45,
+            tone_mix: 0.35,
+        },
+        0.45,
+    ),
+    (
+        "spell_cast",
+        Synth::SpellCast {
+            from_hz: 260.0,
+            to_hz: 1040.0,
+            secs: 0.55,
+        },
+        0.48,
+    ),
+    ("spell_hit", Synth::SpellHit { secs: 0.42 }, 0.58),
+    ("spell_fizzle", Synth::SpellFizzle { secs: 0.48 }, 0.45),
+    (
+        "door_open",
+        Synth::Creak {
+            from_hz: 115.0,
+            to_hz: 175.0,
+            secs: 0.65,
+            latch_hz: 520.0,
+            chime_hz: None,
+        },
+        0.55,
+    ),
+    (
+        "chest_open",
+        Synth::Creak {
+            from_hz: 230.0,
+            to_hz: 360.0,
+            secs: 0.55,
+            latch_hz: 980.0,
+            chime_hz: Some(659.25),
+        },
+        0.50,
+    ),
+    ("secret_passage", Synth::SecretPassage { secs: 0.90 }, 0.50),
 ];
 
 /// Encodes mono 16-bit PCM `samples` as a complete RIFF/WAVE file.
@@ -271,7 +464,362 @@ fn synthesize(synth: Synth, seed: u32) -> Vec<f32> {
                 sample * (-t * 5.0 / secs).exp() * envelope(t, secs, 0.004)
             })
             .collect(),
+        Synth::Metallic {
+            base_hz,
+            secs,
+            pitch_bend,
+            strike_amp,
+            body_mix,
+        } => synth_metallic(seed, base_hz, secs, pitch_bend, strike_amp, body_mix),
+        Synth::Whoosh {
+            from_hz,
+            to_hz,
+            secs,
+            smoothing,
+            tone_mix,
+        } => synth_whoosh(seed, from_hz, to_hz, secs, smoothing, tone_mix),
+        Synth::Impact {
+            from_hz,
+            to_hz,
+            secs,
+            smoothing,
+            noise_mix,
+        } => synth_impact(seed, from_hz, to_hz, secs, smoothing, noise_mix),
+        Synth::Creak {
+            from_hz,
+            to_hz,
+            secs,
+            latch_hz,
+            chime_hz,
+        } => synth_creak(seed, from_hz, to_hz, secs, latch_hz, chime_hz),
+        Synth::SecretPassage { secs } => synth_secret_passage(seed, secs),
+        Synth::HealChime { notes, secs } => synth_heal_chime(notes, secs),
+        Synth::SpellCast {
+            from_hz,
+            to_hz,
+            secs,
+        } => synth_spell_cast(from_hz, to_hz, secs),
+        Synth::SpellHit { secs } => synth_spell_hit(seed, secs),
+        Synth::SpellFizzle { secs } => synth_spell_fizzle(seed, secs),
+        Synth::BattleMelody { notes, note_secs } => synth_battle_melody(notes, note_secs),
+        Synth::Dirge { notes, note_secs } => synth_dirge(notes, note_secs),
+        Synth::DefeatSting => synth_defeat_sting(),
+        Synth::Fanfare => synth_fanfare(),
     }
+}
+
+fn synth_metallic(
+    seed: u32,
+    base_hz: f32,
+    secs: f32,
+    pitch_bend: f32,
+    strike_amp: f32,
+    body_mix: f32,
+) -> Vec<f32> {
+    const RATIOS: [(f32, f32, f32); 5] = [
+        (1.0, 1.0, 6.0),
+        (1.56, 0.70, 9.0),
+        (2.24, 0.50, 13.0),
+        (2.92, 0.35, 18.0),
+        (3.71, 0.20, 24.0),
+    ];
+    let count = sample_count(secs);
+    let strike_noise = noise(seed, count, 0.55);
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let bend = base_hz + pitch_bend * (-t * 25.0).exp();
+            let ring: f32 = RATIOS
+                .iter()
+                .map(|&(ratio, amp, decay)| {
+                    (TAU * bend * ratio * t).sin() * amp * (-t * decay).exp()
+                })
+                .sum();
+            let body = (TAU * (base_hz * 0.5) * t).sin() * (-t * 14.0).exp() * body_mix;
+            let strike = strike_noise[i] * (-t * 95.0).exp() * strike_amp;
+            (ring + body + strike) * envelope(t, secs, 0.002)
+        })
+        .collect()
+}
+
+fn synth_whoosh(
+    seed: u32,
+    from_hz: f32,
+    to_hz: f32,
+    secs: f32,
+    smoothing: f32,
+    tone_mix: f32,
+) -> Vec<f32> {
+    let count = sample_count(secs);
+    let raw_noise = noise(seed, count, smoothing);
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let phase = TAU * (from_hz * t + (to_hz - from_hz) * t * t / (2.0 * secs));
+            let env = envelope(t, secs, secs * 0.38);
+            (raw_noise[i] + tone_mix * phase.sin()) * env
+        })
+        .collect()
+}
+
+fn synth_impact(
+    seed: u32,
+    from_hz: f32,
+    to_hz: f32,
+    secs: f32,
+    smoothing: f32,
+    noise_mix: f32,
+) -> Vec<f32> {
+    let count = sample_count(secs);
+    let raw_noise = noise(seed, count, smoothing);
+    let drop_secs = secs * 0.45;
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let freq = to_hz + (from_hz - to_hz) * (-t / drop_secs.max(0.01)).exp();
+            let thump = (TAU * freq * t).sin() * (-t * 16.0).exp();
+            let crunch = raw_noise[i] * (-t * 6.0 / secs).exp() * noise_mix;
+            (thump + crunch) * envelope(t, secs, 0.003)
+        })
+        .collect()
+}
+
+fn synth_creak(
+    seed: u32,
+    from_hz: f32,
+    to_hz: f32,
+    secs: f32,
+    latch_hz: f32,
+    chime_hz: Option<f32>,
+) -> Vec<f32> {
+    let count = sample_count(secs);
+    let raw_noise = noise(seed, count, 0.30);
+    let creak_end = if chime_hz.is_some() {
+        secs * 0.72
+    } else {
+        secs
+    };
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let latch = if t < 0.06 {
+                ((TAU * latch_hz * t).sin() + raw_noise[i] * 0.6) * (-t * 70.0).exp()
+            } else {
+                0.0
+            };
+            let creak = if t >= 0.04 && t <= creak_end {
+                let ct = t - 0.04;
+                let clen = creak_end - 0.04;
+                let frac = (ct / clen).clamp(0.0, 1.0);
+                let hz = from_hz + (to_hz - from_hz) * frac;
+                let flutter = 0.65 + 0.35 * (TAU * 16.0 * ct).sin();
+                let tone = (TAU * hz * ct + 0.8 * (TAU * 14.0 * ct).sin()).sin()
+                    + 0.4 * (TAU * hz * 2.0 * ct).sin();
+                (tone * 0.55 + raw_noise[i] * 0.25) * flutter * envelope(ct, clen, 0.04)
+            } else {
+                0.0
+            };
+            let chime = match chime_hz {
+                Some(hz) if t >= creak_end - 0.08 => {
+                    let st = t - (creak_end - 0.08);
+                    let slen = secs - (creak_end - 0.08);
+                    ((TAU * hz * st).sin() + 0.4 * (TAU * hz * 1.5 * st).sin())
+                        * (-st * 7.0).exp()
+                        * envelope(st, slen, 0.01)
+                }
+                _ => 0.0,
+            };
+            (latch + creak + chime) * envelope(t, secs, 0.004)
+        })
+        .collect()
+}
+
+fn synth_secret_passage(seed: u32, secs: f32) -> Vec<f32> {
+    const CHIME: [f32; 3] = [392.0, 466.16, 587.33];
+    let count = sample_count(secs);
+    let rumble_noise = noise(seed, count, 0.06);
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let sub_hz = 58.0 - 12.0 * (t / secs);
+            let rumble =
+                (rumble_noise[i] * 1.6 + 0.4 * (TAU * sub_hz * t).sin()) * envelope(t, secs, 0.12);
+            let chime: f32 = CHIME
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &hz)| {
+                    let start = 0.08 + idx as f32 * 0.18;
+                    if t < start {
+                        return None;
+                    }
+                    let age = t - start;
+                    Some(
+                        ((TAU * hz * age).sin() + 0.3 * (TAU * hz * 2.0 * age).sin())
+                            * (-age * 5.0).exp()
+                            * 0.45,
+                    )
+                })
+                .sum();
+            (rumble + chime) * envelope(t, secs, 0.01)
+        })
+        .collect()
+}
+
+fn synth_heal_chime(notes: &[f32], secs: f32) -> Vec<f32> {
+    let count = sample_count(secs);
+    let step = (secs * 0.55) / notes.len().max(1) as f32;
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let sum: f32 = notes
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &hz)| {
+                    let start = idx as f32 * step;
+                    if t < start {
+                        return None;
+                    }
+                    let age = t - start;
+                    let vibrato = 1.0 + 0.004 * (TAU * 6.0 * age).sin();
+                    let tone =
+                        (TAU * hz * vibrato * age).sin() + 0.35 * (TAU * hz * 2.0 * age).sin();
+                    Some(tone * (-age * 4.5).exp() * envelope(age, secs - start, 0.012))
+                })
+                .sum();
+            sum * envelope(t, secs, 0.01)
+        })
+        .collect()
+}
+
+fn synth_spell_cast(from_hz: f32, to_hz: f32, secs: f32) -> Vec<f32> {
+    (0..sample_count(secs))
+        .map(|i| {
+            let t = seconds(i);
+            let base_phase = TAU * (from_hz * t + (to_hz - from_hz) * t * t / (2.0 * secs));
+            let shimmer = (TAU * 18.0 * t).sin() * 0.25 + 0.75;
+            let tone = base_phase.sin()
+                + 0.45 * (base_phase * 1.5).sin()
+                + 0.25 * (base_phase * 2.0).sin();
+            tone * shimmer * envelope(t, secs, secs * 0.18)
+        })
+        .collect()
+}
+
+fn synth_spell_hit(seed: u32, secs: f32) -> Vec<f32> {
+    let count = sample_count(secs);
+    let burst_noise = noise(seed, count, 0.45);
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let sweep_hz = 150.0 + 630.0 * (-t * 10.0).exp();
+            let shock = (TAU * sweep_hz * t).sin() * (-t * 8.5).exp();
+            let ring = (TAU * 1174.66 * t).sin() * (-t * 11.0).exp() * 0.45;
+            let burst = burst_noise[i] * (-t * 14.0).exp() * 0.85;
+            (shock + ring + burst) * envelope(t, secs, 0.003)
+        })
+        .collect()
+}
+
+fn synth_spell_fizzle(seed: u32, secs: f32) -> Vec<f32> {
+    let count = sample_count(secs);
+    let crackle = noise(seed, count, 0.65);
+    (0..count)
+        .map(|i| {
+            let t = seconds(i);
+            let phase = TAU * (420.0 * t + (95.0 - 420.0) * t * t / (2.0 * secs));
+            let gate = ((TAU * 21.0 * t).sin() * 0.5 + 0.5).powi(2);
+            let tone = phase.sin() * gate * (-t * 3.5).exp();
+            let hiss = crackle[i] * (-t * 4.5).exp() * 0.55;
+            (tone + hiss) * envelope(t, secs, 0.015)
+        })
+        .collect()
+}
+
+fn synth_battle_melody(notes: &[f32], note_secs: f32) -> Vec<f32> {
+    notes
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, &hz)| {
+            let accent = if idx % 4 == 0 { 1.2 } else { 0.9 };
+            (0..sample_count(note_secs)).map(move |i| {
+                let t = seconds(i);
+                let lead = (TAU * hz * t).sin()
+                    + 0.45 * (TAU * hz * 2.0 * t).sin()
+                    + 0.20 * (TAU * hz * 3.0 * t).sin();
+                let bass = (TAU * (hz * 0.5) * t).sin() * (-t * 12.0).exp() * 0.7 * accent;
+                (lead * 0.6 + bass) * envelope(t, note_secs, 0.025)
+            })
+        })
+        .collect()
+}
+
+fn synth_dirge(notes: &[f32], note_secs: f32) -> Vec<f32> {
+    notes
+        .iter()
+        .flat_map(|&hz| {
+            (0..sample_count(note_secs)).map(move |i| {
+                let t = seconds(i);
+                let tone = (TAU * hz * t).sin()
+                    + 0.45 * (TAU * (hz * 0.5) * t).sin()
+                    + 0.15 * (TAU * hz * 2.0 * t).sin();
+                tone * envelope(t, note_secs, 0.10)
+            })
+        })
+        .collect()
+}
+
+fn synth_defeat_sting() -> Vec<f32> {
+    const STEPS: [(f32, f32); 3] = [(220.0, 0.20), (196.0, 0.20), (146.83, 0.22)];
+    let mut samples: Vec<f32> = STEPS
+        .iter()
+        .flat_map(|&(hz, dur)| {
+            (0..sample_count(dur)).map(move |i| {
+                let t = seconds(i);
+                let tone = (TAU * hz * t).sin() + 0.35 * (TAU * (hz * 0.5) * t).sin();
+                tone * envelope(t, dur, 0.02)
+            })
+        })
+        .collect();
+    let tail_secs = 0.50;
+    samples.extend((0..sample_count(tail_secs)).map(|i| {
+        let t = seconds(i);
+        let chord = (TAU * 110.0 * t).sin()
+            + 0.7 * (TAU * 130.81 * t).sin()
+            + 0.5 * (TAU * 164.81 * t).sin();
+        chord * (-t * 4.0).exp() * envelope(t, tail_secs, 0.015)
+    }));
+    samples
+}
+
+fn synth_fanfare() -> Vec<f32> {
+    const ARPEGGIO: [(f32, f32); 4] = [
+        (523.25, 0.14),
+        (523.25, 0.14),
+        (659.25, 0.14),
+        (783.99, 0.18),
+    ];
+    let mut samples: Vec<f32> = ARPEGGIO
+        .iter()
+        .flat_map(|&(hz, dur)| {
+            (0..sample_count(dur)).map(move |i| {
+                let t = seconds(i);
+                let brass = (TAU * hz * t).sin()
+                    + 0.5 * (TAU * hz * 2.0 * t).sin()
+                    + 0.25 * (TAU * hz * 3.0 * t).sin();
+                brass * envelope(t, dur, 0.015)
+            })
+        })
+        .collect();
+    let chord_secs = 0.80;
+    samples.extend((0..sample_count(chord_secs)).map(|i| {
+        let t = seconds(i);
+        let chord = [523.25_f32, 659.25, 783.99, 1046.50]
+            .iter()
+            .map(|&hz| (TAU * hz * t).sin() + 0.35 * (TAU * hz * 2.0 * t).sin())
+            .sum::<f32>();
+        chord * (-t * 2.4).exp() * envelope(t, chord_secs, 0.02)
+    }));
+    samples
 }
 
 /// Normalizes `samples` so the loudest one reaches `peak` of full scale.

@@ -36,6 +36,6 @@ fn test_combat_fixtures_load_and_references_resolve() -> Result<(), Box<dyn std:
     for id in referenced {
         assert!(conditions.get(id).is_some(), "unknown condition {id}");
     }
-    assert_eq!(monsters.iter().count(), 2);
+    assert_eq!(monsters.iter().count(), 3);
     Ok(())
 }

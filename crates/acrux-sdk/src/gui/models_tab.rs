@@ -5,41 +5,21 @@
 //! socket and clip mapping, procedural previews, and scale/yaw normalization.
 
 use super::form::{combo, label, slugify};
+use super::model_preview::{ModelPreviewCache, render_model_viewport};
 use super::records::RecordsState;
-use super::viewport::{self, Mark};
 use crate::editor::EditorProject;
 use crate::editor::document::{Table, record_id};
-use crate::editor::gltf_info::{self, ACTIONS, GlbInfo, SOCKETS};
-use crate::editor::preview::PreviewMesh;
+use crate::editor::gltf_info::{self, ACTIONS, SOCKETS};
+use crate::editor::model_templates;
 use crate::editor::view3d::OrbitCamera;
 use acrux_domain::models::AnimationAction;
-use acrux_domain::path_security::validate_campaign_relative_path;
-use acrux_domain::procedural::ProceduralModelSpec;
-use acrux_terrain::{ProcLod, build_actor_rig, generate_procedural_object};
-use egui::Color32;
+use acrux_domain::procedural::{HumanoidTemplate, ProceduralModelSpec};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::SystemTime;
-
-/// Height of the reference figure in meters.
-const REFERENCE_HEIGHT_M: f32 = 1.8;
-
-type Inspected = (String, Option<SystemTime>, Result<GlbInfo, String>);
-type ProcCache = (
-    ProceduralModelSpec,
-    u8,
-    AnimationAction,
-    u32,
-    PreviewMesh,
-    usize,
-    usize,
-);
 
 /// Inspector cache and preview camera.
 pub struct ModelsState {
-    inspected: Option<Inspected>,
-    proc_preview: Option<ProcCache>,
+    cache: ModelPreviewCache,
     preview_variant: u8,
     preview_action: AnimationAction,
     preview_phase: f32,
@@ -49,8 +29,7 @@ pub struct ModelsState {
 impl Default for ModelsState {
     fn default() -> Self {
         Self {
-            inspected: None,
-            proc_preview: None,
+            cache: ModelPreviewCache::default(),
             preview_variant: 0,
             preview_action: AnimationAction::Idle,
             preview_phase: 0.0,
@@ -62,99 +41,6 @@ impl Default for ModelsState {
             },
         }
     }
-}
-
-impl ModelsState {
-    /// The parsed file, re-read when its path or modification time changes.
-    fn info(&mut self, root: &Path, glb_path: &str) -> &Result<GlbInfo, String> {
-        let full = validate_campaign_relative_path(root, glb_path).map_err(|e| e.to_string());
-        let modified = full
-            .as_ref()
-            .ok()
-            .and_then(|p| std::fs::metadata(p).ok())
-            .and_then(|m| m.modified().ok());
-        let fresh = matches!(&self.inspected, Some((p, m, _)) if p == glb_path && *m == modified);
-        if !fresh {
-            let result = full.and_then(|p| gltf_info::inspect(&p).map_err(|e| e.to_string()));
-            self.inspected = Some((glb_path.to_string(), modified, result));
-        }
-        &self
-            .inspected
-            .get_or_insert_with(|| (glb_path.to_string(), modified, Err(String::new())))
-            .2
-    }
-}
-
-/// Generates and caches the procedural preview mesh, triangle count, and submesh count.
-fn procedural_preview<'a>(
-    cache: &'a mut Option<ProcCache>,
-    preview_variant: u8,
-    preview_action: AnimationAction,
-    preview_phase: f32,
-    spec: &ProceduralModelSpec,
-) -> (&'a PreviewMesh, usize, usize) {
-    let max_var = spec.variant_count().saturating_sub(1);
-    let variant = preview_variant.min(max_var);
-    let (action, phase_bits) = if matches!(spec, ProceduralModelSpec::Actor(_)) {
-        (preview_action, preview_phase.to_bits())
-    } else {
-        (AnimationAction::Idle, 0)
-    };
-    let fresh = matches!(
-        cache,
-        Some((cached_spec, cached_var, cached_action, cached_phase, ..))
-            if cached_spec == spec
-                && *cached_var == variant
-                && *cached_action == action
-                && *cached_phase == phase_bits
-    );
-    if !fresh {
-        let (mesh, triangles, submeshes) = match spec {
-            ProceduralModelSpec::Actor(actor) => {
-                let rig = build_actor_rig(actor, variant, ProcLod::Lod0);
-                let mesh =
-                    PreviewMesh::from_actor_rig(&rig, &actor.body_plan, action, preview_phase);
-                let triangles = mesh.triangles.len();
-                let submeshes = rig
-                    .bones
-                    .iter()
-                    .flat_map(|b| &b.mesh.submeshes)
-                    .filter(|s| !s.indices.is_empty())
-                    .map(|s| s.surface)
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                (mesh, triangles, submeshes)
-            }
-            other => {
-                let generated = generate_procedural_object(other, variant, ProcLod::Lod0);
-                let triangles = generated.triangle_count();
-                let submeshes = generated.submeshes.len();
-                let mesh = PreviewMesh::from_proc_object(&generated);
-                (mesh, triangles, submeshes)
-            }
-        };
-        *cache = Some((
-            spec.clone(),
-            variant,
-            action,
-            phase_bits,
-            mesh,
-            triangles,
-            submeshes,
-        ));
-    }
-    let (_, _, _, _, mesh, triangles, submeshes) = cache.get_or_insert_with(|| {
-        (
-            spec.clone(),
-            variant,
-            action,
-            phase_bits,
-            PreviewMesh::default(),
-            0,
-            0,
-        )
-    });
-    (mesh, *triangles, *submeshes)
 }
 
 /// Copies a chosen `.glb` into `assets/models/` and returns its relative path.
@@ -220,6 +106,139 @@ fn import_dialog(project: &mut EditorProject, records: &mut RecordsState) -> Opt
     Some(format!("Imported {relative}"))
 }
 
+/// Draws a menu button that creates a new `models.ron` record from any of the
+/// ten baked-in humanoid templates or procedural model presets.
+pub fn new_from_template_menu(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+) -> Option<String> {
+    let mut status = None;
+    ui.menu_button("New from Template...", |ui| {
+        ui.strong("Baked-in Humanoids");
+        for template in HumanoidTemplate::BAKED_IN {
+            if ui.button(template.label()).clicked() {
+                status = add_template_model(project, records, template);
+                ui.ctx().request_repaint();
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.strong("Procedural");
+        if ui
+            .button(HumanoidTemplate::ProceduralLoft.label())
+            .clicked()
+        {
+            status = add_template_model(project, records, HumanoidTemplate::ProceduralLoft);
+            ui.ctx().request_repaint();
+            ui.close();
+        }
+        for kind in ["Tree", "Shrub", "Boulder", "Building"] {
+            if ui.button(kind).clicked() {
+                status = add_procedural_kind_model(project, records, kind);
+                ui.ctx().request_repaint();
+                ui.close();
+            }
+        }
+    });
+    status
+}
+
+fn add_template_model(
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+    template: HumanoidTemplate,
+) -> Option<String> {
+    match model_templates::new_from_humanoid_template(template).and_then(|record| {
+        project
+            .add_record_value(Table::Models, record)
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(index) => {
+            records.select(Table::Models, index);
+            Some(format!("Added {} template model", template.label()))
+        }
+        Err(err) => Some(format!("Failed to add template model: {err}")),
+    }
+}
+
+fn add_procedural_kind_model(
+    project: &mut EditorProject,
+    records: &mut RecordsState,
+    kind: &str,
+) -> Option<String> {
+    match model_templates::new_from_procedural_kind(kind).and_then(|record| {
+        project
+            .add_record_value(Table::Models, record)
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(index) => {
+            records.select(Table::Models, index);
+            Some(format!("Added procedural {kind} model"))
+        }
+        Err(err) => Some(format!("Failed to add procedural model: {err}")),
+    }
+}
+
+/// Draws quick controls to switch an existing model's baked-in humanoid
+/// template or procedural model kind (clearing `.glb`/`.ahmt` overrides).
+fn model_source_controls(ui: &mut egui::Ui, record: &mut Value) -> Option<String> {
+    let mut status = None;
+    let active_template = model_templates::active_humanoid_template(record);
+    let current_template_label =
+        active_template.map_or("(choose template...)", HumanoidTemplate::label);
+    ui.horizontal(|ui| {
+        ui.label("Baked-in template");
+        egui::ComboBox::from_id_salt("model_baked_in_template")
+            .selected_text(current_template_label)
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for template in HumanoidTemplate::BAKED_IN {
+                    let selected = active_template == Some(template);
+                    if ui.selectable_label(selected, template.label()).clicked() && !selected {
+                        match model_templates::apply_humanoid_template(record, template) {
+                            Ok(()) => {
+                                status = Some(format!("Switched model to {}", template.label()));
+                            }
+                            Err(err) => status = Some(format!("Template switch failed: {err}")),
+                        }
+                    }
+                }
+                ui.separator();
+                let loft = HumanoidTemplate::ProceduralLoft;
+                let selected = active_template == Some(loft);
+                if ui.selectable_label(selected, loft.label()).clicked() && !selected {
+                    match model_templates::apply_humanoid_template(record, loft) {
+                        Ok(()) => status = Some(format!("Switched model to {}", loft.label())),
+                        Err(err) => status = Some(format!("Template switch failed: {err}")),
+                    }
+                }
+            });
+    });
+
+    let active_kind = model_templates::active_procedural_kind(record);
+    let current_kind_label = active_kind.unwrap_or("(external file / none)");
+    ui.horizontal(|ui| {
+        ui.label("Procedural model");
+        egui::ComboBox::from_id_salt("model_procedural_kind")
+            .selected_text(current_kind_label)
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for kind in ProceduralModelSpec::KIND_NAMES {
+                    let selected = active_kind == Some(kind);
+                    if ui.selectable_label(selected, kind).clicked() && !selected {
+                        match model_templates::apply_procedural_kind(record, kind) {
+                            Ok(()) => status = Some(format!("Switched procedural model to {kind}")),
+                            Err(err) => status = Some(format!("Procedural switch failed: {err}")),
+                        }
+                    }
+                }
+            });
+    });
+
+    status
+}
+
 /// Draws the inspector column for the selected model.
 pub fn inspector(
     ui: &mut egui::Ui,
@@ -230,22 +249,45 @@ pub fn inspector(
     let selected = records.selected(Table::Models);
     let record = selected.and_then(|i| project.records(Table::Models).get(i).cloned());
     let (Some(index), Some(mut record)) = (selected, record) else {
-        ui.heading("GLTF Inspector");
-        let status = import_button(ui, "Import .glb...", project, records);
-        ui.weak("Select a model to inspect its .glb or procedural specification.");
+        ui.heading("Model Inspector");
+        let mut status = None;
+        ui.horizontal(|ui| {
+            status = new_from_template_menu(ui, project, records).or_else(|| status.take());
+            status =
+                import_button(ui, "Import .glb...", project, records).or_else(|| status.take());
+        });
+        ui.weak("Select a model, create one from a baked-in template, or import a .glb.");
         return status;
     };
 
+    let before = record.clone();
+    let mut top_status = None;
+    ui.heading("Model Inspector");
+    ui.horizontal(|ui| {
+        top_status = new_from_template_menu(ui, project, records).or_else(|| top_status.take());
+        top_status =
+            import_button(ui, "Import .glb...", project, records).or_else(|| top_status.take());
+    });
+    top_status = model_source_controls(ui, &mut record).or(top_status);
+    if record != before {
+        update(project, index, record.clone(), None);
+        ui.ctx().request_repaint();
+    }
+    ui.separator();
+
     let path = record["glb_path"].as_str().unwrap_or_default().to_string();
+    let ahmt_path = record["ahmt_path"].as_str().unwrap_or_default().to_string();
     let has_procedural = record.get("procedural").is_some_and(|v| !v.is_null());
 
-    if path.trim().is_empty() && has_procedural {
-        return procedural_inspector(ui, project, records, state, index, record);
+    if path.trim().is_empty() && !ahmt_path.trim().is_empty() {
+        return ahmt_inspector(ui, project, state, &ahmt_path, &record).or(top_status);
     }
 
-    ui.heading("GLTF Inspector");
-    let status = import_button(ui, "Import .glb...", project, records);
-    let before = record.clone();
+    if path.trim().is_empty() && has_procedural {
+        return procedural_inspector(ui, project, state, index, record).or(top_status);
+    }
+
+    let before_glb = record.clone();
 
     if !path.trim().is_empty() && has_procedural {
         ui.colored_label(
@@ -260,19 +302,19 @@ pub fn inspector(
     if path.trim().is_empty() {
         ui.colored_label(
             ui.visuals().error_fg_color,
-            "model must specify either a non-empty glb_path or procedural spec",
+            "Select a baked-in template, procedural model, or import a .glb.",
         );
-        return status;
+        return top_status;
     }
 
-    match state.info(project.root(), &path) {
+    match state.cache.glb_info(project.root(), &path) {
         Ok(info) => {
             let info = info.clone();
             egui::ScrollArea::vertical()
                 .id_salt("model_inspector")
                 .auto_shrink([true, false])
                 .show(ui, |ui| {
-                    preview(ui, &mut state.camera, &info.mesh, &record);
+                    render_model_viewport(ui, &mut state.camera, &info.mesh, &record, 260.0, true);
                     if ui
                         .button("Map sockets and clips automatically")
                         .on_hover_text("Match bone and clip names")
@@ -315,11 +357,11 @@ pub fn inspector(
         }
     }
 
-    if record != before {
+    if record != before_glb {
         update(project, index, record, None);
         ui.ctx().request_repaint();
     }
-    status
+    top_status
 }
 
 fn import_button(
@@ -337,16 +379,33 @@ fn import_button(
     }
 }
 
+fn ahmt_inspector(
+    ui: &mut egui::Ui,
+    project: &mut EditorProject,
+    state: &mut ModelsState,
+    ahmt_path: &str,
+    record: &Value,
+) -> Option<String> {
+    ui.strong("AHMT Template");
+    match state.cache.ahmt_preview(project.root(), ahmt_path) {
+        Ok((mesh, tris, bones)) => {
+            render_model_viewport(ui, &mut state.camera, mesh, record, 260.0, true);
+            ui.label(format!("{tris} triangles, {bones} bones"));
+        }
+        Err(err) => {
+            ui.colored_label(ui.visuals().error_fg_color, err.as_str());
+        }
+    }
+    None
+}
+
 fn procedural_inspector(
     ui: &mut egui::Ui,
     project: &mut EditorProject,
-    records: &mut RecordsState,
     state: &mut ModelsState,
     index: usize,
     mut record: Value,
 ) -> Option<String> {
-    ui.heading("Procedural Inspector");
-    let status = import_button(ui, "Override with .glb...", project, records);
     let spec: ProceduralModelSpec = match serde_json::from_value(record["procedural"].clone()) {
         Ok(spec) => spec,
         Err(err) => {
@@ -354,7 +413,7 @@ fn procedural_inspector(
                 ui.visuals().error_fg_color,
                 format!("Invalid procedural specification: {err}"),
             );
-            return status;
+            return None;
         }
     };
 
@@ -366,14 +425,14 @@ fn procedural_inspector(
             if let Err(reason) = spec.validate() {
                 ui.colored_label(ui.visuals().error_fg_color, reason);
             } else {
-                let (mesh, triangles, submeshes) = procedural_preview(
-                    &mut state.proc_preview,
+                let (mesh, triangles, submeshes) = state.cache.procedural_preview(
+                    project.root(),
                     state.preview_variant,
                     state.preview_action,
                     state.preview_phase,
                     &spec,
                 );
-                preview(ui, &mut state.camera, mesh, &record);
+                render_model_viewport(ui, &mut state.camera, mesh, &record, 260.0, true);
                 if spec.variant_count() > 1 {
                     let max_var = spec.variant_count().saturating_sub(1);
                     let mut variant = state.preview_variant.min(max_var);
@@ -435,7 +494,7 @@ fn procedural_inspector(
         update(project, index, record, None);
         ui.ctx().request_repaint();
     }
-    status
+    None
 }
 
 /// One drop-down per socket or action, filled from the file's names.
@@ -463,42 +522,4 @@ fn mapping(ui: &mut egui::Ui, record: &mut Value, field: &str, slots: &[&str], n
                 });
             }
         });
-}
-
-/// The mesh with the record's normalization beside a 1.8 m reference.
-fn preview(ui: &mut egui::Ui, camera: &mut OrbitCamera, mesh: &PreviewMesh, record: &Value) {
-    let number = |v: &Value, or: f32| v.as_f64().map_or(or, |v| v as f32);
-    let uniform = number(&record["scale"], 1.0);
-    let scale: [f32; 3] = std::array::from_fn(|i| uniform * number(&record["axis_scale"][i], 1.0));
-    let yaw = number(&record["yaw_offset_deg"], 0.0).to_radians();
-    let mut shown = PreviewMesh::default();
-    shown.append(
-        mesh,
-        [0.0, number(&record["y_offset"], 0.0), 0.0],
-        yaw,
-        scale,
-    );
-    let (low, high) = shown.bounds();
-    let reference = PreviewMesh::block([0.25, REFERENCE_HEIGHT_M / 2.0, 0.15], [0.5, 0.55, 0.65]);
-    let beside = (high[0] + 0.8).max(1.0);
-    shown.append(&reference, [beside, 0.0, 0.0], 0.0, [1.0; 3]);
-
-    let width = ui.available_width().max(200.0);
-    let (rect, _) = viewport::allocate(ui, camera, egui::vec2(width, 260.0));
-    let marks = [
-        Mark::Line(viewport::circle([0.0; 3], 1.0), Color32::DARK_GRAY),
-        Mark::Line(vec![[0.0; 3], [0.0, 0.0, 1.5]], Color32::LIGHT_BLUE),
-        Mark::Point(
-            [beside, REFERENCE_HEIGHT_M, 0.0],
-            Color32::GRAY,
-            "1.8 m".into(),
-        ),
-    ];
-    viewport::paint(ui, rect, camera, &[(&shown, 255)], &marks);
-    ui.label(format!(
-        "Size {:.2} x {:.2} x {:.2} m (blue line is +Z forward)",
-        high[0] - low[0],
-        high[1] - low[1],
-        high[2] - low[2]
-    ));
 }

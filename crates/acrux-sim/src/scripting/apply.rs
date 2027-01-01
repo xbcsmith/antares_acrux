@@ -511,9 +511,7 @@ impl Simulation {
                 events.extend(self.modify_companion_approval(companion_id, *delta));
                 Ok(())
             }
-            DialogueAction::Script { .. }
-            | DialogueAction::OpenSkillTraining(_)
-            | DialogueAction::TriggerEvent(_) => Ok(()),
+            DialogueAction::Script { .. } | DialogueAction::TriggerEvent(_) => Ok(()),
             DialogueAction::RecruitToParty(id) => self.recruit(id, events),
             DialogueAction::RecruitToInn {
                 character_id,
@@ -522,7 +520,9 @@ impl Simulation {
             DialogueAction::OpenInn(npc) => request(events, npc, ServiceKind::Inn),
             DialogueAction::OpenMerchant(npc) => request(events, npc, ServiceKind::Merchant),
             DialogueAction::OpenTemple(npc) => request(events, npc, ServiceKind::Temple),
-            DialogueAction::OpenTraining(npc) => request(events, npc, ServiceKind::Training),
+            DialogueAction::OpenTraining(npc) | DialogueAction::OpenSkillTraining(npc) => {
+                request(events, npc, ServiceKind::Training)
+            }
             DialogueAction::GrantExperience(amount) => self.give_experience(*amount, events),
             DialogueAction::LearnSpell(spell) => self.teach_spell(spell, true, events),
         }

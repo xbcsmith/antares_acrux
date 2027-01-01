@@ -9,9 +9,7 @@ use super::{
 use crate::simulation::Simulation;
 use acrux_domain::character::CharacterSheet;
 use acrux_domain::inventory::{EquipSlot, Inventory};
-use acrux_domain::items::{
-    Alignment, ConsumableOutcome, ConsumableTarget, Wearer, equip, unequip, use_item,
-};
+use acrux_domain::items::{ConsumableOutcome, ConsumableTarget, Wearer, equip, unequip, use_item};
 use acrux_domain::proficiency::effective_proficiencies;
 use acrux_domain::rules::RulesContent;
 use acrux_domain::transactions::{drop_item, transfer_item};
@@ -63,7 +61,7 @@ impl Simulation {
         let (proficiencies, forbidden_tags) = wearer_sets(&rules, sheet)?;
         let wearer = Wearer {
             proficiencies: &proficiencies,
-            alignment: Alignment::Neutral,
+            alignment: sheet.alignment,
             forbidden_tags: &forbidden_tags,
         };
         equip(
