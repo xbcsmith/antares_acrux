@@ -67,7 +67,34 @@ fn test_write_test_campaign_audio_writes_small_audible_clips() {
         panic!("failed to create temp dir");
     };
     let paths = generate(&tmp);
-    assert_eq!(paths.len(), 14);
+    assert_eq!(paths.len(), 32);
+    for expected in [
+        "arrow_hit.wav",
+        "arrow_hit_metal.wav",
+        "arrow_miss.wav",
+        "chest_open.wav",
+        "combat_heal.wav",
+        "combat_hit.wav",
+        "combat_miss.wav",
+        "combat_theme.wav",
+        "defeat_music.wav",
+        "defeat_sound.wav",
+        "door_open.wav",
+        "exploration_theme.wav",
+        "secret_passage.wav",
+        "shield_block.wav",
+        "spell_cast.wav",
+        "spell_fizzle.wav",
+        "spell_hit.wav",
+        "victory_fanfare.wav",
+    ] {
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.file_name().is_some_and(|n| n == expected)),
+            "missing generated clip {expected}"
+        );
+    }
     for path in &paths {
         let bytes = read(path);
         assert_valid_wav(&bytes, TEST_AUDIO_SAMPLE_RATE);

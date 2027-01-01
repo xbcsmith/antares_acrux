@@ -16,8 +16,8 @@ use acrux_domain::procedural::{BodyPlan, GearTemplate, HumanoidTemplate, Procedu
 use acrux_domain::types::ContentId;
 use acrux_terrain::ProcLod;
 use acrux_terrain::procgen::{
-    BodyCoverageMask, compute_hand_gear_transform, compute_head_gear_fit,
-    generate_gear_with_template,
+    BodyCoverageMask, compute_back_weapon_transform, compute_hand_gear_transform,
+    compute_head_gear_fit, generate_gear_with_template,
 };
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
@@ -259,7 +259,16 @@ pub fn sync_avatar_equipment_sockets(
                 }
                 continue;
             }
-            let Some(bone_name) = rig.sockets.bone_name(&socket) else {
+            let bone_name = rig.sockets.bone_name(&socket).or_else(|| {
+                if matches!(&socket, EquipmentSocket::Custom(key) if key == "back_weapon") {
+                    rig.sockets
+                        .bone_name(&EquipmentSocket::Back)
+                        .or(Some("back"))
+                } else {
+                    None
+                }
+            });
+            let Some(bone_name) = bone_name else {
                 continue;
             };
             let Some(bone_entity) = find_descendant(avatar_entity, &children_q, |e| {
@@ -325,8 +334,6 @@ fn compute_body_coverage_mask(
                 }
                 Some(GearTemplate::MageRobe) => {
                     mask.hide_torso = true;
-                    mask.hide_arms = true;
-                    mask.hide_legs = true;
                     mask.suppress_waist_relief = true;
                 }
                 Some(GearTemplate::LeatherTunic) | None => {
@@ -360,14 +367,29 @@ fn compute_body_coverage_mask(
 }
 
 /// Computes a measured, wearer-proportional socket transform so rigid `head` gear
-/// encloses the wearer's actual skull bounds cleanly and rigid `hand_r`/`hand_l`
-/// weapons and shields orient forward out of the grip rather than up into the arm.
+/// encloses the wearer's actual skull bounds cleanly, rigid `hand_r`/`hand_l`
+/// weapons and shields orient forward out of the grip rather than up into the arm,
+/// and out-of-combat `back_weapon` gear rests diagonally across the upper back.
 fn socket_fit_transform(
     socket: &EquipmentSocket,
     bound_skel: Option<&BoundActorSkeleton>,
     item_def: &ModelAssetDef,
     visuals: &mut ModelVisualParams<'_>,
 ) -> Transform {
+    if matches!(socket, EquipmentSocket::Custom(key) if key == "back_weapon") {
+        let template = match item_def.visual_source() {
+            Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(gear_spec))) => {
+                Some(gear_spec.template)
+            }
+            _ => None,
+        };
+        let (translation, rotation) = compute_back_weapon_transform(template);
+        return Transform {
+            translation,
+            rotation,
+            scale: Vec3::ONE,
+        };
+    }
     if matches!(*socket, EquipmentSocket::HandR | EquipmentSocket::HandL) {
         let template = match item_def.visual_source() {
             Some(ModelVisualSource::Procedural(ProceduralModelSpec::Gear(gear_spec))) => {

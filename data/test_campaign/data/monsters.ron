@@ -29,7 +29,7 @@
         loot: (gold: (20, 60), gems: (0, 2), experience: 250),
     ),
     (
-        id: "wayfarer_ambusher", name: "Wary Wayfarer", model_id: "npc_elder", level: 1,
+        id: "wayfarer_ambusher", name: "Wary Wayfarer", model_id: "npc_wayfarer", level: 1,
         max_hp: 20, armor_class: 13,
         stats: (might: 12, speed: 13, accuracy: 12),
         attacks: [

@@ -25,8 +25,8 @@ pub use boulder::generate_boulder;
 pub use builder::*;
 pub use building::generate_building;
 pub use gear::{
-    compute_hand_gear_transform, compute_head_gear_fit, generate_gear, generate_gear_with_template,
-    load_builtin_gear_template,
+    compute_back_weapon_transform, compute_hand_gear_transform, compute_head_gear_fit,
+    generate_gear, generate_gear_with_template, load_builtin_gear_template,
 };
 pub use humanoid_template::{
     BodyCoverageMask, HumanoidTemplateData, HumanoidTemplateError, TemplateBone, TemplateLodMesh,

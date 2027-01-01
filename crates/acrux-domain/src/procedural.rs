@@ -1656,6 +1656,7 @@ impl ProceduralModelSpec {
                 back: Some("back".to_string()),
                 chest: Some("chest".to_string()),
                 extra: std::collections::BTreeMap::from([
+                    ("back_weapon".to_string(), "back".to_string()),
                     ("shoulders".to_string(), "chest".to_string()),
                     ("hands".to_string(), "hand_r".to_string()),
                     ("waist".to_string(), "hips".to_string()),

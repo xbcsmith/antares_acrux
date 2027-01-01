@@ -2287,3 +2287,92 @@ flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
   `test_second_skin_gear_and_body_mask_cover_all_humanoid_templates` verifying
   all 4 second-skin templates and body masking across all 10 built-in humanoid
   templates.
+- **Restored Uniform Helmet Fit Scaling
+  (`crates/acrux-terrain/src/procgen/gear.rs`)**: Reverted the non-uniform
+  `1.10x`/`1.12x` per-axis helmet squash in `compute_head_gear_fit` back to
+  uniform scaling (`Vec3::splat(sx.max(sy).max(sz))` with `1.22x` width/depth
+  and `1.14x` capped cranium height) so `OpenHelm` and `ClosedHelm` preserve
+  their undistorted proportions and enclose skulls without clipping.
+- **Restored Non-Voxel Mage/Cleric Robe Fit with Wrist-Length Bell Sleeves
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/mage_robe.ahmt`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`)**: Replaced destructive
+  sleeve-face deletion and voxel remeshing on `mage_robe.ahmt` with smooth
+  non-destructive sleeve retraction along the arm axis (`|x|` from `0.360` to
+  `0.263`, torso untouched) and restored original `robe` bone weights
+  (`upper_arm_l/r`, no `forearm` pinch) while limiting `MageRobe` body masking
+  to `hide_torso` + `suppress_waist_relief`. Full-length bell sleeves now cover
+  both arms down to the wrists while leaving both hands uncovered.
+- **Proportionate Plate Pauldrons Across Regular and Stout Builds
+  (`scripts/bake_gear_template.py`,
+  `crates/acrux-terrain/assets/gear_templates/plate_pauldrons.ahmt`,
+  `crates/acrux-terrain/src/procgen/humanoid_template.rs`)**: Reduced the
+  `"shoulders"` slot target width from `sh.x * 3.15` to `sh.x * 2.50` and
+  re-baked `plate_pauldrons.ahmt` (`47.8 KB`, `1,200`/`480` tris) using
+  `--sharp-tailored` (`--scale-adjust 1.06`, `--body-clearance 0.0085`, thin
+  watertight shell, exact surface bone weights) so pauldrons fit `MaleRegular`
+  (Sir Roland) and `FemaleRegular` cleanly without oversized shoulder pads.
+  Added joint-local girth scaling (`s_arm` clamped to `0.88..=1.38`) for
+  non-torso/arm bones in `retarget_and_clear_gear_positions` so `MaleStout`
+  (Brannoc) scales pauldron cups proportionally around broad dwarf deltoids.
+- **Compact Stout Helmet Fit Without Distorting Regular Skulls
+  (`crates/acrux-terrain/src/procgen/actor.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`)**: Tightened
+  `compute_head_local_bounds` to filter cranium vertices at `head_w >= 0.65`
+  (falling back to `>= 0.45`) and exclude the lower 25% neck/trapezius
+  transition from X/Z measurement so thick stout necks no longer inflate skull
+  bounds. Updated `compute_head_gear_fit` to keep 100% uniform scaling on
+  standard skulls (`skull_ext.x <= skull_ext.z * 0.94`, preserving `MaleRegular`
+  and `FemaleRegular` helmet geometry) while restraining Y/Z height on broad
+  round stout skulls (`skull_ext.x > skull_ext.z * 0.94`) so `MaleStout` and
+  `FemaleStout` helmets stay compact (`< 0.43 m` tall) with zero bobblehead
+  inflation or skull clipping.
+- **Out-of-Combat Back-Sheathed Weapons and Combat-Drawn Stance
+  (`crates/acrux-domain/src/party.rs`, `crates/acrux-domain/src/procedural.rs`,
+  `crates/acrux-terrain/src/procgen/gear.rs`,
+  `crates/acrux-terrain/src/procgen/mod.rs`,
+  `crates/acrux-client/src/gltf_avatar/systems.rs`,
+  `crates/acrux-client/src/party.rs`,
+  `crates/acrux-client/src/party/visuals.rs`,
+  `crates/acrux-client/src/screens/portrait_studio.rs`)**: Added
+  `Character::visible_equipment_with_stance` and the `"back_weapon"` socket
+  (mapped onto the canonical `"back"` skeleton bone so cloaks on `"back"` and
+  sheathed weapons coexist). Added `compute_back_weapon_transform` to mount
+  swords, greatswords, daggers, polearms, staves, and recurved bows diagonally
+  behind the upper back clear of cloaks and torsos. Wired
+  `weapons_drawn = session.0.combat_active()` into `sync_equipment_models` (for
+  both party avatars and armed area actors), `spawn_avatar`, and
+  `sync_portrait_studio` so weapons sit on actors' backs out of combat and draw
+  into `"hand_r"` during combat. Added regression tests covering stout helmet
+  compactness, back-weapon placement, and stance-dependent equipment sockets.
+- **Expanded Test Campaign Audio Fixtures (`crates/acrux-sdk/src/wav_builder.rs`,
+  `data/test_campaign/data/audio.ron`, `data/test_campaign/assets/audio/*.wav`,
+  `crates/acrux-sdk/tests/wav_builder_tests.rs`,
+  `crates/acrux-sdk/tests/campaign_validation_tests.rs`)**: Added 18
+  synthesized PCM16 mono `.wav` clips to `TEST_CLIPS` and `data/audio.ron`
+  (32 clips total): `exploration_theme`, `combat_theme`, `defeat_music`,
+  `victory_fanfare`, `defeat_sound`, `combat_hit`, `combat_miss`, `combat_heal`,
+  `shield_block`, `arrow_hit`, `arrow_hit_metal`, `arrow_miss`, `spell_cast`,
+  `spell_hit`, `spell_fizzle`, `door_open`, `chest_open`, and
+  `secret_passage`. Added deterministic synthesis recipes (`Metallic`, `Whoosh`,
+  `Impact`, `Creak`, `SecretPassage`, `HealChime`, `SpellCast`, `SpellHit`,
+  `SpellFizzle`, `BattleMelody`, `Dirge`, `DefeatSting`, `Fanfare`) and
+  regenerated `data/test_campaign/assets/audio/`.
+- **Test Campaign NPC Diversity and Tailored Outfits
+  (`data/test_campaign/data/models.ron`, `data/test_campaign/data/npcs.ron`,
+  `data/test_campaign/data/monsters.ron`,
+  `data/test_campaign/data/areas/outdoor_meadow.ron`,
+  `data/test_campaign/data/areas/dungeon_crypt.ron`,
+  `crates/acrux-sdk/tests/campaign_validation_tests.rs`)**: Replaced the shared
+  `TorsoGarment` cylindrical skirt attachment on `npc_elder` and
+  `npc_crypt_keeper` with `attachments: []` and added 5 distinct NPC actor
+  models (`npc_smith`, `npc_innkeeper`, `npc_priest`, `npc_trainer`,
+  `npc_wayfarer`) spanning varied humanoid templates (`FemaleShort`,
+  `MaleBrute`, `FemaleStout`, `MaleThin`, `FemaleRegular`, `MaleShort`,
+  `MaleRegular`), builds, heights, and skin tones. Added 17 tailored `.ahmt`
+  gear models (`elder_tunic`, `elder_pants`, `elder_cloak`, `smith_tunic`,
+  `smith_pauldrons`, `innkeeper_tunic`, `innkeeper_pants`, `priest_vestments`,
+  `priest_cloak`, `priest_circlet`, `trainer_tunic`, `trainer_pants`,
+  `wayfarer_tunic`, `wayfarer_cloak`, `crypt_hood`, `crypt_robe`, `crypt_cloak`)
+  and assigned distinct models and layered `equipment` outfits to every NPC in
+  `outdoor_meadow` and `dungeon_crypt` (87 total models in `models.ron`).

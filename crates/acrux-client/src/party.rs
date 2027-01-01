@@ -118,7 +118,7 @@ pub(crate) fn spawn_avatar(
     visuals: &mut ModelVisualParams<'_>,
 ) {
     let equipped: BTreeMap<EquipmentSocket, ContentId> = member
-        .visible_equipment(items)
+        .visible_equipment_with_stance(items, false)
         .into_iter()
         .map(|(k, v)| (EquipmentSocket::from_key(&k), v))
         .collect();

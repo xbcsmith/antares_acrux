@@ -2,6 +2,7 @@
     (
         id: "smith_oren",
         name: "Oren the Smith",
+        model_id: Some("npc_smith"),
         features: (is_merchant: true),
         stock_template: Some("smith_stock"),
         economy: (buy_rate: 0.8, sell_rate: 1.2),
@@ -10,6 +11,7 @@
     (
         id: "innkeeper_mara",
         name: "Mara",
+        model_id: Some("npc_innkeeper"),
         features: (is_innkeeper: true),
         service_catalog: (services: [
             (service_id: "room", cost: 10, effect: Rest, description: "A warm bed"),
@@ -19,6 +21,7 @@
     (
         id: "priest_halden",
         name: "Brother Halden",
+        model_id: Some("npc_priest"),
         features: (is_priest: true),
         service_catalog: (services: [
             (service_id: "heal", cost: 20, effect: RestoreHp, description: "Heal wounds"),
@@ -31,6 +34,7 @@
     (
         id: "master_ilse",
         name: "Master Ilse",
+        model_id: Some("npc_trainer"),
         features: (is_trainer: true),
         training_fee_base: 100,
         dialogue_id: Some("master_ilse_dialogue"),
@@ -52,7 +56,7 @@
     (
         id: "wayfarer",
         name: "Wary Wayfarer",
-        model_id: Some("npc_elder"),
+        model_id: Some("npc_wayfarer"),
         dialogue_id: Some("wayfarer_challenge"),
         combat_switch: Some((
             trigger_flag: "wayfarer_combat_triggered",

@@ -1767,6 +1767,7 @@ fn retarget_and_clear_gear_positions(
     let mut positions = Vec::with_capacity(lod_mesh.vertices.len());
     for tv in &lod_mesh.vertices {
         let mut delta = Vec3::ZERO;
+        let mut other_pivot = Vec3::ZERO;
         let mut side = 0.0_f32;
         let mut w_torso = 0.0_f32;
         let mut w_leg_l = 0.0_f32;
@@ -1785,7 +1786,10 @@ fn retarget_and_clear_gear_positions(
                     Some(BodyRegion::Torso) => w_torso += w,
                     Some(BodyRegion::LegL) => w_leg_l += w,
                     Some(BodyRegion::LegR) => w_leg_r += w,
-                    None => w_other += w,
+                    None => {
+                        w_other += w;
+                        other_pivot += gear_bind[gi].0 * w;
+                    }
                 }
                 if w > 0.05 && distal_arm_mask[gi] {
                     has_distal_arms = true;
@@ -1819,8 +1823,14 @@ fn retarget_and_clear_gear_positions(
                 z_acc += rz * w_leg_r;
             }
             if w_other > 0.0 {
-                x_acc += (tv.position.x + delta.x) * w_other;
-                z_acc += (tv.position.z + delta.z) * w_other;
+                let piv = other_pivot / w_other;
+                let rb = sample_slice_box(&m_torso.0, tv.position.y);
+                let wb = sample_slice_box(&m_torso.1, tv.position.y);
+                let s_arm = (((wb.hx / rb.hx) + (wb.hz / rb.hz)) * 0.5).clamp(0.88, 1.38);
+                let ox = piv.x + delta.x + (tv.position.x - piv.x) * s_arm;
+                let oz = piv.z + delta.z + (tv.position.z - piv.z) * s_arm;
+                x_acc += ox * w_other;
+                z_acc += oz * w_other;
             }
             (x_acc / w_tot, z_acc / w_tot)
         } else {

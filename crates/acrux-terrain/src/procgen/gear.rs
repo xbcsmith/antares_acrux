@@ -16,7 +16,7 @@ use acrux_domain::procedural::{
 };
 use bevy_math::{Quat, Vec3};
 use std::collections::BTreeMap;
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::OnceLock;
 
 const STRAIGHT_SWORD_BYTES: &[u8] =
@@ -371,14 +371,22 @@ pub fn compute_head_gear_fit(
             (t, s)
         }
         _ => {
-            // OpenHelm, ClosedHelm, or custom rigid helmet: fit each axis independently to
-            // the measured skull bounds so broad stout skulls do not blow up depth/height.
-            let effective_h = skull_ext.y.min(skull_ext.x.max(skull_ext.z) * 1.18);
-            let s = Vec3::new(
-                (skull_ext.x * 1.10) / gear_ext.x,
-                (effective_h * 1.12) / gear_ext.y,
-                (skull_ext.z * 1.12) / gear_ext.z,
-            );
+            // OpenHelm, ClosedHelm, or custom rigid helmet: preserve uniform proportions on
+            // standard skulls while restraining Y/Z on broad round stout skulls (x/z > 0.94)
+            // so dwarves do not get an oversized bobblehead helm.
+            let effective_h = skull_ext.y.min(skull_ext.x.max(skull_ext.z) * 1.22);
+            let s = if skull_ext.x > skull_ext.z * 0.94 {
+                let sx = (skull_ext.x * 1.14) / gear_ext.x;
+                let sy = (effective_h * 1.16) / gear_ext.y;
+                let sz = (skull_ext.z * 1.16) / gear_ext.z;
+                let yz = sy.max(sz);
+                Vec3::new(sx, yz, yz)
+            } else {
+                let sx = (skull_ext.x * 1.22) / gear_ext.x;
+                let sy = (effective_h * 1.14) / gear_ext.y;
+                let sz = (skull_ext.z * 1.22) / gear_ext.z;
+                Vec3::splat(sx.max(sy).max(sz))
+            };
             let target_top_y = skull_max.y + effective_h * 0.10;
             let t = Vec3::new(
                 skull_center.x - gear_center.x * s.x,
@@ -386,6 +394,59 @@ pub fn compute_head_gear_fit(
                 skull_center.z - gear_center.z * s.z,
             );
             (t, s)
+        }
+    }
+}
+
+/// Computes `(translation, rotation)` in `"back"` bone-local space to mount a
+/// sheathed weapon diagonally across an actor's upper back when out of combat.
+///
+/// The canonical `"back"` bone sits on the upper back surface with identity
+/// orientation (`+X` left, `+Y` up, `-Z` behind the actor). Bladed weapons are
+/// angled diagonally with the hilt above the right shoulder (`-X, +Y`) and the
+/// blade trailing down-left (`+X, -Y`); polearms and bows center diagonally on
+/// the back clear of cloaks and the ground.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_domain::procedural::GearTemplate;
+/// use acrux_terrain::procgen::compute_back_weapon_transform;
+/// use bevy_math::Vec3;
+///
+/// let (t, rot) = compute_back_weapon_transform(Some(GearTemplate::StraightSword));
+/// let blade_dir = rot * Vec3::Y;
+/// assert!(t.z < 0.0, "sheathed weapon must sit behind the back (-Z), got {t}");
+/// assert!(blade_dir.y < -0.5, "sword blade should angle downward on the back, got {blade_dir}");
+/// ```
+#[must_use]
+pub fn compute_back_weapon_transform(template: Option<GearTemplate>) -> (Vec3, Quat) {
+    match template {
+        Some(GearTemplate::ShortBow) => {
+            // Bow limbs span +/-Y with curve in +/-X, so a pure Z diagonal tilt lays it flat
+            // across the upper back behind any cloak without poking into the torso.
+            let rot = Quat::from_rotation_x(-0.04) * Quat::from_rotation_z(0.52);
+            (Vec3::new(0.0, -0.10, -0.068), rot.normalize())
+        }
+        Some(GearTemplate::Halberd | GearTemplate::Staff) => {
+            // Keep axe/staff head high above the right shoulder and butt clear of the ground.
+            let rot = Quat::from_rotation_x(-0.05) * Quat::from_rotation_z(0.42);
+            (Vec3::new(-0.02, -0.22, -0.058), rot.normalize())
+        }
+        Some(GearTemplate::GreatSword) => {
+            // Diagonal across the back with long hilt above the right shoulder.
+            let rot = Quat::from_rotation_x(-0.05) * Quat::from_rotation_z(PI + 0.48);
+            (Vec3::new(-0.12, 0.03, -0.044), rot.normalize())
+        }
+        Some(GearTemplate::Dagger) => {
+            // Compact diagonal carry across the mid-back.
+            let rot = Quat::from_rotation_x(-0.05) * Quat::from_rotation_z(PI + 0.72);
+            (Vec3::new(-0.08, -0.12, -0.045), rot.normalize())
+        }
+        _ => {
+            // StraightSword and custom weapons: hilt above right shoulder, blade down-left.
+            let rot = Quat::from_rotation_x(-0.06) * Quat::from_rotation_z(PI + 0.56);
+            (Vec3::new(-0.11, 0.02, -0.052), rot.normalize())
         }
     }
 }
@@ -545,6 +606,24 @@ mod tests {
                         fit_max.y > skull_max.y,
                         "{gear_tmpl:?} on {body_tmpl:?} must clear skull crown Y"
                     );
+                }
+                if gear_tmpl == GearTemplate::OpenHelm {
+                    if body_tmpl == HumanoidTemplate::MaleRegular {
+                        assert!(
+                            (s.x - s.y).abs() < 1e-5 && (s.y - s.z).abs() < 1e-5,
+                            "MaleRegular OpenHelm must stay strictly uniform, got {s:?}"
+                        );
+                    }
+                    if matches!(
+                        body_tmpl,
+                        HumanoidTemplate::MaleStout | HumanoidTemplate::FemaleStout
+                    ) {
+                        let helm_h = fit_max.y - fit_min.y;
+                        assert!(
+                            helm_h < 0.43,
+                            "{body_tmpl:?} OpenHelm height ({helm_h:.3}m) must stay compact (< 0.43m)"
+                        );
+                    }
                 }
             }
         }
@@ -860,6 +939,37 @@ mod tests {
                 assert!(
                     !mesh.is_empty() && mesh.submeshes.iter().all(ProcSubMesh::is_skinned),
                     "{gear_tmpl:?} on {body_tmpl:?} must produce non-empty skinned submeshes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_compute_back_weapon_transform_places_weapons_behind_back() {
+        let cases = [
+            (Some(GearTemplate::StraightSword), true),
+            (Some(GearTemplate::GreatSword), true),
+            (Some(GearTemplate::Dagger), true),
+            (Some(GearTemplate::Halberd), false),
+            (Some(GearTemplate::Staff), false),
+            (Some(GearTemplate::ShortBow), false),
+        ];
+        for (template, blade_points_down) in cases {
+            let (t, rot) = compute_back_weapon_transform(template);
+            assert!(
+                t.z < -0.03,
+                "{template:?} must sit behind back (-Z), got {t:?}"
+            );
+            let dir = rot * Vec3::Y;
+            if blade_points_down {
+                assert!(
+                    dir.y < -0.5,
+                    "{template:?} blade should angle down-left on back, got {dir:?}"
+                );
+            } else {
+                assert!(
+                    dir.y > 0.5,
+                    "{template:?} head should point up-right on back, got {dir:?}"
                 );
             }
         }

@@ -472,20 +472,41 @@ impl Character {
         }
     }
 
-    /// Models to show on this member, keyed by socket name.
+    /// Models to show on this member, keyed by socket name, with weapons drawn in hand.
     ///
-    /// With a sheet, worn items decide the hands, head, and chest. Authored
-    /// models that no item provides are cosmetic and always stay.
+    /// With a sheet, worn items decide the hands, head, waist, and armor sockets.
+    /// Authored models that no item provides are cosmetic and always stay.
     #[must_use]
     pub fn visible_equipment(&self, items: &ItemDatabase) -> BTreeMap<String, ContentId> {
+        self.visible_equipment_with_stance(items, true)
+    }
+
+    /// Models to show on this member, keyed by socket name, placing the equipped
+    /// weapon in `"hand_r"` when `weapons_drawn` is `true` (combat) or sheathed on
+    /// `"back_weapon"` when `weapons_drawn` is `false` (out of combat).
+    #[must_use]
+    pub fn visible_equipment_with_stance(
+        &self,
+        items: &ItemDatabase,
+        weapons_drawn: bool,
+    ) -> BTreeMap<String, ContentId> {
         let mut shown = self.equipment.clone();
         let Some(sheet) = &self.sheet else {
+            if !weapons_drawn && let Some(weapon_model) = shown.remove("hand_r") {
+                shown.insert("back_weapon".to_string(), weapon_model);
+            }
             return shown;
         };
         shown.retain(|_, model| !items.iter().any(|i| i.model_id.as_ref() == Some(model)));
         for (slot, worn) in sheet.equipment.iter() {
             let socket = match slot {
-                EquipSlot::Weapon => "hand_r",
+                EquipSlot::Weapon => {
+                    if weapons_drawn {
+                        "hand_r"
+                    } else {
+                        "back_weapon"
+                    }
+                }
                 EquipSlot::Shield => "hand_l",
                 EquipSlot::Helmet => "head",
                 EquipSlot::Shoulders => "shoulders",
@@ -1038,11 +1059,27 @@ mod tests {
             let models = member.visible_equipment(&rules.items);
             models.get("hand_r").map(ToString::to_string)
         };
-        // The authored sword starts out worn, not merely drawn.
+        // The authored sword starts out worn, drawn in combat and sheathed on back out of combat.
         assert_eq!(shown(roland).as_deref(), Some("iron_longsword"));
+        let sheathed = roland.visible_equipment_with_stance(&rules.items, false);
+        assert_eq!(sheathed.get("hand_r"), None);
+        assert_eq!(
+            sheathed.get("back_weapon").map(ContentId::as_str),
+            Some("iron_longsword")
+        );
+        assert_eq!(
+            sheathed.get("back").map(ContentId::as_str),
+            Some("knight_cloak")
+        );
         let sheet = roland.sheet.as_mut().ok_or("sheet")?;
         assert!(sheet.equipment.take(EquipSlot::Weapon).is_some());
         assert_eq!(shown(roland), None);
+        assert_eq!(
+            roland
+                .visible_equipment_with_stance(&rules.items, false)
+                .get("back_weapon"),
+            None
+        );
 
         // Equipping gloves and belt exposes the "hands" and "waist" visual sockets.
         let sheet = roland.sheet.as_mut().ok_or("sheet")?;

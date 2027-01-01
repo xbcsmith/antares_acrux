@@ -108,9 +108,7 @@ DEFAULT_SLOTS = {
             "spine",
             "chest",
             "upper_arm_l",
-            "forearm_l",
             "upper_arm_r",
-            "forearm_r",
             "thigh_l",
             "thigh_r",
             "shin_l",
@@ -367,9 +365,9 @@ def slot_target_from_landmarks(slot, landmarks):
         ay = h_pos.y
     elif slot == "shoulders":
         sh = landmarks["upper_arm_l"]
-        tx = max(sh.x * 3.15, 0.31)
+        tx = max(sh.x * 2.50, 0.27)
         ay = sh.y
-        az = sh.z + 0.012
+        az = sh.z + 0.010
     elif slot == "chest":
         az = 0.5 * (landmarks["hips"].z + landmarks["neck"].z)
         tz = max(landmarks["neck"].z - landmarks["hips"].z - 0.04, 0.22)
@@ -1014,65 +1012,47 @@ def conform_leg_slices(gear_obj, landmarks, ref_body_obj, is_boots=False, margin
 
 
 def trim_sleeves_at_wrist(gear_obj, landmarks):
-    """Deletes sleeve geometry extending past the wrist joint so hands stay uncovered."""
-    bm = bmesh.new()
-    bm.from_mesh(gear_obj.data)
-    bm.faces.ensure_lookup_table()
-    to_del = []
-    # Keep torso/skirt inside |x| < 0.148 untouched; trim all outer sleeve geometry cleanly
-    # along the forearm wrist plane (including hanging bell cuffs) with no Z-cutoff notch.
-    skirt_half_x = 0.148
-    for side, sign in (("l", 1.0), ("r", -1.0)):
-        el = landmarks[f"forearm_{side}"]
-        wr = landmarks[f"hand_{side}"]
-        axis = (wr - el)
-        arm_len = max(axis.length, 1e-4)
-        u = axis / arm_len
-        # Stop sleeve cuff 2.0 cm proximal to wrist joint along forearm axis so forearm stays
-        # covered while hands remain completely uncovered.
-        max_proj = arm_len - 0.020
-        for f in bm.faces:
-            c = f.calc_center_median()
-            if c.x * sign < skirt_half_x or c.z < 0.22:
-                continue
-            proj = (c - el).dot(u)
-            if proj > max_proj:
-                to_del.append(f)
-    if to_del:
-        unique_del = list(set(to_del))
-        bmesh.ops.delete(bm, geom=unique_del, context="FACES")
-        loose = [v for v in bm.verts if not v.link_faces]
-        if loose:
-            bmesh.ops.delete(bm, geom=loose, context="VERTS")
-        # Drop any disconnected hanging sleeve-tip islands separated by the cut.
-        bm.verts.ensure_lookup_table()
-        vis = set()
-        islands = []
-        for v in bm.verts:
-            if v.index in vis:
-                continue
-            st = [v]
-            vis.add(v.index)
-            comp = []
-            while st:
-                cur = st.pop()
-                comp.append(cur)
-                for e in cur.link_edges:
-                    nb = e.other_vert(cur)
-                    if nb.index not in vis:
-                        vis.add(nb.index)
-                        st.append(nb)
-            islands.append(comp)
-        if len(islands) > 1:
-            islands.sort(key=len, reverse=True)
-            drop_verts = [v for comp in islands[1:] for v in comp]
-            if drop_verts:
-                bmesh.ops.delete(bm, geom=drop_verts, context="VERTS")
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        bm.to_mesh(gear_obj.data)
-        gear_obj.data.update()
-        print(f"  Trimmed {len(unique_del)} sleeve-tip faces proximal to wrist joints")
-    bm.free()
+    """Smoothly retracts overly long robe sleeves along the arm axis so full-length cuffs
+    stop cleanly at the wrists (leaving hands uncovered) without cutting or distorting the torso."""
+    verts = gear_obj.data.vertices
+    if not verts:
+        return
+    max_x = max(abs(v.co.x) for v in verts)
+    x_shoulder = max(abs(landmarks["upper_arm_l"].x), 0.125)
+    # Place sleeve cuff right at the wrist joint so full forearms stay covered while hands emerge cleanly.
+    x_wrist_target = abs(landmarks["hand_l"].x) - 0.032
+    if max_x <= x_wrist_target + 0.005:
+        return
+
+    sh_l = landmarks["upper_arm_l"]
+    wr_l = landmarks["hand_l"]
+    # Arm slope dz/dx in A-pose so retracting along X also lifts Z cleanly along the arm axis.
+    dx_arm = max(abs(wr_l.x - sh_l.x), 1e-4)
+    dz_per_dx = (wr_l.z - sh_l.z) / dx_arm
+
+    span_old = max(max_x - x_shoulder, 1e-4)
+    span_new = max(x_wrist_target - x_shoulder, 1e-4)
+    ratio = span_new / span_old
+
+    moved = 0
+    for v in verts:
+        ax = abs(v.co.x)
+        if ax <= x_shoulder or v.co.z < 0.25:
+            continue
+        sign = 1.0 if v.co.x >= 0.0 else -1.0
+        old_out = ax - x_shoulder
+        new_out = old_out * ratio
+        dx_retract = old_out - new_out
+        v.co.x = sign * (x_shoulder + new_out)
+        # Keep cuff aligned along the arm angle instead of drooping downward.
+        v.co.z -= dz_per_dx * dx_retract * 1.0
+        moved += 1
+
+    gear_obj.data.update()
+    print(
+        f"  Retracted robe sleeves smoothly from |x|={max_x:.3f} to {x_wrist_target:.3f} "
+        f"({moved} verts, torso untouched)"
+    )
 
 
 def conform_gloves_to_hands(gear_obj, landmarks, ref_body_obj):
@@ -1535,12 +1515,14 @@ def main():
         )
     if (
         args.voxel_fuse
-        and not args.sharp_tailored
         and not args.conform_torso
         and not args.conform_legs
         and not args.conform_waist
     ):
-        solidify_and_voxel_fuse(gear_src, thickness=0.0058, voxel_size=0.0033)
+        if args.sharp_tailored:
+            solidify_and_voxel_fuse(gear_src, thickness=0.0024, voxel_size=0.0020)
+        else:
+            solidify_and_voxel_fuse(gear_src, thickness=0.0058, voxel_size=0.0033)
 
     use_sym = not args.no_symmetry
     lod0_obj = humanoid_baker.duplicate_and_decimate(

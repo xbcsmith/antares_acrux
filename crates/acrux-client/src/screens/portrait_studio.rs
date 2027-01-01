@@ -203,7 +203,8 @@ pub(super) fn sync_portrait_studio(
         return;
     };
 
-    let visible_equipment = member.visible_equipment(&session.0.rules().items);
+    let visible_equipment =
+        member.visible_equipment_with_stance(&session.0.rules().items, session.0.combat_active());
     if mannequin_needs_rebuild(&studio, member_uid, &member.model_id, &visible_equipment) {
         if let Some(old) = studio.mannequin_entity.take() {
             commands.entity(old).try_despawn();

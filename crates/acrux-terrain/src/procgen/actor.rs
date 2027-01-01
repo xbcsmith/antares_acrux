@@ -227,6 +227,8 @@ fn compute_head_local_bounds(
         && let Some(&ibm) = inverse_bind_poses.get(head_idx)
     {
         let target_joint = head_idx as u16;
+        let mut strict_pts = Vec::new();
+        let mut fallback_pts = Vec::new();
         for sub in &mesh.submeshes {
             if !sub.is_skinned() {
                 continue;
@@ -245,8 +247,36 @@ fn compute_head_local_bounds(
                 }
                 if head_w >= 0.45 {
                     let local_p = ibm.transform_point3(Vec3::from_array(*pos));
-                    min = min.min(local_p);
-                    max = max.max(local_p);
+                    fallback_pts.push(local_p);
+                    if head_w >= 0.65 {
+                        strict_pts.push(local_p);
+                    }
+                }
+            }
+        }
+        let pts = if strict_pts.len() >= 8 {
+            &strict_pts
+        } else {
+            &fallback_pts
+        };
+        if !pts.is_empty() {
+            let mut min_y = f32::INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for &p in pts {
+                min_y = min_y.min(p.y);
+                max_y = max_y.max(p.y);
+            }
+            // Exclude lower neck/trapezius transition vertices when measuring cranium X/Z
+            // so thick stout bull-necks do not blow up helmet width.
+            let y_cut = min_y + (max_y - min_y) * 0.25;
+            min.y = min_y;
+            max.y = max_y;
+            for &p in pts {
+                if p.y >= y_cut {
+                    min.x = min.x.min(p.x);
+                    max.x = max.x.max(p.x);
+                    min.z = min.z.min(p.z);
+                    max.z = max.z.max(p.z);
                     found = true;
                 }
             }
