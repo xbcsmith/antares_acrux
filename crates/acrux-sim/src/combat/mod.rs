@@ -314,6 +314,7 @@ impl Simulation {
         world: &dyn MovementWorld,
         events: &mut Vec<GameEvent>,
     ) {
+        self.velocities.clear();
         self.advance_actors(dt, world, events);
         let mut out = Vec::new();
         self.check_reinforcements(&mut out);

@@ -810,13 +810,18 @@ fn sync_avatars(
             animation.request(AnimationAction::Interact, 0.1);
             continue;
         }
+        let standing = if session.0.combat_active() {
+            AnimationAction::CombatIdle
+        } else {
+            AnimationAction::Idle
+        };
         let gait = gait_animation(
             session.0.speed_of(avatar.uid),
             settings.0.controls.walk_speed_mps,
             settings.0.controls.run_speed_mps,
-            AnimationAction::Idle,
+            standing,
         );
-        let moving = gait.0 != AnimationAction::Idle;
+        let moving = gait.0 != standing;
         if let Some(mut timer) = timer {
             timer.0 -= time.delta_secs();
             if timer.0 > 0.0 && !moving {

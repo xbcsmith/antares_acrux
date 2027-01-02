@@ -2453,3 +2453,8 @@ fog-of-war across `acrux-domain`, `acrux-protocol`, `acrux-script`, `acrux-sim`,
     `PortraitStudioCamera` from capturing `Screen::Title` and blocking
     exploration controls. Also guarded `handle_minimap_click` against active
     dialogue and `Screen::Title`.
+  - Cleared party `velocities` and participating actor `speed_mps`/`route` when
+    combat starts, when reinforcements join, during `advance_combat`, and when
+    dialogue begins so standing characters do not keep running in place; updated
+    `sync_avatars` and `sync_actors` to stand in `AnimationAction::CombatIdle`
+    during combat and `AnimationAction::Idle` (or authored idle) out of combat.

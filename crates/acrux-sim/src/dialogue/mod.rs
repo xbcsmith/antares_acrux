@@ -363,6 +363,12 @@ impl Simulation {
                 return;
             }
         };
+        self.orders.clear();
+        self.steer = [0.0; 2];
+        self.velocities.clear();
+        for actor in &mut self.actors {
+            actor.speed_mps = 0.0;
+        }
         self.dialogue.session = Some(Session {
             tree_id: tree_id.clone(),
             node: tree.root,

@@ -726,3 +726,55 @@ fn test_falling_during_own_turn_advances_to_next_living_combatant() -> TestResul
     }
     Ok(())
 }
+
+#[test]
+fn test_combat_start_clears_party_and_monster_movement_speeds() -> TestResult {
+    let mut s = scene(&[WorldPos::from_xyz(12.0, 0.0, 0.0)])?;
+    let goblin = s.foes[0];
+    let lead = s.party[0];
+
+    // Run the party forward and give the monster a pre-combat speed.
+    s.sim.step_with_world(
+        GameCommand::SteerLead {
+            direction: [1.0, 0.0],
+            run: true,
+        },
+        &FLAT,
+    );
+    s.sim
+        .step_with_world(GameCommand::Advance { delta_secs: 0.25 }, &FLAT);
+    assert!(
+        s.sim.speed_of(lead) > 0.5,
+        "lead should have non-zero speed before combat"
+    );
+    if let Some(actor) = s.sim.actors.iter_mut().find(|a| a.uid == goblin) {
+        actor.speed_mps = 3.0;
+    }
+
+    s.run(
+        &FLAT,
+        CombatCommand::Start {
+            hostiles: vec![goblin],
+        },
+    );
+    assert!(s.sim.combat_active());
+
+    for uid in s.party.iter().copied().chain(std::iter::once(goblin)) {
+        assert_eq!(
+            s.sim.speed_of(uid),
+            0.0,
+            "combatant {uid:?} should have zero speed once combat begins"
+        );
+    }
+
+    s.sim
+        .step_with_world(GameCommand::Advance { delta_secs: 0.25 }, &FLAT);
+    for uid in s.party.iter().copied().chain(std::iter::once(goblin)) {
+        assert_eq!(
+            s.sim.speed_of(uid),
+            0.0,
+            "combatant {uid:?} should stay at zero speed while standing in combat"
+        );
+    }
+    Ok(())
+}

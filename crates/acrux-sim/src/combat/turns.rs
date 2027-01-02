@@ -63,6 +63,13 @@ impl Simulation {
         // Everyone stops where they are.
         self.orders.clear();
         self.steer = [0.0; 2];
+        self.velocities.clear();
+        for actor in &mut self.actors {
+            if foes.contains(&actor.uid) {
+                actor.speed_mps = 0.0;
+                actor.route = None;
+            }
+        }
         let mut entries = Vec::new();
         let mut participants = std::collections::BTreeMap::new();
         for (uid, is_party) in party

@@ -424,6 +424,8 @@ impl Simulation {
         };
         for actor in &mut self.actors {
             if self.combat.is_participant(actor.uid) {
+                actor.speed_mps = 0.0;
+                actor.route = None;
                 continue;
             }
             let (before, start) = (actor.awareness.alert, actor.position);
