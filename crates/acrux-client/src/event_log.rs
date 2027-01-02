@@ -155,6 +155,11 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
         }
         GameEvent::Companion(_) => return,
         GameEvent::Quest(notice) => quest_line(session, notice),
+        GameEvent::Journal(acrux_protocol::journal::JournalEvent::EntryRecorded { entry })
+            if entry.category == acrux_domain::journal::JournalCategory::Lore =>
+        {
+            format!("Journal updated: {}.", entry.title)
+        }
         GameEvent::AreaLoaded { .. }
         | GameEvent::EntityMoved { .. }
         | GameEvent::MoveOrdered { .. }
@@ -164,6 +169,8 @@ pub(crate) fn log_event(log: &mut GameLog, session: &GameSession, event: &GameEv
         | GameEvent::Economy(_)
         | GameEvent::Build(_)
         | GameEvent::Stronghold(_)
+        | GameEvent::Journal(_)
+        | GameEvent::Automap(_)
         | GameEvent::Save(_) => return,
     };
     log.push(line);

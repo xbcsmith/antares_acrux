@@ -210,6 +210,33 @@ fn check_action(refs: &mut Refs<'_>, action: &DialogueAction) {
         | DialogueAction::OpenTemple(n)
         | DialogueAction::OpenTraining(n)
         | DialogueAction::OpenSkillTraining(n) => refs.npc("actions", n),
+        DialogueAction::AddJournalEntry { id, title, .. } => {
+            if id.trim().is_empty() {
+                refs.out.push(CampaignValidationError::InvalidConfigValue {
+                    field: "dialogue.actions.id".to_string(),
+                    reason: "AddJournalEntry id must not be empty".to_string(),
+                });
+            }
+            if title.trim().is_empty() {
+                refs.out.push(CampaignValidationError::InvalidConfigValue {
+                    field: "dialogue.actions.title".to_string(),
+                    reason: "AddJournalEntry title must not be empty".to_string(),
+                });
+            }
+        }
+        DialogueAction::RevealAreaMap {
+            area_id, radius_m, ..
+        } => {
+            if refs.db.area(area_id).is_none() {
+                refs.push("actions", "area", area_id);
+            }
+            if !radius_m.is_finite() || *radius_m <= 0.0 {
+                refs.out.push(CampaignValidationError::InvalidConfigValue {
+                    field: "dialogue.actions.radius_m".to_string(),
+                    reason: "RevealAreaMap radius_m must be > 0".to_string(),
+                });
+            }
+        }
         _ => {}
     }
 }

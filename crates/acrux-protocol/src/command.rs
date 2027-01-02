@@ -87,4 +87,8 @@ pub enum GameCommand {
     Build(crate::build::BuildCommand),
     /// A stronghold management command (Phase 7).
     Stronghold(crate::stronghold::StrongholdCommand),
+    /// A journal note or quest tracking command.
+    Journal(crate::journal::JournalCommand),
+    /// An automap pin or fog-of-war command.
+    Automap(crate::automap::AutomapCommand),
 }

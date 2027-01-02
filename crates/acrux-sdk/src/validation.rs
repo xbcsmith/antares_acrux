@@ -460,3 +460,50 @@ impl<'a> Validator<'a> {
         findings.iter().any(|f| f.severity() == Severity::Error)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use acrux_domain::dialogue::DialogueAction;
+    use acrux_domain::journal::JournalCategory;
+    use acrux_domain::types::ContentId;
+
+    #[test]
+    fn test_validate_automap_config_and_journal_dialogue_actions() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+        let mut db = ContentDatabase::load_campaign(&dir).expect("load test_campaign");
+        assert!(Validator::new(&db).validate_without_navmesh().is_empty());
+
+        db.config.automap.outdoor_reveal_radius_m = 0.0;
+        let cfg_findings = Validator::new(&db).validate_config();
+        assert_eq!(cfg_findings.len(), 1);
+        db.config.automap.outdoor_reveal_radius_m = 24.0;
+
+        let tree_id = ContentId::new("elder_greeting").expect("id");
+        let mut trees = db.rules.dialogues.iter().cloned().collect::<Vec<_>>();
+        let tree = trees
+            .iter_mut()
+            .find(|t| t.id == tree_id)
+            .expect("elder_greeting");
+        let node = tree.nodes.get_mut(&1).expect("root node");
+        node.actions.push(DialogueAction::AddJournalEntry {
+            id: "   ".to_string(),
+            category: JournalCategory::Lore,
+            title: String::new(),
+            body: "Body".to_string(),
+        });
+        node.actions.push(DialogueAction::RevealAreaMap {
+            area_id: ContentId::new("no_such_area").expect("id"),
+            center: [0.0, 0.0],
+            floor_level: 0,
+            radius_m: -5.0,
+        });
+        let ron_text = ron::to_string(&trees).expect("serialize dialogues");
+        db.rules.dialogues =
+            acrux_domain::dialogue::DialogueDatabase::from_ron_str(&ron_text).expect("parse");
+
+        let rules_findings = Validator::new(&db).validate_rules();
+        assert!(rules_findings.len() >= 4, "got {rules_findings:?}");
+    }
+}

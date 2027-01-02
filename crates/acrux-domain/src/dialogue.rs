@@ -237,7 +237,7 @@ impl DialogueCondition {
 }
 
 /// An effect the caller applies when a node is entered or a choice is taken.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DialogueAction {
     /// Start a quest.
     StartQuest(ContentId),
@@ -319,10 +319,32 @@ pub enum DialogueAction {
         /// Function to call.
         function: String,
     },
+    /// Record a lore or chronicle entry in the player's journal.
+    AddJournalEntry {
+        /// Deduplication identifier (e.g. `"inscription_1"`).
+        id: String,
+        /// Entry category.
+        category: crate::journal::JournalCategory,
+        /// Entry title.
+        title: String,
+        /// Entry body text.
+        body: String,
+    },
+    /// Reveal a circular fog-of-war region on the automap.
+    RevealAreaMap {
+        /// Target area identifier.
+        area_id: ContentId,
+        /// World `[x, z]` center in meters.
+        center: [f32; 2],
+        /// Dungeon floor level (`0` for ground floor / outdoors).
+        floor_level: i32,
+        /// Reveal radius in meters.
+        radius_m: f32,
+    },
 }
 
 /// A reply the player can pick.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DialogueChoice {
     /// Reply text.
     pub text: String,
@@ -357,7 +379,7 @@ pub enum CheckKind {
 }
 
 /// A d20 + bonus versus difficulty class check attached to a reply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChoiceCheck {
     /// What is added to the roll.
     pub kind: CheckKind,
@@ -495,7 +517,7 @@ impl DialogueChoice {
 }
 
 /// One line of speech and its replies. A node without replies is terminal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DialogueNode {
     /// Spoken text.
     pub text: String,
@@ -514,7 +536,7 @@ pub struct DialogueNode {
 }
 
 /// A whole conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DialogueTree {
     /// Identifier.
     pub id: ContentId,
@@ -527,7 +549,7 @@ pub struct DialogueTree {
 }
 
 /// What a dialogue step produced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DialogueStep {
     /// Node now shown, or `None` when the conversation ended.
     pub node: Option<NodeId>,
@@ -663,7 +685,7 @@ impl DialogueTree {
 }
 
 /// All dialogue trees of a campaign.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DialogueDatabase {
     trees: BTreeMap<ContentId, DialogueTree>,
 }

@@ -130,6 +130,8 @@ pub const fn cue_for_event(event: &GameEvent) -> Option<&'static str> {
         | GameEvent::Dialogue(_)
         | GameEvent::Build(_)
         | GameEvent::Stronghold(_)
+        | GameEvent::Journal(_)
+        | GameEvent::Automap(_)
         | GameEvent::Script(_) => None,
     }
 }

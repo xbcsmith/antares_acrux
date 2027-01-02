@@ -317,6 +317,10 @@ pub struct KeyMap {
     pub open_inventory: InputKey,
     /// Open the spellbook.
     pub open_spellbook: InputKey,
+    /// Open the auto journal and quest log.
+    pub open_journal: InputKey,
+    /// Open the full-area automap.
+    pub open_automap: InputKey,
     /// Make camp (rest) outside combat.
     pub rest: InputKey,
     /// Open the character creation wizard outside combat.
@@ -363,6 +367,8 @@ impl Default for KeyMap {
             toggle_hold: InputKey::H,
             open_inventory: InputKey::I,
             open_spellbook: InputKey::B,
+            open_journal: InputKey::J,
+            open_automap: InputKey::M,
             rest: InputKey::R,
             character_creation: InputKey::N,
             level_up: InputKey::U,
@@ -413,6 +419,8 @@ pub enum KeyAction {
     ToggleHold,
     OpenInventory,
     OpenSpellbook,
+    OpenJournal,
+    OpenAutomap,
     Rest,
     CharacterCreation,
     LevelUp,
@@ -427,7 +435,7 @@ pub enum KeyAction {
 
 impl KeyAction {
     /// Every rebindable action, grouped as shown on the controls screen.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::MoveForward,
         Self::MoveBackward,
         Self::MoveLeft,
@@ -443,6 +451,8 @@ impl KeyAction {
         Self::ToggleHold,
         Self::OpenInventory,
         Self::OpenSpellbook,
+        Self::OpenJournal,
+        Self::OpenAutomap,
         Self::Rest,
         Self::CharacterCreation,
         Self::LevelUp,
@@ -482,6 +492,8 @@ impl KeyAction {
             Self::ToggleHold => "Hold companions",
             Self::OpenInventory => "Inventory",
             Self::OpenSpellbook => "Spellbook",
+            Self::OpenJournal => "Journal",
+            Self::OpenAutomap => "Automap",
             Self::Rest => "Make camp",
             Self::CharacterCreation => "Create character",
             Self::LevelUp => "Level up",
@@ -522,6 +534,8 @@ impl KeyAction {
             Self::ToggleHold => "Party",
             Self::OpenInventory => "Screens",
             Self::OpenSpellbook => "Screens",
+            Self::OpenJournal => "Screens",
+            Self::OpenAutomap => "Screens",
             Self::Rest => "Screens",
             Self::CharacterCreation => "Screens",
             Self::LevelUp => "Screens",
@@ -564,6 +578,8 @@ impl KeyMap {
             KeyAction::ToggleHold => self.toggle_hold,
             KeyAction::OpenInventory => self.open_inventory,
             KeyAction::OpenSpellbook => self.open_spellbook,
+            KeyAction::OpenJournal => self.open_journal,
+            KeyAction::OpenAutomap => self.open_automap,
             KeyAction::Rest => self.rest,
             KeyAction::CharacterCreation => self.character_creation,
             KeyAction::LevelUp => self.level_up,
@@ -594,6 +610,8 @@ impl KeyMap {
             KeyAction::ToggleHold => &mut self.toggle_hold,
             KeyAction::OpenInventory => &mut self.open_inventory,
             KeyAction::OpenSpellbook => &mut self.open_spellbook,
+            KeyAction::OpenJournal => &mut self.open_journal,
+            KeyAction::OpenAutomap => &mut self.open_automap,
             KeyAction::Rest => &mut self.rest,
             KeyAction::CharacterCreation => &mut self.character_creation,
             KeyAction::LevelUp => &mut self.level_up,
@@ -621,7 +639,7 @@ impl KeyMap {
     /// assert_eq!(swapped, Some(KeyAction::RotateRight));
     /// assert_eq!(map.key(KeyAction::RotateLeft), InputKey::E);
     /// assert_eq!(map.key(KeyAction::RotateRight), InputKey::Q);
-    /// assert_eq!(map.rebind(KeyAction::Rest, InputKey::J), None);
+    /// assert_eq!(map.rebind(KeyAction::Rest, InputKey::L), None);
     /// ```
     pub fn rebind(&mut self, action: KeyAction, key: InputKey) -> Option<KeyAction> {
         let old = self.key(action);
@@ -693,6 +711,62 @@ impl Default for AudioConfig {
             sfx_volume: 0.8,
             ui_volume: 0.7,
         }
+    }
+}
+
+/// Fog-of-war and automap reveal settings stored in `config.ron`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutomapConfig {
+    /// Whether persistent fog of war is active for this campaign.
+    pub fog_of_war_enabled: bool,
+    /// Whether the HUD minimap honors fog of war and hides unseen entities.
+    pub minimap_uses_fog_of_war: bool,
+    /// Fog-of-war reveal radius in meters for outdoor areas.
+    pub outdoor_reveal_radius_m: f32,
+    /// Fog-of-war reveal radius in meters for indoor dungeon areas.
+    pub indoor_reveal_radius_m: f32,
+}
+
+impl Default for AutomapConfig {
+    fn default() -> Self {
+        Self {
+            fog_of_war_enabled: true,
+            minimap_uses_fog_of_war: true,
+            outdoor_reveal_radius_m: 24.0,
+            indoor_reveal_radius_m: 14.0,
+        }
+    }
+}
+
+impl AutomapConfig {
+    /// Checks that reveal radii are finite and positive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigValueError`] naming the first invalid field.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use acrux_domain::config::AutomapConfig;
+    ///
+    /// let mut automap = AutomapConfig::default();
+    /// assert!(automap.validate().is_ok());
+    /// automap.indoor_reveal_radius_m = 0.0;
+    /// assert!(automap.validate().is_err());
+    /// ```
+    pub fn validate(&self) -> Result<(), ConfigValueError> {
+        require(
+            positive(self.outdoor_reveal_radius_m),
+            "automap.outdoor_reveal_radius_m",
+            "must be > 0",
+        )?;
+        require(
+            positive(self.indoor_reveal_radius_m),
+            "automap.indoor_reveal_radius_m",
+            "must be > 0",
+        )
     }
 }
 
@@ -911,6 +985,33 @@ mod tests {
         assert!(CameraConfig::default().validate().is_ok());
         assert!(ControlsConfig::default().validate().is_ok());
         assert!(AudioConfig::default().validate().is_ok());
+        assert!(AutomapConfig::default().validate().is_ok());
+    }
+
+    #[test]
+    fn test_key_map_defaults_include_journal_and_automap() {
+        let map = KeyMap::default();
+        assert_eq!(map.key(KeyAction::OpenJournal), InputKey::J);
+        assert_eq!(map.key(KeyAction::OpenAutomap), InputKey::M);
+        assert_eq!(KeyAction::OpenJournal.group(), "Screens");
+        assert_eq!(KeyAction::OpenAutomap.group(), "Screens");
+    }
+
+    #[test]
+    fn test_automap_config_rejects_non_positive_radii() {
+        let cases = [
+            (0.0, 14.0, Err("automap.outdoor_reveal_radius_m")),
+            (24.0, -1.0, Err("automap.indoor_reveal_radius_m")),
+            (24.0, 14.0, Ok(())),
+        ];
+        for (outdoor, indoor, expected) in cases {
+            let cfg = AutomapConfig {
+                outdoor_reveal_radius_m: outdoor,
+                indoor_reveal_radius_m: indoor,
+                ..AutomapConfig::default()
+            };
+            assert_eq!(cfg.validate().map_err(|e| e.field), expected);
+        }
     }
 
     #[test]

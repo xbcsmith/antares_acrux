@@ -243,6 +243,10 @@ impl Simulation {
                 fled: false,
             },
         );
+        if let Some(actor) = self.actors.iter_mut().find(|a| a.uid == uid) {
+            actor.speed_mps = 0.0;
+            actor.route = None;
+        }
         if let Some(slot) = self.slot(&entry) {
             out.push(CombatEvent::Joined {
                 slot,

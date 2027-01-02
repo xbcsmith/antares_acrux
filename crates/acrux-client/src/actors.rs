@@ -99,13 +99,13 @@ pub(crate) fn sync_actors(
         if posed {
             continue;
         }
-        let standing = state
-            .ambient
-            .unwrap_or(if state.alert == AlertState::Hostile {
-                AnimationAction::CombatIdle
-            } else {
-                idle.0
-            });
+        let in_combat =
+            session.0.combat_active() && session.0.turn_resources(interactable.uid).is_some();
+        let standing = if in_combat || state.alert == AlertState::Hostile {
+            AnimationAction::CombatIdle
+        } else {
+            state.ambient.unwrap_or(idle.0)
+        };
         apply_animation(
             &mut animation,
             gait_animation(

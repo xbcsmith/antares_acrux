@@ -9,8 +9,116 @@
 //! top-left corner, so world `+X` maps to screen right and world `+Z` to screen
 //! down.
 
+use super::minimap::MarkerStyle;
+use acrux_domain::automap::{AreaExploration, VisibilityTier, cell_to_chunk_bit, world_to_cell};
+use acrux_domain::interaction::InteractableKind;
 use acrux_domain::types::DisplayUnit;
 use bevy::math::Vec2;
+
+/// Color rendered for unexplored fog-of-war texels.
+pub const FOG_UNEXPLORED_COLOR: [u8; 4] = [10, 10, 14, 255];
+
+/// Brightness multiplier applied to previously explored shroud texels.
+pub const FOG_SHROUD_MULTIPLIER: f32 = 0.52;
+
+/// Applies three-tier fog-of-war shading to a base RGBA texel.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::hud::minimap_math::{FOG_UNEXPLORED_COLOR, shade_fog_pixel};
+/// use acrux_domain::automap::VisibilityTier;
+///
+/// assert_eq!(shade_fog_pixel([100, 100, 100, 255], VisibilityTier::Unexplored), FOG_UNEXPLORED_COLOR);
+/// assert_eq!(shade_fog_pixel([100, 100, 100, 255], VisibilityTier::ActiveVision), [100, 100, 100, 255]);
+/// ```
+#[must_use]
+pub fn shade_fog_pixel(base_rgba: [u8; 4], tier: VisibilityTier) -> [u8; 4] {
+    match tier {
+        VisibilityTier::Unexplored => FOG_UNEXPLORED_COLOR,
+        VisibilityTier::Explored => [
+            (f32::from(base_rgba[0]) * FOG_SHROUD_MULTIPLIER).round() as u8,
+            (f32::from(base_rgba[1]) * FOG_SHROUD_MULTIPLIER).round() as u8,
+            (f32::from(base_rgba[2]) * FOG_SHROUD_MULTIPLIER).round() as u8,
+            base_rgba[3],
+        ],
+        VisibilityTier::ActiveVision => base_rgba,
+    }
+}
+
+/// Classifies a ground-plane point into [`VisibilityTier`] using persistent
+/// exploration memory and active party viewer positions.
+#[must_use]
+pub fn classify_point_visibility(
+    point: Vec2,
+    area_exp: Option<&AreaExploration>,
+    floor: i32,
+    active_viewers: &[Vec2],
+    sight_radius_m: f32,
+    fog_enabled: bool,
+) -> VisibilityTier {
+    if !fog_enabled {
+        return VisibilityTier::ActiveVision;
+    }
+    let Some(exp) = area_exp else {
+        return VisibilityTier::Unexplored;
+    };
+    let Some(floor_chunks) = exp.chunks.get(&floor) else {
+        return VisibilityTier::Unexplored;
+    };
+    let (gx, gz) = world_to_cell(point.x, point.y);
+    let (chunk_key, word, mask) = cell_to_chunk_bit(gx, gz);
+    let explored = floor_chunks
+        .get(&chunk_key)
+        .is_some_and(|bits| (bits[word] & mask) != 0);
+    if !explored {
+        return VisibilityTier::Unexplored;
+    }
+    let r_sq = sight_radius_m * sight_radius_m;
+    if active_viewers
+        .iter()
+        .any(|viewer| viewer.distance_squared(point) <= r_sq)
+    {
+        VisibilityTier::ActiveVision
+    } else {
+        VisibilityTier::Explored
+    }
+}
+
+/// Returns whether a minimap marker should be drawn under `tier`.
+///
+/// # Examples
+///
+/// ```
+/// use acrux_client::hud::minimap::MarkerStyle;
+/// use acrux_client::hud::minimap_math::marker_visible_in_fog;
+/// use acrux_domain::automap::VisibilityTier;
+/// use acrux_domain::interaction::InteractableKind;
+///
+/// assert!(!marker_visible_in_fog(
+///     MarkerStyle::Interactable(InteractableKind::Monster),
+///     VisibilityTier::Explored,
+/// ));
+/// assert!(marker_visible_in_fog(
+///     MarkerStyle::Interactable(InteractableKind::Door),
+///     VisibilityTier::Explored,
+/// ));
+/// ```
+#[must_use]
+pub const fn marker_visible_in_fog(style: MarkerStyle, tier: VisibilityTier) -> bool {
+    match style {
+        MarkerStyle::Lead | MarkerStyle::Companion => true,
+        MarkerStyle::Interactable(
+            InteractableKind::Monster | InteractableKind::GroundItem | InteractableKind::Body,
+        ) => matches!(tier, VisibilityTier::ActiveVision),
+        MarkerStyle::Interactable(
+            InteractableKind::Npc | InteractableKind::Door | InteractableKind::Container,
+        ) => matches!(
+            tier,
+            VisibilityTier::ActiveVision | VisibilityTier::Explored
+        ),
+    }
+}
 
 /// Projects a ground position onto a square panel centered on `center`.
 ///
@@ -276,5 +384,91 @@ mod tests {
             cliff[1] < meadow[1] && cliff[0] < road[0],
             "impassable cliff should read darker than walkable meadow and road"
         );
+    }
+
+    #[test]
+    fn test_shade_fog_pixel_and_marker_visibility_per_tier() {
+        let base = [100, 150, 200, 255];
+        assert_eq!(
+            shade_fog_pixel(base, VisibilityTier::Unexplored),
+            FOG_UNEXPLORED_COLOR
+        );
+        assert_eq!(
+            shade_fog_pixel(base, VisibilityTier::Explored),
+            [52, 78, 104, 255]
+        );
+        assert_eq!(shade_fog_pixel(base, VisibilityTier::ActiveVision), base);
+
+        let cases = [
+            (MarkerStyle::Lead, VisibilityTier::Unexplored, true),
+            (MarkerStyle::Companion, VisibilityTier::Unexplored, true),
+            (
+                MarkerStyle::Interactable(InteractableKind::Monster),
+                VisibilityTier::Unexplored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Monster),
+                VisibilityTier::Explored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Monster),
+                VisibilityTier::ActiveVision,
+                true,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::GroundItem),
+                VisibilityTier::Explored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::GroundItem),
+                VisibilityTier::ActiveVision,
+                true,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Body),
+                VisibilityTier::Explored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Body),
+                VisibilityTier::ActiveVision,
+                true,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Door),
+                VisibilityTier::Unexplored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Door),
+                VisibilityTier::Explored,
+                true,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Container),
+                VisibilityTier::Unexplored,
+                false,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Container),
+                VisibilityTier::Explored,
+                true,
+            ),
+            (
+                MarkerStyle::Interactable(InteractableKind::Npc),
+                VisibilityTier::Explored,
+                true,
+            ),
+        ];
+        for (style, tier, expected) in cases {
+            assert_eq!(
+                marker_visible_in_fog(style, tier),
+                expected,
+                "style={style:?} tier={tier:?}"
+            );
+        }
     }
 }

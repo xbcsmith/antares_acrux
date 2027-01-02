@@ -3,7 +3,7 @@
 
 //! Campaign metadata (`campaign.ron`) and runtime configuration (`config.ron`).
 
-use crate::config::{AudioConfig, CameraConfig, ControlsConfig, KeyMap};
+use crate::config::{AudioConfig, AutomapConfig, CameraConfig, ControlsConfig, KeyMap};
 use crate::system_rules::SystemRules;
 use crate::types::{ContentId, DisplayUnit};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,9 @@ pub struct GameConfig {
     /// Mixer volumes.
     #[serde(default)]
     pub audio: AudioConfig,
+    /// Fog-of-war and automap settings.
+    #[serde(default)]
+    pub automap: AutomapConfig,
     /// When `true`, what slain monsters carried stays on their bodies to be
     /// searched. When `false` it goes to the party as the fight is won.
     #[serde(default)]
@@ -90,6 +93,7 @@ impl Default for GameConfig {
             camera: CameraConfig::default(),
             controls: ControlsConfig::default(),
             audio: AudioConfig::default(),
+            automap: AutomapConfig::default(),
             search_bodies: false,
         }
     }

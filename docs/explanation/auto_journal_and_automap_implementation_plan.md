@@ -203,13 +203,13 @@ Add concise table-driven unit tests inside existing `mod tests` blocks:
 
 #### 1.5 Deliverables
 
-- [ ] `crates/acrux-domain/src/journal.rs` implemented and exported
-- [ ] `crates/acrux-domain/src/automap.rs` implemented and exported
-- [ ] `AutomapConfig`, `KeyMap::open_journal`, and `KeyMap::open_automap` added
-      in `crates/acrux-domain/src/config.rs`
-- [ ] `crates/acrux-protocol/src/journal.rs`, `automap.rs`, `command.rs`,
-      `event.rs`, and `snapshot.rs` updated
-- [ ] Phase 1 unit tests passing with zero warnings
+- [x] `crates/acrux-domain/src/journal.rs` implemented and exported (completed)
+- [x] `crates/acrux-domain/src/automap.rs` implemented and exported (completed)
+- [x] `AutomapConfig`, `KeyMap::open_journal`, and `KeyMap::open_automap` added
+      in `crates/acrux-domain/src/config.rs` (completed)
+- [x] `crates/acrux-protocol/src/journal.rs`, `automap.rs`, `command.rs`,
+      `event.rs`, and `snapshot.rs` updated (completed)
+- [x] Phase 1 unit tests passing with zero warnings (completed)
 
 #### 1.6 Success Criteria
 
@@ -322,15 +322,15 @@ Add focused tests in `crates/acrux-sim/`:
 
 #### 2.5 Deliverables
 
-- [ ] `crates/acrux-sim/src/journal.rs` and `crates/acrux-sim/src/automap.rs`
-      implemented and wired into `Simulation`
-- [ ] `Simulation::snapshot` and `Simulation::restore` persist `journal` and
-      `automap`
-- [ ] `DialogueAction::{AddJournalEntry, RevealAreaMap}` and Rhai script hooks
-      implemented
-- [ ] `setup_area_session` registers area metadata, `AutomapConfig`, and dungeon
-      wall cells
-- [ ] Phase 2 simulation tests passing with zero warnings
+- [x] `crates/acrux-sim/src/journal.rs` and `crates/acrux-sim/src/automap.rs`
+      implemented and wired into `Simulation` (completed)
+- [x] `Simulation::snapshot` and `Simulation::restore` persist `journal` and
+      `automap` (completed)
+- [x] `DialogueAction::{AddJournalEntry, RevealAreaMap}` and Rhai script hooks
+      implemented (completed)
+- [x] `setup_area_session` registers area metadata, `AutomapConfig`, and dungeon
+      wall cells (completed)
+- [x] Phase 2 simulation tests passing with zero warnings (completed)
 
 #### 2.6 Success Criteria
 
@@ -409,13 +409,13 @@ Add table-driven tests in `crates/acrux-client/src/hud/minimap_math.rs` and
 
 #### 3.5 Deliverables
 
-- [ ] Fog-of-war shading and marker visibility helpers added in
-      `crates/acrux-client/src/hud/minimap_math.rs`
-- [ ] `crates/acrux-client/src/hud/minimap.rs` applies fog of war, renders pins,
-      and redraws on exploration revision changes
-- [ ] Clicking the minimap opens `Screen::Automap` without leaking clicks to
-      world movement
-- [ ] Phase 3 HUD unit and integration tests passing
+- [x] Fog-of-war shading and marker visibility helpers added in
+      `crates/acrux-client/src/hud/minimap_math.rs` (completed)
+- [x] `crates/acrux-client/src/hud/minimap.rs` applies fog of war, renders pins,
+      and redraws on exploration revision changes (completed)
+- [x] Clicking the minimap opens `Screen::Automap` without leaking clicks to
+      world movement (completed)
+- [x] Phase 3 HUD unit and integration tests passing (completed)
 
 #### 3.6 Success Criteria
 
@@ -501,12 +501,12 @@ Add focused unit tests in `crates/acrux-client/src/screens/view_journal.rs` and
 
 #### 4.5 Deliverables
 
-- [ ] `crates/acrux-client/src/screens/view_journal.rs` implemented
-- [ ] `crates/acrux-client/src/screens/draw_journal.rs` implemented
-- [ ] `Screen::Journal`, `Hotkey::Journal`, `ScreenState`, and `egui_system.rs`
-      wired
-- [ ] `"Show on Map"` handoff action prepared for Phase 5
-- [ ] Phase 4 journal screen tests passing
+- [x] `crates/acrux-client/src/screens/view_journal.rs` implemented (completed)
+- [x] `crates/acrux-client/src/screens/draw_journal.rs` implemented (completed)
+- [x] `Screen::Journal`, `Hotkey::Journal`, `ScreenState`, and `egui_system.rs`
+      wired (completed)
+- [x] `"Show on Map"` handoff action prepared for Phase 5 (completed)
+- [x] Phase 4 journal screen tests passing (completed)
 
 #### 4.6 Success Criteria
 
@@ -614,15 +614,16 @@ Add focused tests across `acrux-client` and `acrux-sdk`:
 
 #### 5.5 Deliverables
 
-- [ ] `crates/acrux-client/src/screens/automap_render.rs` and
-      `crates/acrux-client/src/screens/draw_automap.rs` implemented
-- [ ] `Screen::Automap`, `Hotkey::Automap`, and Journal `"Show on Map"` handoff
-      wired
-- [ ] `acrux-sdk` schemas and campaign validation updated for `KeyMap`,
-      `AutomapConfig`, and new `DialogueAction` variants
-- [ ] `data/test_campaign/` updated with key bindings, quest journal text, and
-      sample lore dialogue entry
-- [ ] `docs/explanation/implementation.md` updated and all quality gates passing
+- [x] `crates/acrux-client/src/screens/automap_render.rs` and
+      `crates/acrux-client/src/screens/draw_automap.rs` implemented (completed)
+- [x] `Screen::Automap`, `Hotkey::Automap`, and Journal `"Show on Map"` handoff
+      wired (completed)
+- [x] `acrux-sdk` schemas and campaign validation updated for `KeyMap`,
+      `AutomapConfig`, and new `DialogueAction` variants (completed)
+- [x] `data/test_campaign/` updated with key bindings, quest journal text, and
+      sample lore dialogue entry (completed)
+- [x] `docs/explanation/implementation.md` updated and all quality gates
+      passing (completed)
 
 #### 5.6 Success Criteria
 

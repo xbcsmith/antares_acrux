@@ -11,12 +11,14 @@
 mod actors;
 mod ai;
 mod area_memory;
+mod automap;
 mod builds;
 mod combat;
 mod companions;
 mod dialogue;
 mod economy;
 mod interact;
+mod journal;
 mod movement;
 mod orders;
 mod quests;

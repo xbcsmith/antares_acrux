@@ -480,3 +480,55 @@ fn test_portraits_spawn_fallback_without_asset_server_and_preserve_clicks() {
         [SimCommand(GameCommand::SetLeadMember { entity_uid })] if *entity_uid == uids[0]
     ));
 }
+
+#[test]
+fn test_minimap_hides_unexplored_monsters_and_redraws_on_cell_reveal() {
+    let (mut app, _) = app_with_party(1);
+    let Ok(area) = ContentId::new("outdoor_meadow") else {
+        panic!("valid slug");
+    };
+    {
+        let mut session = app.world_mut().resource_mut::<GameSession>();
+        session.0.step(GameCommand::LoadArea {
+            area_id: area.clone(),
+        });
+    }
+    let monster_uid = EntityUid::new();
+    app.world_mut().spawn((
+        InteractableEntity {
+            uid: monster_uid,
+            name: "Hidden Goblin".to_string(),
+            kind: InteractableKind::Monster,
+            half_extents: Vec3::splat(0.5),
+        },
+        // 15 m away: within 30 m minimap viewport, but outside 24 m reveal? Wait: 24 m is outdoor_reveal_radius_m.
+        // Put monster at 26 m (within 30 m minimap, outside 24 m sight radius & unexplored).
+        Transform::from_xyz(26.0, 0.0, 0.0),
+    ));
+    app.update();
+    app.update();
+
+    let markers: Vec<_> = app
+        .world_mut()
+        .query::<&MarkerStyle>()
+        .iter(app.world())
+        .copied()
+        .collect();
+    assert!(!markers.contains(&MarkerStyle::Interactable(InteractableKind::Monster)));
+
+    let gen_before = app.world().resource::<MinimapState>().generation;
+    {
+        let mut session = app.world_mut().resource_mut::<GameSession>();
+        session.0.step(GameCommand::Automap(
+            acrux_protocol::automap::AutomapCommand::RevealRegion {
+                area_id: area,
+                floor_level: 0,
+                center: [40.0, 40.0],
+                radius_m: 6.0,
+            },
+        ));
+    }
+    app.update();
+    let gen_after = app.world().resource::<MinimapState>().generation;
+    assert!(gen_after > gen_before);
+}

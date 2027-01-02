@@ -56,4 +56,11 @@
         sfx_volume: 0.8,
         ui_volume: 0.7,
     ),
+    // Persistent fog of war and automap reveal radii.
+    automap: (
+        fog_of_war_enabled: true,
+        minimap_uses_fog_of_war: true,
+        outdoor_reveal_radius_m: 24.0,
+        indoor_reveal_radius_m: 14.0,
+    ),
 )

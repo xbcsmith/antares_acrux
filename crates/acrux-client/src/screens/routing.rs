@@ -88,6 +88,10 @@ pub enum Screen {
     LevelUp,
     /// Stronghold management.
     Stronghold,
+    /// Auto journal and quest log.
+    Journal,
+    /// Full-area automap with fog of war and map pins.
+    Automap,
     /// An NPC's merchant, inn, temple, or training screen.
     Npc {
         /// NPC definition in `npcs.ron`.
@@ -279,6 +283,10 @@ pub enum Hotkey {
     LevelUp,
     /// Stronghold management key.
     Stronghold,
+    /// Auto journal key.
+    Journal,
+    /// Full-area automap key.
+    Automap,
 }
 
 impl Hotkey {
@@ -292,6 +300,8 @@ impl Hotkey {
             Self::Creation => Screen::Creation,
             Self::LevelUp => Screen::LevelUp,
             Self::Stronghold => Screen::Stronghold,
+            Self::Journal => Screen::Journal,
+            Self::Automap => Screen::Automap,
         }
     }
 }
@@ -345,6 +355,21 @@ mod tests {
             (Hotkey::Rest, true, false),
             (Hotkey::Stronghold, false, true),
             (Hotkey::Stronghold, true, false),
+        ];
+        for (key, combat, opens) in cases {
+            let mut stack = ScreenStack::default();
+            assert_eq!(press_hotkey(&mut stack, key, combat), opens, "{key:?}");
+            assert_eq!(!stack.is_empty(), opens, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn test_press_hotkey_journal_and_automap_blocked_in_combat() {
+        let cases = [
+            (Hotkey::Journal, false, true),
+            (Hotkey::Journal, true, false),
+            (Hotkey::Automap, false, true),
+            (Hotkey::Automap, true, false),
         ];
         for (key, combat, opens) in cases {
             let mut stack = ScreenStack::default();

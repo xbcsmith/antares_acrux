@@ -260,6 +260,8 @@ static KEY_MAP: Shape = Shape::Struct(&[
     ("toggle_hold", &INPUT_KEY),
     ("open_inventory", &INPUT_KEY),
     ("open_spellbook", &INPUT_KEY),
+    ("open_journal", &INPUT_KEY),
+    ("open_automap", &INPUT_KEY),
     ("rest", &INPUT_KEY),
     ("character_creation", &INPUT_KEY),
     ("level_up", &INPUT_KEY),
@@ -286,6 +288,14 @@ static AUDIO_CONFIG: Shape = Shape::Struct(&[
     ("sfx_volume", &F_0_8),
     ("ui_volume", &F_0_8),
 ]);
+static AUTOMAP_OUTDOOR_RADIUS: Shape = Shape::Float(24.0);
+static AUTOMAP_INDOOR_RADIUS: Shape = Shape::Float(14.0);
+static AUTOMAP_CONFIG: Shape = Shape::Struct(&[
+    ("fog_of_war_enabled", &YES),
+    ("minimap_uses_fog_of_war", &YES),
+    ("outdoor_reveal_radius_m", &AUTOMAP_OUTDOOR_RADIUS),
+    ("indoor_reveal_radius_m", &AUTOMAP_INDOOR_RADIUS),
+]);
 static DISPLAY_UNIT: Shape = Shape::Choice(&["Meters", "Feet"]);
 static STREAM_RADIUS: Shape = Shape::Int {
     default: 1,
@@ -307,6 +317,7 @@ pub static CONFIG: Shape = Shape::Struct(&[
     ("camera", &CAMERA),
     ("controls", &CONTROLS),
     ("audio", &AUDIO_CONFIG),
+    ("automap", &AUTOMAP_CONFIG),
     ("search_bodies", &NO),
 ]);
 

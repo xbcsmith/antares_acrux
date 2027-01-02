@@ -4,9 +4,14 @@
         name: "Goblin Trouble",
         description: "Goblins are raiding the meadow road.",
         stages: [
-            (name: "Cull", objectives: [KillMonsters(monster_id: "goblin", quantity: 2)]),
+            (
+                name: "Cull",
+                description: "Drive back the goblin raiders harassing travelers along the meadow road.",
+                objectives: [KillMonsters(monster_id: "goblin", quantity: 2)],
+            ),
             (
                 name: "Scout",
+                description: "Investigate the eastern clearing where the goblins were sighted.",
                 objectives: [
                     ReachLocation(area_id: "outdoor_meadow", position: ((10.0, 0.0, 4.0)), radius_m: 3.0),
                 ],
@@ -18,7 +23,12 @@
     (
         id: "crypt_secrets",
         name: "Secrets of the Crypt",
-        stages: [(name: "Ask", objectives: [TalkToNpc(npc_id: "crypt_keeper")])],
+        description: "Uncover what lies sealed beneath the old stone crypt.",
+        stages: [(
+            name: "Ask",
+            description: "Speak with the Crypt Keeper about the ancient wards below.",
+            objectives: [TalkToNpc(npc_id: "crypt_keeper")],
+        )],
         rewards: [Experience(100)],
         required_quests: ["goblin_trouble"],
     ),
@@ -26,14 +36,22 @@
         id: "roland_oath",
         name: "Roland's Oath",
         description: "Sir Roland wishes to renew his knightly vow.",
-        stages: [(name: "Vigil", objectives: [CustomFlag(flag: "roland_oath_sworn", value: true)])],
+        stages: [(
+            name: "Vigil",
+            description: "Stand beside Sir Roland while he swears his renewed oath.",
+            objectives: [CustomFlag(flag: "roland_oath_sworn", value: true)],
+        )],
         rewards: [Experience(150)],
     ),
     (
         id: "seraphine_vigil",
         name: "Seraphine's Vigil",
         description: "Seraphine keeps a vigil for the fallen.",
-        stages: [(name: "Pray", objectives: [CustomFlag(flag: "seraphine_vigil_kept", value: true)])],
+        stages: [(
+            name: "Pray",
+            description: "Honor the fallen alongside Seraphine during her evening vigil.",
+            objectives: [CustomFlag(flag: "seraphine_vigil_kept", value: true)],
+        )],
         rewards: [Experience(150)],
     ),
 ]

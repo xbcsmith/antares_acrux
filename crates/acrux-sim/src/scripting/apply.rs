@@ -95,11 +95,21 @@ impl Simulation {
             .map_or(1, |s| s.level)
     }
 
-    fn start_quest(&mut self, quest: &ContentId) -> Result<(), String> {
+    fn start_quest(
+        &mut self,
+        quest: &ContentId,
+        events: &mut Vec<GameEvent>,
+    ) -> Result<(), String> {
         let level = self.lead_level();
         QuestEngine::new(&self.rules.quests)
             .start(&mut self.economy.quest_log, quest, level)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        events.push(GameEvent::Quest(
+            acrux_protocol::quest::QuestNotice::Started {
+                quest_id: quest.clone(),
+            },
+        ));
+        Ok(())
     }
 
     fn complete_quest_stage(
@@ -403,7 +413,7 @@ impl Simulation {
                 self.economy.flags.set(&flag, value);
                 Ok(())
             }
-            ScriptCommand::StartQuest { quest_id } => self.start_quest(&quest_id),
+            ScriptCommand::StartQuest { quest_id } => self.start_quest(&quest_id, events),
             ScriptCommand::AdvanceQuest { quest_id } => {
                 let stage = self
                     .economy
@@ -473,6 +483,24 @@ impl Simulation {
             ScriptCommand::TriggerSiege { siege_id } => {
                 self.trigger_siege(siege_id.as_ref(), events)
             }
+            ScriptCommand::AddJournalEntry {
+                dedup_key,
+                category,
+                title,
+                body,
+            } => {
+                self.record_lore_entry(&dedup_key, category, &title, &body, events);
+                Ok(())
+            }
+            ScriptCommand::RevealMap {
+                area_id,
+                center,
+                floor_level,
+                radius_m,
+            } => {
+                self.reveal_area_map(&area_id, floor_level, center, radius_m, events);
+                Ok(())
+            }
         }
     }
 
@@ -484,7 +512,7 @@ impl Simulation {
         events: &mut Vec<GameEvent>,
     ) -> Result<(), String> {
         match action {
-            DialogueAction::StartQuest(quest) => self.start_quest(quest),
+            DialogueAction::StartQuest(quest) => self.start_quest(quest, events),
             DialogueAction::CompleteQuestStage { quest_id, stage } => {
                 self.complete_quest_stage(quest_id, *stage, events)
             }
@@ -525,6 +553,24 @@ impl Simulation {
             }
             DialogueAction::GrantExperience(amount) => self.give_experience(*amount, events),
             DialogueAction::LearnSpell(spell) => self.teach_spell(spell, true, events),
+            DialogueAction::AddJournalEntry {
+                id,
+                category,
+                title,
+                body,
+            } => {
+                self.record_lore_entry(id, *category, title, body, events);
+                Ok(())
+            }
+            DialogueAction::RevealAreaMap {
+                area_id,
+                center,
+                floor_level,
+                radius_m,
+            } => {
+                self.reveal_area_map(area_id, *floor_level, *center, *radius_m, events);
+                Ok(())
+            }
         }
     }
 }

@@ -5,13 +5,29 @@
 
 use super::state::{ScreenAction, ScreenState};
 use super::view_stronghold::StrongholdView;
+use acrux_domain::automap::AutomapMemory;
+use acrux_domain::interaction::InteractableKind;
 use acrux_domain::inventory::Inventory;
+use acrux_domain::journal::JournalLog;
 use acrux_domain::npc::MerchantState;
 use acrux_domain::party::Party;
+use acrux_domain::quest::QuestLog;
 use acrux_domain::rules::RulesContent;
-use acrux_domain::types::EntityUid;
+use acrux_domain::types::{ContentId, DisplayUnit, EntityUid};
 use bevy_egui::egui;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+/// Lightweight interactable marker projected onto the full-area Automap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomapMarkerInfo {
+    /// Display name shown on hover.
+    pub name: String,
+    /// Interactable category.
+    pub kind: InteractableKind,
+    /// World `[x, z]` position in meters.
+    pub position: [f32; 2],
+}
 
 /// Everything a screen reads while drawing. Nothing here is mutable: a click
 /// only records a [`ScreenAction`].
@@ -38,6 +54,28 @@ pub struct DrawCtx<'a> {
     pub stronghold_key: &'a str,
     /// Optional registered `egui` texture for the live 3D Character Sheet portrait.
     pub portrait_texture: Option<egui::TextureId>,
+    /// Persistent journal chronicle, tracked quest, and player notes.
+    pub journal: &'a JournalLog,
+    /// Active and completed quests.
+    pub quest_log: &'a QuestLog,
+    /// Currently loaded area identifier, if any.
+    pub current_area_id: Option<&'a ContentId>,
+    /// Map of area identifiers to human-readable area display names.
+    pub area_names: &'a BTreeMap<ContentId, String>,
+    /// Persistent automap exploration memory and pins.
+    pub automap: &'a AutomapMemory,
+    /// Registered `egui` texture for the full-area Automap.
+    pub automap_texture: Option<egui::TextureId>,
+    /// World `[min_x, min_z, max_x, max_z]` bounding box of the automap texture.
+    pub automap_bounds: [f32; 4],
+    /// Interactables in the currently loaded area for Automap overlay.
+    pub automap_markers: &'a [AutomapMarkerInfo],
+    /// Whether fog of war is active on the Automap.
+    pub automap_fog_enabled: bool,
+    /// Active sight radius in meters for the selected Automap area.
+    pub automap_sight_radius_m: f32,
+    /// Display unit for distance scale bars.
+    pub display_unit: DisplayUnit,
     /// Actions recorded this frame.
     pub actions: RefCell<Vec<ScreenAction>>,
 }

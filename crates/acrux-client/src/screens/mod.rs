@@ -22,16 +22,21 @@
 //! | Character creation       | `N`                                                |
 //! | Multiclass level-up      | `U`                                                |
 //! | Stronghold management    | `K` (campaigns with a stronghold)                  |
+//! | Journal                  | `J`                                                |
+//! | Automap                  | `M`                                                |
 //! | Close screen / pause     | `Escape` (closes a screen, else cancels orders, else pauses) |
 //! | Merchant, inn, and so on | interact with the NPC                              |
 //!
 //! During tactical combat only the inventory, spellbook, and pause menu stay
 //! available; item use goes through the combat protocol and costs an action.
 
+mod automap_render;
 mod creation;
+mod draw_automap;
 mod draw_build;
 mod draw_common;
 mod draw_inventory;
+mod draw_journal;
 mod draw_stronghold;
 mod draw_system;
 mod draw_town;
@@ -49,10 +54,15 @@ mod systems;
 #[cfg(test)]
 mod test_support;
 mod view_items;
+mod view_journal;
 mod view_saves;
 mod view_stronghold;
 mod view_town;
 
+pub use automap_render::{
+    AUTOMAP_TEXTURE_PX, AutomapRenderState, apply_automap_focus, canvas_to_world,
+    compute_area_bounds, world_to_canvas,
+};
 pub use creation::{
     ATTRIBUTES, AttributeRow, CreationDraft, CreationEdit, CreationError, CreationStep, FeatRow,
     MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, attribute_label, attribute_rows, describe_prerequisite,
@@ -85,6 +95,11 @@ pub use view_items::{
     InventoryView, ItemRow, SheetSummary, SlotRow, equip_status, inventory_view, item_kind_label,
     item_rows, sheet_summary, slot_label,
 };
+pub use view_journal::{
+    ChronicleFilter, JournalEntryRow, JournalObjectiveRow, JournalQuestDetail, JournalQuestRow,
+    JournalTab, QuestFilter, chronicle_rows, format_game_date, format_objective, note_rows,
+    quest_detail, quest_rows,
+};
 pub use view_saves::{
     SaveSlotRow, display_timestamp, next_slot_name, slot_rows, validate_slot_name,
 };
@@ -99,9 +114,11 @@ pub use view_town::{
     rest_view, service_applicable, service_rows, spell_rows, training_rows, tutor_rows,
 };
 
-use crate::session::{AcruxSet, ensure_session};
+use crate::session::{AcruxSet, MainCamera, ensure_session};
 use bevy::prelude::*;
-use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{
+    EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
+};
 
 /// Screen routing, hotkeys, and event handling without any drawing.
 ///
@@ -146,6 +163,18 @@ impl Plugin for ScreensLogicPlugin {
     }
 }
 
+/// Attaches [`PrimaryEguiContext`] exclusively to [`MainCamera`] so offscreen
+/// cameras such as [`portrait_studio::PortraitStudioCamera`] never steal the
+/// primary `egui` context.
+fn attach_primary_egui_context(
+    mut commands: Commands,
+    cameras: Query<Entity, (With<MainCamera>, Without<PrimaryEguiContext>)>,
+) {
+    for entity in &cameras {
+        commands.entity(entity).insert(PrimaryEguiContext);
+    }
+}
+
 /// The management screens with their `egui` drawing. Add after the gameplay
 /// plugins; it needs a renderer, so tests use [`ScreensLogicPlugin`].
 pub struct ScreensPlugin;
@@ -153,16 +182,31 @@ pub struct ScreensPlugin;
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((EguiPlugin::default(), ScreensLogicPlugin));
-        // Let egui keep clicks and keystrokes it is using away from the world.
-        app.world_mut()
-            .resource_mut::<EguiGlobalSettings>()
-            .enable_absorb_bevy_input_system = true;
+        // Bind the primary egui context explicitly to `MainCamera` (never to
+        // offscreen render-to-texture cameras like the portrait studio), and
+        // let egui keep clicks and keystrokes it is using away from the world.
+        {
+            let mut egui_settings = app.world_mut().resource_mut::<EguiGlobalSettings>();
+            egui_settings.auto_create_primary_context = false;
+            egui_settings.enable_absorb_bevy_input_system = true;
+        }
         app.init_resource::<PlayerPreferences>()
-            .add_systems(Startup, portrait_studio::setup_portrait_studio)
+            .add_systems(
+                Startup,
+                (
+                    portrait_studio::setup_portrait_studio,
+                    automap_render::setup_automap_render,
+                ),
+            )
+            .add_systems(
+                PreUpdate,
+                attach_primary_egui_context.before(EguiPreUpdateSet::InitContexts),
+            )
             .add_systems(
                 Update,
                 (
                     apply_preferences,
+                    automap_render::sync_automap_texture.after(AcruxSet::Simulate),
                     (
                         portrait_studio::sync_portrait_studio,
                         portrait_studio::propagate_portrait_studio_layer,
@@ -172,5 +216,45 @@ impl Plugin for ScreensPlugin {
                 ),
             )
             .add_systems(EguiPrimaryContextPass, egui_system::draw_screens);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_attach_primary_egui_context_targets_main_camera_only() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_systems(PreUpdate, attach_primary_egui_context);
+
+        let offscreen = app
+            .world_mut()
+            .spawn((
+                portrait_studio::PortraitStudioCamera,
+                Camera3d::default(),
+                Camera {
+                    order: PORTRAIT_CAMERA_ORDER,
+                    is_active: false,
+                    ..default()
+                },
+            ))
+            .id();
+        let main = app
+            .world_mut()
+            .spawn((MainCamera, Camera3d::default()))
+            .id();
+
+        app.update();
+
+        assert!(
+            app.world().get::<PrimaryEguiContext>(main).is_some(),
+            "MainCamera must receive PrimaryEguiContext"
+        );
+        assert!(
+            app.world().get::<PrimaryEguiContext>(offscreen).is_none(),
+            "Offscreen PortraitStudioCamera must not receive PrimaryEguiContext"
+        );
     }
 }
