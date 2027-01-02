@@ -10,18 +10,22 @@
 //! [`super::minimap_math`] for the orientation convention.
 
 use super::minimap_math::{
-    Footprint, arrow_rotation, clamp_to_panel, scale_bar, terrain_color_with_slope, texel_to_world,
-    world_to_minimap,
+    Footprint, arrow_rotation, clamp_to_panel, classify_point_visibility, marker_visible_in_fog,
+    scale_bar, shade_fog_pixel, terrain_color_with_slope, texel_to_world, world_to_minimap,
 };
 use super::{MUTED_TEXT_COLOR, SCREEN_MARGIN_PX, TEXT_COLOR, label, panel};
 use crate::area_loader::{ActiveCampaign, WfcPieceEntity};
 use crate::session::{GameSession, InteractableEntity, Occluder};
 use crate::terrain_render::ActiveTerrainState;
 use acrux_domain::areas::AreaGenerator;
+use acrux_domain::automap::{AreaExploration, VisibilityTier};
 use acrux_domain::interaction::InteractableKind;
 use acrux_domain::types::{ContentId, DisplayUnit, EntityUid};
 use acrux_terrain::{TerrainSampler, road_mask, water_elevation_at};
 use bevy::asset::RenderAssetUsages;
+use bevy::picking::Pickable;
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::collections::HashMap;
@@ -48,6 +52,10 @@ const WALL_COLOR: [u8; 4] = [196, 188, 170, 255];
 /// The sliding map image node.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MinimapImage;
+
+/// Sent when the minimap viewport is clicked with the primary pointer button.
+#[derive(Message, Debug, Clone, Copy, Default)]
+pub struct MinimapPressed;
 
 /// The clipped map viewport that holds the image and markers.
 #[derive(Component, Debug, Clone, Copy, Default)]
@@ -106,6 +114,8 @@ struct SourceKey {
     sampler: usize,
     pieces: usize,
     level: i32,
+    explored_revision: u64,
+    fog_enabled: bool,
 }
 
 /// Cached minimap image placement and marker entities.
@@ -117,6 +127,7 @@ pub struct MinimapState {
     /// Number of times the image has been rasterized.
     pub generation: u32,
     markers: HashMap<(EntityUid, MarkerStyle), Entity>,
+    pin_markers: HashMap<EntityUid, Entity>,
 }
 
 pub(super) fn spawn(root: &mut ChildSpawnerCommands, unit: DisplayUnit) {
@@ -132,6 +143,7 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, unit: DisplayUnit) {
         frame
             .spawn((
                 MinimapViewport,
+                Pickable::default(),
                 Node {
                     width: Val::Px(PANEL_PX),
                     height: Val::Px(PANEL_PX),
@@ -140,6 +152,7 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, unit: DisplayUnit) {
                 },
                 BackgroundColor(Color::srgb(0.055, 0.055, 0.07)),
             ))
+            .observe(on_minimap_press)
             .with_children(|viewport| {
                 viewport.spawn((
                     MinimapImage,
@@ -188,7 +201,29 @@ fn lead_ground_position(session: &GameSession) -> Option<(Vec2, f32)> {
     Some((Vec2::new(position.x(), position.z()), position.y()))
 }
 
-fn outdoor_pixels(sampler: &TerrainSampler, center: Vec2) -> Vec<u8> {
+fn active_party_viewers(session: &GameSession) -> Vec<Vec2> {
+    session
+        .0
+        .party()
+        .map(|p| {
+            p.members()
+                .iter()
+                .filter(|m| m.hp > 0)
+                .map(|m| Vec2::new(m.position.x(), m.position.z()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn outdoor_pixels(
+    sampler: &TerrainSampler,
+    center: Vec2,
+    area_exp: Option<&AreaExploration>,
+    floor: i32,
+    active_viewers: &[Vec2],
+    sight_radius_m: f32,
+    fog_enabled: bool,
+) -> Vec<u8> {
     let heights: Vec<(Vec2, f32)> = (0..TEXTURE_PX * TEXTURE_PX)
         .map(|i| {
             let at = texel_to_world(
@@ -225,18 +260,37 @@ fn outdoor_pixels(sampler: &TerrainSampler, center: Vec2) -> Vec<u8> {
         };
         let grad = ((east - height) / texel_step_m).hypot((south - height) / texel_step_m);
         let slope_deg = grad.atan().to_degrees();
-        data.extend(terrain_color_with_slope(
+        let base = terrain_color_with_slope(
             height,
             water_elevation_at(at.x, at.y, stamps),
             road_mask(at.x, at.y, stamps),
             south_east - height,
             slope_deg,
-        ));
+        );
+        let tier = classify_point_visibility(
+            at,
+            area_exp,
+            floor,
+            active_viewers,
+            sight_radius_m,
+            fog_enabled,
+        );
+        data.extend(shade_fog_pixel(base, tier));
     }
     data
 }
 
-fn indoor_pixels(floors: &[Footprint], walls: &[Footprint], center: Vec2) -> Vec<u8> {
+#[allow(clippy::too_many_arguments)]
+fn indoor_pixels(
+    floors: &[Footprint],
+    walls: &[Footprint],
+    center: Vec2,
+    area_exp: Option<&AreaExploration>,
+    floor: i32,
+    active_viewers: &[Vec2],
+    sight_radius_m: f32,
+    fog_enabled: bool,
+) -> Vec<u8> {
     (0..TEXTURE_PX * TEXTURE_PX)
         .flat_map(|i| {
             let at = texel_to_world(
@@ -246,13 +300,22 @@ fn indoor_pixels(floors: &[Footprint], walls: &[Footprint], center: Vec2) -> Vec
                 center,
                 IMAGE_HALF_SPAN_M,
             );
-            if walls.iter().any(|f| f.contains(at)) {
+            let base = if walls.iter().any(|f| f.contains(at)) {
                 WALL_COLOR
             } else if floors.iter().any(|f| f.contains(at)) {
                 FLOOR_COLOR
             } else {
                 VOID_COLOR
-            }
+            };
+            let tier = classify_point_visibility(
+                at,
+                area_exp,
+                floor,
+                active_viewers,
+                sight_radius_m,
+                fog_enabled,
+            );
+            shade_fog_pixel(base, tier)
         })
         .collect()
 }
@@ -290,7 +353,10 @@ pub(super) fn update_minimap_image(
         return;
     };
 
-    let area = campaign.as_ref().and_then(|c| c.loaded_area_id.clone());
+    let area = campaign
+        .as_ref()
+        .and_then(|c| c.loaded_area_id.clone())
+        .or_else(|| session.0.area_id().cloned());
     let dungeon = campaign
         .as_ref()
         .and_then(|c| c.database.area(area.as_ref()?))
@@ -300,16 +366,22 @@ pub(super) fn update_minimap_image(
         });
     let (tile_m, level_m) = dungeon.unwrap_or((DEFAULT_TILE_M, DEFAULT_LEVEL_M));
     let sampler = terrain.as_ref().and_then(|t| t.sampler.clone());
+    let automap_cfg = session.0.automap_config();
+    let fog_enabled =
+        automap_cfg.fog_of_war_enabled && automap_cfg.minimap_uses_fog_of_war && area.is_some();
+    let level = if sampler.is_some() {
+        0
+    } else {
+        ((lead_y + 1.0) / level_m.max(0.1)).floor() as i32
+    };
     let key = SourceKey {
-        area,
+        area: area.clone(),
         sampler: sampler.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize),
         pieces: pieces.iter().len(),
         // Dungeon floors are stacked `level_m` apart; only the lead's is drawn.
-        level: if sampler.is_some() {
-            0
-        } else {
-            ((lead_y + 1.0) / level_m.max(0.1)).floor() as i32
-        },
+        level,
+        explored_revision: session.0.automap().explored_revision,
+        fog_enabled,
     };
 
     if state.source.as_ref() != Some(&key)
@@ -317,8 +389,25 @@ pub(super) fn update_minimap_image(
     {
         // Without image assets (headless) only the bookkeeping is maintained.
         if let Some(mut images) = images {
+            let area_exp = area
+                .as_ref()
+                .and_then(|id| session.0.automap().areas.get(id));
+            let active_viewers = active_party_viewers(&session);
+            let sight_radius_m = if sampler.is_some() {
+                automap_cfg.outdoor_reveal_radius_m
+            } else {
+                automap_cfg.indoor_reveal_radius_m
+            };
             let data = match &sampler {
-                Some(sampler) => outdoor_pixels(sampler, lead),
+                Some(sampler) => outdoor_pixels(
+                    sampler,
+                    lead,
+                    area_exp,
+                    level,
+                    &active_viewers,
+                    sight_radius_m,
+                    fog_enabled,
+                ),
                 None => {
                     let mut floors = Vec::new();
                     let mut walls = Vec::new();
@@ -344,7 +433,16 @@ pub(super) fn update_minimap_image(
                             });
                         }
                     }
-                    indoor_pixels(&floors, &walls, lead)
+                    indoor_pixels(
+                        &floors,
+                        &walls,
+                        lead,
+                        area_exp,
+                        level,
+                        &active_viewers,
+                        sight_radius_m,
+                        fog_enabled,
+                    )
                 }
             };
             commands
@@ -372,6 +470,7 @@ fn spawn_marker(
     style: MarkerStyle,
     corner: Vec2,
     turned: Rot2,
+    color: Color,
 ) -> Entity {
     let size = style.size_px();
     let marker = commands
@@ -387,7 +486,7 @@ fn spawn_marker(
                 border_radius: BorderRadius::all(Val::Percent(50.0)),
                 ..default()
             },
-            BackgroundColor(style.color()),
+            BackgroundColor(color),
             UiTransform::from_rotation(turned),
             ZIndex(match style {
                 MarkerStyle::Lead => 2,
@@ -414,20 +513,48 @@ fn spawn_marker(
     marker
 }
 
-/// Places party and interactable markers around the Lead Character.
+/// Places party, interactable, and player-pin markers around the Lead Character.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_minimap_markers(
     mut commands: Commands,
     session: Res<GameSession>,
+    campaign: Option<Res<ActiveCampaign>>,
     interactables: Query<(&InteractableEntity, &Transform)>,
     viewports: Query<Entity, With<MinimapViewport>>,
-    mut markers: Query<(&mut Node, &mut UiTransform), With<MarkerStyle>>,
+    mut markers: Query<(&mut Node, &mut UiTransform, &mut BackgroundColor), With<MarkerStyle>>,
+    mut pin_nodes: Query<(&mut Node, &mut BackgroundColor), Without<MarkerStyle>>,
     mut state: ResMut<MinimapState>,
 ) {
     let Ok(viewport) = viewports.single() else {
         return;
     };
-    let mut wanted: Vec<((EntityUid, MarkerStyle), Vec2, f32)> = Vec::new();
-    if let (Some(party), Some((lead, _))) = (session.0.party(), lead_ground_position(&session)) {
+    let mut wanted: Vec<((EntityUid, MarkerStyle), Vec2, f32, Color)> = Vec::new();
+    let mut wanted_pins: Vec<(EntityUid, Vec2, Color)> = Vec::new();
+    if let (Some(party), Some((lead, lead_y))) = (session.0.party(), lead_ground_position(&session))
+    {
+        let automap_cfg = session.0.automap_config();
+        let area_id = campaign
+            .as_ref()
+            .and_then(|c| c.loaded_area_id.clone())
+            .or_else(|| session.0.area_id().cloned());
+        let fog_enabled = automap_cfg.fog_of_war_enabled
+            && automap_cfg.minimap_uses_fog_of_war
+            && area_id.is_some();
+        let area_exp = area_id
+            .as_ref()
+            .and_then(|id| session.0.automap().areas.get(id));
+        let floor = session.0.floor_for_y(lead_y);
+        let active_viewers = active_party_viewers(&session);
+        let is_indoor = area_id
+            .as_ref()
+            .and_then(|id| campaign.as_ref()?.database.area(id))
+            .is_some_and(|a| matches!(a.generator, AreaGenerator::DungeonWfc(_)));
+        let sight_radius_m = if is_indoor {
+            automap_cfg.indoor_reveal_radius_m
+        } else {
+            automap_cfg.outdoor_reveal_radius_m
+        };
+
         for member in party.members() {
             let style = if member.uid == party.lead_member_uid() {
                 MarkerStyle::Lead
@@ -442,25 +569,53 @@ pub(super) fn update_minimap_markers(
             } else {
                 0.0
             };
-            wanted.push(((member.uid, style), inside, rotation));
+            wanted.push(((member.uid, style), inside, rotation, style.color()));
         }
         for (interactable, transform) in &interactables {
             let style = MarkerStyle::Interactable(interactable.kind);
             let at = Vec2::new(transform.translation.x, transform.translation.z);
+            let tier = classify_point_visibility(
+                at,
+                area_exp,
+                floor,
+                &active_viewers,
+                sight_radius_m,
+                fog_enabled,
+            );
+            if !marker_visible_in_fog(style, tier) {
+                continue;
+            }
             let projected = world_to_minimap(at, lead, PIXELS_PER_METER, PANEL_PX);
             if !clamp_to_panel(projected, PANEL_PX, 0.0).1 {
-                wanted.push(((interactable.uid, style), projected, 0.0));
+                let color = if tier == VisibilityTier::Explored {
+                    style.color().with_alpha(0.55)
+                } else {
+                    style.color()
+                };
+                wanted.push(((interactable.uid, style), projected, 0.0, color));
+            }
+        }
+        if let Some(area) = area_id.as_ref() {
+            for pin in session.0.automap().pins_in_area(area) {
+                if pin.floor_level != floor {
+                    continue;
+                }
+                let at = Vec2::new(pin.position[0], pin.position[1]);
+                let projected = world_to_minimap(at, lead, PIXELS_PER_METER, PANEL_PX);
+                if !clamp_to_panel(projected, PANEL_PX, 0.0).1 {
+                    wanted_pins.push((pin.id, projected, Color::srgb(0.98, 0.80, 0.28)));
+                }
             }
         }
     }
 
     let mut previous = std::mem::take(&mut state.markers);
-    for (key, position, rotation) in wanted {
+    for (key, position, rotation, color) in wanted {
         let corner = position - Vec2::splat(key.1.size_px() * 0.5);
         let turned = Rot2::radians(rotation);
         let entity = match previous.remove(&key) {
             Some(entity) => {
-                if let Ok((mut node, mut transform)) = markers.get_mut(entity) {
+                if let Ok((mut node, mut transform, mut bg)) = markers.get_mut(entity) {
                     let (left, top) = (Val::Px(corner.x), Val::Px(corner.y));
                     if node.left != left || node.top != top {
                         node.left = left;
@@ -469,15 +624,86 @@ pub(super) fn update_minimap_markers(
                     if transform.rotation != turned {
                         transform.rotation = turned;
                     }
+                    if bg.0 != color {
+                        bg.0 = color;
+                    }
                 }
                 entity
             }
-            None => spawn_marker(&mut commands, viewport, key.1, corner, turned),
+            None => spawn_marker(&mut commands, viewport, key.1, corner, turned, color),
         };
         state.markers.insert(key, entity);
     }
     for stale in previous.into_values() {
         commands.entity(stale).despawn();
+    }
+
+    let mut prev_pins = std::mem::take(&mut state.pin_markers);
+    for (pin_id, position, color) in wanted_pins {
+        let size = 6.0;
+        let corner = position - Vec2::splat(size * 0.5);
+        let entity = match prev_pins.remove(&pin_id) {
+            Some(entity) => {
+                if let Ok((mut node, mut bg)) = pin_nodes.get_mut(entity) {
+                    let (left, top) = (Val::Px(corner.x), Val::Px(corner.y));
+                    if node.left != left || node.top != top {
+                        node.left = left;
+                        node.top = top;
+                    }
+                    if bg.0 != color {
+                        bg.0 = color;
+                    }
+                }
+                entity
+            }
+            None => commands
+                .spawn((
+                    ChildOf(viewport),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(corner.x),
+                        top: Val::Px(corner.y),
+                        width: Val::Px(size),
+                        height: Val::Px(size),
+                        ..default()
+                    },
+                    BackgroundColor(color),
+                    ZIndex(1),
+                ))
+                .id(),
+        };
+        state.pin_markers.insert(pin_id, entity);
+    }
+    for stale in prev_pins.into_values() {
+        commands.entity(stale).despawn();
+    }
+}
+
+fn on_minimap_press(mut press: On<PointerPress>, mut pressed: MessageWriter<MinimapPressed>) {
+    if press.button == PointerButton::Primary {
+        pressed.write(MinimapPressed);
+        press.propagate(false);
+    }
+}
+
+/// Toggles the full-area Automap screen when the minimap viewport is clicked outside combat.
+pub(super) fn handle_minimap_click(
+    mut pressed: MessageReader<MinimapPressed>,
+    session: Res<GameSession>,
+    mut state: Option<ResMut<crate::screens::ScreenState>>,
+) {
+    let mut clicked = false;
+    for _ in pressed.read() {
+        clicked = true;
+    }
+    if !clicked || session.0.combat_active() || session.0.dialogue_active() {
+        return;
+    }
+    if let Some(ref mut state) = state {
+        if state.stack.top() == Some(&crate::screens::Screen::Title) {
+            return;
+        }
+        state.stack.toggle(crate::screens::Screen::Automap);
     }
 }
 
@@ -496,7 +722,7 @@ mod tests {
             half_extents: Vec2::splat(2.0),
             ..floor
         };
-        let data = indoor_pixels(&[floor], &[wall], Vec2::ZERO);
+        let data = indoor_pixels(&[floor], &[wall], Vec2::ZERO, None, 0, &[], 0.0, false);
         let side = TEXTURE_PX as usize;
         let texel = |x: usize, y: usize| &data[(y * side + x) * 4..(y * side + x) * 4 + 4];
         assert_eq!(data.len(), side * side * 4);

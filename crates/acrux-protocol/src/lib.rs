@@ -3,6 +3,7 @@
 
 //! Command and event protocol types for Acrux simulation boundaries.
 
+pub mod automap;
 pub mod build;
 pub mod combat;
 mod command;
@@ -10,6 +11,7 @@ pub mod companion;
 pub mod dialogue;
 pub mod economy;
 mod event;
+pub mod journal;
 pub mod quest;
 pub mod save;
 pub mod script;

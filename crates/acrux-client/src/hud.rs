@@ -119,6 +119,7 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         crate::session::ensure_session(app);
         app.add_message::<portraits::PortraitPressed>()
+            .add_message::<minimap::MinimapPressed>()
             .init_resource::<portraits::PortraitRoster>()
             .init_resource::<minimap::MinimapState>()
             .add_systems(Startup, spawn_hud)
@@ -128,6 +129,7 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     portraits::handle_portrait_presses.in_set(AcruxSet::Input),
+                    minimap::handle_minimap_click.in_set(AcruxSet::Input),
                     (
                         (portraits::rebuild_portraits, portraits::update_portraits).chain(),
                         status_bar::update_status_bar,

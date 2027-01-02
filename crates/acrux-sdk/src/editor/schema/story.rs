@@ -7,6 +7,14 @@ use super::content::*;
 use super::{Payload, Shape, Variant};
 
 static RADIUS: Shape = Shape::Float(3.0);
+static REVEAL_RADIUS: Shape = Shape::Float(12.0);
+static FLOOR_LEVEL: Shape = Shape::Int {
+    default: 0,
+    min: -10,
+    max: 10,
+};
+static JOURNAL_CATEGORY: Shape =
+    Shape::Choice(&["Quest", "Exploration", "People", "Lore", "PlayerNote"]);
 static TRUE_VALUE: Shape = Shape::Bool(true);
 static FLAG: Shape = Shape::Struct(&[("flag", &TEXT), ("value", &TRUE_VALUE)]);
 
@@ -292,6 +300,24 @@ static ACTION: Shape = Shape::Enum(&[
     Variant {
         name: "OpenSkillTraining",
         payload: Payload::Value(&NPC),
+    },
+    Variant {
+        name: "AddJournalEntry",
+        payload: Payload::Value(&Shape::Struct(&[
+            ("id", &TEXT),
+            ("category", &JOURNAL_CATEGORY),
+            ("title", &TEXT),
+            ("body", &MULTILINE),
+        ])),
+    },
+    Variant {
+        name: "RevealAreaMap",
+        payload: Payload::Value(&Shape::Struct(&[
+            ("area_id", &AREA),
+            ("center", &VEC2),
+            ("floor_level", &FLOOR_LEVEL),
+            ("radius_m", &REVEAL_RADIUS),
+        ])),
     },
     Variant {
         name: "TriggerEvent",

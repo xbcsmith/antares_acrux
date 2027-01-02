@@ -125,6 +125,14 @@ pub struct GameSnapshot {
     /// older saves.
     #[serde(default)]
     pub bodies: BTreeMap<String, SavedBody>,
+    /// Auto-recorded chronicle entries, tracked quest, and player notes. Absent
+    /// in older saves.
+    #[serde(default)]
+    pub journal: acrux_domain::journal::JournalLog,
+    /// Persistent fog-of-war exploration memory and player map pins. Absent in
+    /// older saves.
+    #[serde(default)]
+    pub automap: acrux_domain::automap::AutomapMemory,
 }
 
 /// A slain monster's body, remembered by the area it lies in.

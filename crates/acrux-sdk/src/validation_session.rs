@@ -28,6 +28,7 @@ pub(crate) fn validate_config(config: &GameConfig) -> Vec<CampaignValidationErro
         config.camera.validate(),
         config.controls.validate(),
         config.audio.validate(),
+        config.automap.validate(),
     ]
     .into_iter()
     .filter_map(Result::err)

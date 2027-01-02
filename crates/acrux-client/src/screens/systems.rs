@@ -173,6 +173,8 @@ pub fn handle_hotkeys(
     for (key, hotkey) in [
         (controls.keys.open_inventory, Hotkey::Inventory),
         (controls.keys.open_spellbook, Hotkey::SpellBook),
+        (controls.keys.open_journal, Hotkey::Journal),
+        (controls.keys.open_automap, Hotkey::Automap),
         (controls.keys.rest, Hotkey::Rest),
         (controls.keys.character_creation, Hotkey::Creation),
         (controls.keys.level_up, Hotkey::LevelUp),

@@ -10,8 +10,10 @@ use crate::interact::{DoorState, Pending, SimInteractable};
 use crate::movement::{FlatGround, MovementWorld};
 use crate::orders::formation_targets;
 use crate::route::Route;
-use acrux_domain::config::{ControlsConfig, KeyMap};
+use acrux_domain::automap::AutomapMemory;
+use acrux_domain::config::{AutomapConfig, ControlsConfig, KeyMap};
 use acrux_domain::formation::{FormationKind, PartyFollowMode};
+use acrux_domain::journal::JournalLog;
 use acrux_domain::party::{Party, PartyDefinition, PartyError, PartyMemberDef};
 use acrux_domain::types::{ContentId, EntityUid, GameTime, WorldPos};
 use acrux_protocol::snapshot::Lodger;
@@ -75,6 +77,22 @@ pub struct Simulation {
     pub(crate) quest_events: Vec<acrux_domain::quest::QuestEvent>,
     /// Monster the party reached for and is about to fight.
     pub(crate) ordered_attack: Option<EntityUid>,
+    /// Persistent journal chronicle, quest tracking, and player notes.
+    pub(crate) journal: JournalLog,
+    /// Persistent automap fog-of-war memory and player map pins.
+    pub(crate) automap: AutomapMemory,
+    /// Campaign automap fog-of-war settings.
+    pub(crate) automap_config: AutomapConfig,
+    /// Display name of the currently loaded area.
+    pub(crate) area_name: Option<String>,
+    /// Whether the currently loaded area is an indoor dungeon.
+    pub(crate) area_is_indoor: bool,
+    /// Vertical floor height in meters for indoor dungeon floor classification.
+    pub(crate) area_level_height_m: f32,
+    /// Solid dungeon wall cells `(floor_level, gx, gz)` for line-of-sight occlusion.
+    pub(crate) area_wall_cells: BTreeSet<(i32, i32, i32)>,
+    /// Last `(floor_level, [x, z])` where each party member triggered a fog-of-war reveal.
+    pub(crate) last_reveal_positions: BTreeMap<EntityUid, (i32, [f32; 2])>,
 }
 
 impl Simulation {
@@ -127,6 +145,14 @@ impl Simulation {
             memory: Default::default(),
             quest_events: Vec::new(),
             ordered_attack: None,
+            journal: JournalLog::default(),
+            automap: AutomapMemory::default(),
+            automap_config: AutomapConfig::default(),
+            area_name: None,
+            area_is_indoor: false,
+            area_level_height_m: 4.0,
+            area_wall_cells: BTreeSet::new(),
+            last_reveal_positions: BTreeMap::new(),
         }
     }
 
@@ -373,7 +399,10 @@ impl Simulation {
             member.yaw_rad = yaw_rad;
         }
         self.reset_orders();
-        Ok(&*self.party.insert(party))
+        self.party = Some(party);
+        let mut ignored = Vec::new();
+        self.reveal_around_party(&mut ignored);
+        self.party.as_ref().ok_or(PartyError::EmptySlot(0))
     }
 
     /// Builds a new party from its definition, leaving quartered companions at
@@ -432,6 +461,11 @@ impl Simulation {
         self.waypoints.clear();
         self.triggers.clear();
         self.scripts.clear_area();
+        self.area_name = None;
+        self.area_is_indoor = false;
+        self.area_level_height_m = 4.0;
+        self.area_wall_cells.clear();
+        self.last_reveal_positions.clear();
         // An attack left behind with its area is fought afresh.
         if let Some(siege) = &mut self.stronghold.siege {
             siege.engaged = false;
@@ -543,6 +577,8 @@ impl Simulation {
                     self.pass_seconds(travel.saturating_mul(60), &mut events);
                 }
                 self.economy.area_id = Some(area_id.clone());
+                self.last_reveal_positions.clear();
+                self.record_area_discovery(&area_id, &mut events);
                 events.push(GameEvent::AreaLoaded { area_id });
             }
             GameCommand::MoveEntity { entity_uid, target } => {
@@ -616,6 +652,8 @@ impl Simulation {
             GameCommand::Stronghold(command) => {
                 self.handle_stronghold(command, world, &mut events);
             }
+            GameCommand::Journal(command) => self.handle_journal(command, &mut events),
+            GameCommand::Automap(command) => self.handle_automap(command, &mut events),
         }
         self.start_ordered_attack(world, &mut events);
         self.settle_fought_siege(&mut events, 0);
@@ -624,6 +662,8 @@ impl Simulation {
         self.dispatch_scripts(Vec::new(), scan_from, world, &mut events);
         self.process_npc_combat_switches(world, &mut events);
         self.update_quests(advancing, &mut events);
+        self.record_journal_hooks(&mut events);
+        self.reveal_around_party(&mut events);
         events
     }
 

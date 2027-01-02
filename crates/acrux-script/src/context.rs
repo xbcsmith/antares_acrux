@@ -12,6 +12,7 @@
 //! from the [`ScriptWorld`] and replays the run from the start. Runs are
 //! deterministic and side-effect free, so replay is transparent to scripts.
 
+use acrux_domain::journal::JournalCategory;
 use acrux_domain::types::ContentId;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -233,6 +234,28 @@ pub enum ScriptCommand {
     TriggerSiege {
         /// Siege identifier; `None` picks the first one defined.
         siege_id: Option<ContentId>,
+    },
+    /// Record a journal entry (`ctx.add_journal_entry(...)`).
+    AddJournalEntry {
+        /// Deduplication key.
+        dedup_key: String,
+        /// Entry category.
+        category: JournalCategory,
+        /// Entry title.
+        title: String,
+        /// Entry body text.
+        body: String,
+    },
+    /// Reveal a fog-of-war region on the automap (`ctx.reveal_map(...)`).
+    RevealMap {
+        /// Area identifier.
+        area_id: ContentId,
+        /// World `[x, z]` center in meters.
+        center: [f32; 2],
+        /// Dungeon floor level.
+        floor_level: i32,
+        /// Reveal radius in meters.
+        radius_m: f32,
     },
 }
 
@@ -629,4 +652,39 @@ pub(crate) fn register_api(engine: &mut Engine) {
             siege_id: Some(id(&siege)?),
         })
     });
+    engine.register_fn(
+        "add_journal_entry",
+        |c: ScriptContext, dedup_key: S, category: S, title: S, body: S| {
+            let category = match category.to_ascii_lowercase().as_str() {
+                "quest" => JournalCategory::Quest,
+                "exploration" => JournalCategory::Exploration,
+                "people" => JournalCategory::People,
+                "lore" => JournalCategory::Lore,
+                _ => {
+                    return Err(rt_err(format!(
+                        "invalid journal category `{category}` (expected quest, exploration, people, or lore)"
+                    )));
+                }
+            };
+            c.push(ScriptCommand::AddJournalEntry {
+                dedup_key: dedup_key.to_string(),
+                category,
+                title: title.to_string(),
+                body: body.to_string(),
+            })
+        },
+    );
+    engine.register_fn(
+        "reveal_map",
+        |c: ScriptContext, area_id: S, x: f64, z: f64, floor_level: i64, radius_m: f64| {
+            let floor_level = i32::try_from(floor_level)
+                .map_err(|_| rt_err(format!("invalid floor_level {floor_level}")))?;
+            c.push(ScriptCommand::RevealMap {
+                area_id: id(&area_id)?,
+                center: [x as f32, z as f32],
+                floor_level,
+                radius_m: radius_m as f32,
+            })
+        },
+    );
 }

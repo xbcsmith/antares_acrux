@@ -8,15 +8,19 @@
 
 use super::creation::{CreationDraft, CreationEdit};
 use super::routing::{NpcRole, Screen, ScreenStack};
+use super::view_journal::{ChronicleFilter, JournalTab, QuestFilter};
 use super::view_stronghold::StrongholdTab;
+use acrux_domain::automap::MapPinIcon;
 use acrux_domain::config::KeyAction;
 use acrux_domain::inventory::EquipSlot;
 use acrux_domain::party::Party;
 use acrux_domain::resources::RestDuration;
 use acrux_domain::types::{ContentId, EntityUid};
+use acrux_protocol::automap::AutomapCommand;
 use acrux_protocol::build::{BuildCommand, BuildEvent};
 use acrux_protocol::combat::CombatCommand;
 use acrux_protocol::economy::EconomyCommand;
+use acrux_protocol::journal::JournalCommand;
 use acrux_protocol::save::{SaveCommand, SaveEvent, SaveSlotInfo};
 use acrux_protocol::stronghold::StrongholdCommand;
 use acrux_protocol::{GameCommand, GameEvent};
@@ -40,6 +44,48 @@ pub enum CharacterSheetTab {
     Stats,
     /// Character profile metadata and narrative backstory.
     Bio,
+}
+
+/// Layer visibility toggles for the full-area Automap screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutomapLayers {
+    /// Show NPC markers.
+    pub npcs: bool,
+    /// Show door markers.
+    pub doors: bool,
+    /// Show container markers.
+    pub containers: bool,
+    /// Show tracked quest objective markers.
+    pub quest_objectives: bool,
+    /// Show player-placed map pins.
+    pub pins: bool,
+}
+
+impl Default for AutomapLayers {
+    fn default() -> Self {
+        Self {
+            npcs: true,
+            doors: true,
+            containers: true,
+            quest_objectives: true,
+            pins: true,
+        }
+    }
+}
+
+/// Inline pin editor draft state on the Automap screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomapPinDraft {
+    /// Existing pin ID when editing, or `None` when creating.
+    pub id: Option<EntityUid>,
+    /// World `[x, z]` coordinates in meters.
+    pub position: [f32; 2],
+    /// Short pin label.
+    pub label: String,
+    /// Optional longer note.
+    pub note: String,
+    /// Pin icon category.
+    pub icon: MapPinIcon,
 }
 
 /// Something the player did on a screen.
@@ -217,6 +263,126 @@ pub enum ScreenAction {
     },
     /// Rotate the 3D full-model portrait on the Character Sheet by `delta` radians.
     RotatePortrait(f32),
+    /// Switch the Auto Journal top-level tab.
+    JournalTab(JournalTab),
+    /// Switch the Journal Quests filter (`Active` / `Completed`).
+    JournalQuestFilter(QuestFilter),
+    /// Switch the Journal Chronicle category filter.
+    JournalChronicleFilter(ChronicleFilter),
+    /// Update the Journal search box text.
+    JournalSearch(String),
+    /// Select a quest in the Journal list.
+    SelectQuest(ContentId),
+    /// Select a chronicle entry in the Journal list.
+    SelectJournalEntry(EntityUid),
+    /// Select an existing player note for editing.
+    SelectNoteForEdit {
+        /// Note identifier.
+        id: EntityUid,
+        /// Existing title.
+        title: String,
+        /// Existing body.
+        body: String,
+    },
+    /// Clear the note editor to compose a new note.
+    NewJournalNote,
+    /// Update the note editor draft title.
+    SetNoteDraftTitle(String),
+    /// Update the note editor draft body.
+    SetNoteDraftBody(String),
+    /// Submit a new player note to the simulation.
+    AddJournalNote {
+        /// Note title.
+        title: String,
+        /// Note body.
+        body: String,
+        /// Optional area identifier.
+        area_id: Option<ContentId>,
+    },
+    /// Submit edits to an existing player note.
+    EditJournalNote {
+        /// Note identifier.
+        id: EntityUid,
+        /// Updated title.
+        title: String,
+        /// Updated body.
+        body: String,
+    },
+    /// Delete an existing player note.
+    DeleteJournalNote(EntityUid),
+    /// Track or untrack a quest on the HUD and Automap.
+    TrackQuest(Option<ContentId>),
+    /// Open the Automap centered on `area_id` and `position`.
+    FocusAutomapOn {
+        /// Target area.
+        area_id: ContentId,
+        /// World `[x, z]` target in meters.
+        position: [f32; 2],
+    },
+    /// Select an area to inspect on the Automap.
+    AutomapSelectArea(ContentId),
+    /// Select a dungeon floor level on the Automap.
+    AutomapSelectFloor(i32),
+    /// Pan the Automap view center in world `[x, z]` meters.
+    AutomapPan([f32; 2]),
+    /// Set the Automap zoom multiplier.
+    AutomapZoom(f32),
+    /// Update Automap layer visibility toggles.
+    AutomapSetLayers(AutomapLayers),
+    /// Toggle `"+ Add Pin"` click-placement mode.
+    AutomapToggleAddPin,
+    /// Open the inline pin editor for a new or existing pin.
+    AutomapOpenPinEditor {
+        /// Existing pin ID, or `None` for a new pin.
+        id: Option<EntityUid>,
+        /// World `[x, z]` position in meters.
+        position: [f32; 2],
+        /// Initial label.
+        label: String,
+        /// Initial note.
+        note: String,
+        /// Initial icon.
+        icon: MapPinIcon,
+    },
+    /// Update the inline pin editor draft fields.
+    AutomapUpdatePinDraft {
+        /// Draft label.
+        label: String,
+        /// Draft note.
+        note: String,
+        /// Draft icon.
+        icon: MapPinIcon,
+    },
+    /// Close the inline pin editor without saving.
+    AutomapClosePinEditor,
+    /// Add a new player map pin via simulation command.
+    AddAutomapPin {
+        /// Target area.
+        area_id: ContentId,
+        /// Floor level.
+        floor_level: i32,
+        /// World `[x, z]` coordinates.
+        position: [f32; 2],
+        /// Pin label.
+        label: String,
+        /// Pin note.
+        note: String,
+        /// Pin icon.
+        icon: MapPinIcon,
+    },
+    /// Edit an existing player map pin via simulation command.
+    EditAutomapPin {
+        /// Pin identifier.
+        id: EntityUid,
+        /// Updated label.
+        label: String,
+        /// Updated note.
+        note: String,
+        /// Updated icon.
+        icon: MapPinIcon,
+    },
+    /// Remove an existing player map pin via simulation command.
+    RemoveAutomapPin(EntityUid),
 }
 
 /// A spell chosen in the spellbook during combat, for the tactical bar to aim.
@@ -290,6 +456,40 @@ pub struct ScreenState {
     pub stronghold_tab: StrongholdTab,
     /// Gold the treasury buttons move; `None` uses the default.
     pub treasury_amount: Option<u64>,
+    /// Active tab on the Journal screen.
+    pub journal_tab: JournalTab,
+    /// Active quest filter on the Journal screen.
+    pub journal_quest_filter: QuestFilter,
+    /// Active chronicle category filter on the Journal screen.
+    pub journal_chronicle_filter: ChronicleFilter,
+    /// Search query on the Journal screen.
+    pub journal_search: String,
+    /// Currently selected quest in the Journal list.
+    pub selected_quest: Option<ContentId>,
+    /// Currently selected chronicle entry in the Journal list.
+    pub selected_journal_entry: Option<EntityUid>,
+    /// Draft title in the Journal note editor.
+    pub note_draft_title: String,
+    /// Draft body in the Journal note editor.
+    pub note_draft_body: String,
+    /// Note identifier currently loaded in the Journal note editor.
+    pub editing_note_id: Option<EntityUid>,
+    /// Pending focus target `(area_id, [x, z])` for the Automap screen.
+    pub automap_focus: Option<(ContentId, [f32; 2])>,
+    /// Currently selected area on the Automap screen.
+    pub automap_area: Option<ContentId>,
+    /// Currently selected dungeon floor level on the Automap screen.
+    pub automap_floor: i32,
+    /// World `[x, z]` pan center on the Automap screen.
+    pub automap_pan: [f32; 2],
+    /// Zoom multiplier (`0.5..=4.0`) on the Automap screen.
+    pub automap_zoom: f32,
+    /// Layer toggles on the Automap screen.
+    pub automap_layers: AutomapLayers,
+    /// Whether clicking the Automap canvas places a new pin.
+    pub automap_adding_pin: bool,
+    /// Open inline pin editor draft, if any.
+    pub automap_pin_editor: Option<AutomapPinDraft>,
 }
 
 impl Default for ScreenState {
@@ -315,6 +515,23 @@ impl Default for ScreenState {
             creation: CreationDraft::default(),
             stronghold_tab: StrongholdTab::default(),
             treasury_amount: None,
+            journal_tab: JournalTab::default(),
+            journal_quest_filter: QuestFilter::default(),
+            journal_chronicle_filter: ChronicleFilter::default(),
+            journal_search: String::new(),
+            selected_quest: None,
+            selected_journal_entry: None,
+            note_draft_title: String::new(),
+            note_draft_body: String::new(),
+            editing_note_id: None,
+            automap_focus: None,
+            automap_area: None,
+            automap_floor: 0,
+            automap_pan: [0.0, 0.0],
+            automap_zoom: 1.0,
+            automap_layers: AutomapLayers::default(),
+            automap_adding_pin: false,
+            automap_pin_editor: None,
         }
     }
 }
@@ -696,6 +913,150 @@ impl ScreenState {
                 self.confirm_delete = None;
                 out.commands
                     .push(GameCommand::Save(SaveCommand::Delete { slot }));
+            }
+            ScreenAction::JournalTab(tab) => self.journal_tab = tab,
+            ScreenAction::JournalQuestFilter(filter) => self.journal_quest_filter = filter,
+            ScreenAction::JournalChronicleFilter(filter) => {
+                self.journal_chronicle_filter = filter;
+            }
+            ScreenAction::JournalSearch(query) => self.journal_search = query,
+            ScreenAction::SelectQuest(id) => self.selected_quest = Some(id),
+            ScreenAction::SelectJournalEntry(id) => self.selected_journal_entry = Some(id),
+            ScreenAction::SelectNoteForEdit { id, title, body } => {
+                self.editing_note_id = Some(id);
+                self.note_draft_title = title;
+                self.note_draft_body = body;
+            }
+            ScreenAction::NewJournalNote => {
+                self.editing_note_id = None;
+                self.note_draft_title.clear();
+                self.note_draft_body.clear();
+            }
+            ScreenAction::SetNoteDraftTitle(title) => self.note_draft_title = title,
+            ScreenAction::SetNoteDraftBody(body) => self.note_draft_body = body,
+            ScreenAction::AddJournalNote {
+                title,
+                body,
+                area_id,
+            } => {
+                self.notice = None;
+                self.editing_note_id = None;
+                self.note_draft_title.clear();
+                self.note_draft_body.clear();
+                out.commands
+                    .push(GameCommand::Journal(JournalCommand::AddNote {
+                        title,
+                        body,
+                        area_id,
+                    }));
+            }
+            ScreenAction::EditJournalNote { id, title, body } => {
+                self.notice = None;
+                out.commands
+                    .push(GameCommand::Journal(JournalCommand::EditNote {
+                        id,
+                        title,
+                        body,
+                    }));
+            }
+            ScreenAction::DeleteJournalNote(id) => {
+                self.notice = None;
+                if self.editing_note_id == Some(id) {
+                    self.editing_note_id = None;
+                    self.note_draft_title.clear();
+                    self.note_draft_body.clear();
+                }
+                out.commands
+                    .push(GameCommand::Journal(JournalCommand::DeleteNote { id }));
+            }
+            ScreenAction::TrackQuest(quest_id) => {
+                self.notice = None;
+                out.commands
+                    .push(GameCommand::Journal(JournalCommand::TrackQuest {
+                        quest_id,
+                    }));
+            }
+            ScreenAction::FocusAutomapOn { area_id, position } => {
+                self.automap_focus = Some((area_id, position));
+                self.stack.open(Screen::Automap);
+            }
+            ScreenAction::AutomapSelectArea(area_id) => {
+                self.automap_area = Some(area_id);
+                self.automap_floor = 0;
+                self.automap_pin_editor = None;
+            }
+            ScreenAction::AutomapSelectFloor(floor) => self.automap_floor = floor,
+            ScreenAction::AutomapPan(pan) => self.automap_pan = pan,
+            ScreenAction::AutomapZoom(zoom) => self.automap_zoom = zoom.clamp(0.5, 4.0),
+            ScreenAction::AutomapSetLayers(layers) => self.automap_layers = layers,
+            ScreenAction::AutomapToggleAddPin => {
+                self.automap_adding_pin = !self.automap_adding_pin;
+            }
+            ScreenAction::AutomapOpenPinEditor {
+                id,
+                position,
+                label,
+                note,
+                icon,
+            } => {
+                self.automap_adding_pin = false;
+                self.automap_pin_editor = Some(AutomapPinDraft {
+                    id,
+                    position,
+                    label,
+                    note,
+                    icon,
+                });
+            }
+            ScreenAction::AutomapUpdatePinDraft { label, note, icon } => {
+                if let Some(ref mut draft) = self.automap_pin_editor {
+                    draft.label = label;
+                    draft.note = note;
+                    draft.icon = icon;
+                }
+            }
+            ScreenAction::AutomapClosePinEditor => self.automap_pin_editor = None,
+            ScreenAction::AddAutomapPin {
+                area_id,
+                floor_level,
+                position,
+                label,
+                note,
+                icon,
+            } => {
+                self.notice = None;
+                self.automap_pin_editor = None;
+                out.commands
+                    .push(GameCommand::Automap(AutomapCommand::AddPin {
+                        area_id,
+                        floor_level,
+                        position,
+                        label,
+                        note,
+                        icon,
+                    }));
+            }
+            ScreenAction::EditAutomapPin {
+                id,
+                label,
+                note,
+                icon,
+            } => {
+                self.notice = None;
+                self.automap_pin_editor = None;
+                out.commands
+                    .push(GameCommand::Automap(AutomapCommand::EditPin {
+                        id,
+                        label,
+                        note,
+                        icon,
+                    }));
+            }
+            ScreenAction::RemoveAutomapPin(id) => {
+                self.notice = None;
+                self.automap_pin_editor = None;
+                out.commands
+                    .push(GameCommand::Automap(AutomapCommand::RemovePin { id }));
             }
         }
         out

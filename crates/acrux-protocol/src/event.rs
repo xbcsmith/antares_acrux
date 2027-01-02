@@ -141,4 +141,8 @@ pub enum GameEvent {
     Build(crate::build::BuildEvent),
     /// A stronghold event (Phase 7).
     Stronghold(crate::stronghold::StrongholdEvent),
+    /// A journal entry or quest tracking event.
+    Journal(crate::journal::JournalEvent),
+    /// An automap pin or fog-of-war reveal event.
+    Automap(crate::automap::AutomapEvent),
 }

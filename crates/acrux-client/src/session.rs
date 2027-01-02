@@ -278,6 +278,7 @@ impl Plugin for SessionPlugin {
         let mut simulation = Simulation::new(0);
         simulation.set_controls(settings.controls.clone());
         simulation.set_search_bodies(settings.search_bodies);
+        simulation.set_automap_config(settings.automap);
         simulation.time.hour = settings.initial_hour % 24;
 
         app.insert_resource(CameraState {

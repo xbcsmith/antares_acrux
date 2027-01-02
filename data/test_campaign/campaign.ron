@@ -22,6 +22,8 @@
         toggle_hold: H,
         open_inventory: I,
         open_spellbook: B,
+        open_journal: J,
+        open_automap: M,
         rest: R,
         character_creation: N,
         level_up: U,

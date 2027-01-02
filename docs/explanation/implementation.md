@@ -2376,3 +2376,80 @@ flanking, boss no-flee enforcement, reload suppression, and SDK configuration:
   `wayfarer_tunic`, `wayfarer_cloak`, `crypt_hood`, `crypt_robe`, `crypt_cloak`)
   and assigned distinct models and layered `equipment` outfits to every NPC in
   `outdoor_meadow` and `dungeon_crypt` (87 total models in `models.ron`).
+
+---
+
+## Auto Journal and Automap with Persistent Fog of War
+
+Implemented the Auto Journal (`J`) and Automap (`M`) with persistent 3-tier
+fog-of-war across `acrux-domain`, `acrux-protocol`, `acrux-script`, `acrux-sim`,
+`acrux-sdk`, and `acrux-client`:
+
+- **Domain Models, Config, and Protocol (`crates/acrux-domain/src/journal.rs`,
+  `crates/acrux-domain/src/automap.rs`, `crates/acrux-domain/src/config.rs`,
+  `crates/acrux-domain/src/campaign.rs`, `crates/acrux-domain/src/dialogue.rs`,
+  `crates/acrux-protocol/src/journal.rs`,
+  `crates/acrux-protocol/src/automap.rs`, `crates/acrux-protocol/src/snapshot.rs`)**:
+  - Added `JournalLog`, `JournalEntry`, `JournalCategory`, and
+    `sanitize_journal_text` with deduplicated auto-recording, oldest
+    auto-entry eviction at 500 entries, player-note CRUD, and `tracked_quest`.
+  - Added `AutomapMemory`, `AreaExploration`, `MapPin`, `MapPinIcon`,
+    `VisibilityTier`, `2.0 m` grid indexing (`16 x 16` cell chunks as
+    `[u64; 4]`), and 2D Bresenham wall-occluded `reveal_disc`.
+  - Added `AutomapConfig` (`fog_of_war_enabled`, `minimap_uses_fog_of_war`,
+    `outdoor_reveal_radius_m`, `indoor_reveal_radius_m`) to `GameConfig`,
+    `KeyMap::open_journal` (`J`), and `KeyMap::open_automap` (`M`).
+  - Added `DialogueAction::{AddJournalEntry, RevealAreaMap}`,
+    `JournalCommand`/`JournalEvent`, `AutomapCommand`/`AutomapEvent`, and
+    `GameSnapshot` persistence.
+- **Authoritative Simulation and Scripting (`crates/acrux-sim/src/journal.rs`,
+  `crates/acrux-sim/src/automap.rs`, `crates/acrux-sim/src/simulation.rs`,
+  `crates/acrux-sim/src/save_game.rs`, `crates/acrux-sim/src/scripting/apply.rs`,
+  `crates/acrux-script/src/context.rs`)**:
+  - Auto-records area discoveries, quest lifecycle updates (clearing
+    `tracked_quest` on completion), and NPC first meetings with role summaries.
+  - Reveals fog-of-war discs around living party members on spawn, area load,
+    and movement (`>= 0.5 m` or floor change), honoring indoor dungeon wall
+    occluder cells registered by `setup_area_session` in `party.rs`.
+  - Added Rhai `ctx.add_journal_entry` and `ctx.reveal_map`.
+- **Minimap Fog of War, Journal UI, and Full-Area Automap UI
+  (`crates/acrux-client/src/hud/minimap_math.rs`,
+  `crates/acrux-client/src/hud/minimap.rs`,
+  `crates/acrux-client/src/screens/view_journal.rs`,
+  `crates/acrux-client/src/screens/draw_journal.rs`,
+  `crates/acrux-client/src/screens/automap_render.rs`,
+  `crates/acrux-client/src/screens/draw_automap.rs`)**:
+  - Upgraded the HUD minimap with 3-tier fog shading (`Unexplored`, `Explored`
+    shroud, `ActiveVision`), marker filtering/dimming, player pin rendering,
+    and click-to-toggle `Screen::Automap`.
+  - Added the `820 x 520` px Journal screen (`Quests`, `Chronicle`, `Notes`
+    tabs, search, quest tracking, `"Show on Map"` handoff, and editable player
+    notes).
+  - Added the `860 x 600` px interactive Automap screen with `512 x 512` area
+    rasterization, visited-area switching, multi-floor dungeon switching,
+    pan/zoom, layer toggles, tracked-quest markers, and right-click/inline pin
+    editing.
+- **SDK Schemas, Validation, and Test Campaign (`crates/acrux-sdk/src/`,
+  `data/test_campaign/`)**:
+  - Added `KEY_MAP`, `AUTOMAP_CONFIG`, and `DialogueAction` schemas and
+    validation rules, and updated `data/test_campaign/` with bindings, quest
+    journal descriptions across all quests, and Elder Maren's lore clue.
+- **Follow-up Functional Gap Fixes**:
+  - Propagated `AutomapConfig` during `SessionPlugin::build`, added NPC
+    first-meeting recording on `DialogueEvent::Started`, and sanitized
+    `set_area_metadata` updates.
+  - Fixed first-frame alpha dimming on newly spawned explored minimap markers,
+    passed campaign area display names to the Journal and Automap UIs, and
+    cleared note drafts after saving a new player note.
+  - Cached and deterministically rebuilt `DungeonWfc` floor/wall footprints for
+    previously visited dungeons, tracked quantized active-viewer cells for
+    Automap shroud invalidation, fixed non-current outdoor area bounds,
+    restricted pin placement to explored cells, added pulsing tracked-quest
+    rings, and added direct delete buttons in the Automap pin sidebar.
+  - Fixed a startup `bevy_egui` primary-context camera race by disabling
+    `auto_create_primary_context` in `ScreensPlugin` and explicitly attaching
+    `PrimaryEguiContext` to `MainCamera` in `PreUpdate` before
+    `EguiPreUpdateSet::InitContexts`, preventing the inactive offscreen
+    `PortraitStudioCamera` from capturing `Screen::Title` and blocking
+    exploration controls. Also guarded `handle_minimap_click` against active
+    dialogue and `Screen::Title`.

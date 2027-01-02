@@ -9,6 +9,7 @@
 pub mod ai;
 pub mod areas;
 pub mod audio;
+pub mod automap;
 pub mod banter;
 pub mod campaign;
 pub mod character;
@@ -23,6 +24,7 @@ pub mod formation;
 pub mod interaction;
 pub mod inventory;
 pub mod items;
+pub mod journal;
 pub mod levels;
 pub mod magic;
 pub mod models;

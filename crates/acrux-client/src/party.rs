@@ -10,7 +10,7 @@ use crate::actors::{
 };
 use crate::area_loader::{
     ActiveCampaign, AreaActorEntity, AreaEntity, AreaInteractableEntity, AreaWaypointEntity,
-    spawn_area_actor,
+    WfcPieceEntity, spawn_area_actor,
 };
 use crate::combat_anim::{CombatPose, expire_combat_poses, lay_down_bodies, start_combat_poses};
 use crate::doors::{DoorPanel, apply_door_events, set_door_open};
@@ -23,8 +23,8 @@ use crate::navigation::HostWorld;
 use crate::procedural_models::{ModelVisualParams, attach_actor_visual, stable_variant_seed};
 use crate::screens::ScreenTargets;
 use crate::session::{
-    AcruxSet, CameraState, ClientSettings, GameLog, GameSession, InteractableEntity, PartyAvatar,
-    SimCommand, SimEvent, WorldLayer, ensure_session,
+    AcruxSet, CameraState, ClientSettings, GameLog, GameSession, InteractableEntity, Occluder,
+    PartyAvatar, SimCommand, SimEvent, WorldLayer, ensure_session,
 };
 use crate::sky::SkyClock;
 use crate::terrain_render::{ActiveTerrainState, TerrainFocus};
@@ -219,6 +219,7 @@ fn setup_area_session(
     waypoints: Query<(&AreaWaypointEntity, &Transform)>,
     actors: Query<(Entity, &AreaActorEntity, &Transform)>,
     props: Query<(Entity, &AreaInteractableEntity, &Transform)>,
+    pieces: Query<(&Transform, Option<&Occluder>), With<WfcPieceEntity>>,
 ) {
     let Some(campaign) = campaign else {
         return;
@@ -261,6 +262,56 @@ fn setup_area_session(
         state.rules_loaded = true;
     }
     session.0.clear_area();
+    session
+        .0
+        .set_automap_config(campaign.database.config.automap);
+    let (is_indoor, level_height_m) = match &area.generator {
+        acrux_domain::areas::AreaGenerator::DungeonWfc(cfg) => (true, cfg.level_height_m),
+        acrux_domain::areas::AreaGenerator::Outdoor(_) => (false, 4.0),
+    };
+    session.0.set_area_metadata(
+        area.id.clone(),
+        area.name.clone(),
+        is_indoor,
+        level_height_m,
+    );
+    if is_indoor {
+        let mut wall_cells = std::collections::BTreeSet::new();
+        let cell_m = acrux_domain::automap::AUTOMAP_CELL_SIZE_M;
+        for (transform, occluder) in &pieces {
+            let Some(occ) = occluder else {
+                continue;
+            };
+            if occ.half_extents.y <= 0.5 {
+                continue;
+            }
+            let floor = session.0.floor_for_y(transform.translation.y);
+            let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+            let (sin_y, cos_y) = yaw.sin_cos();
+            let hx = occ.half_extents.x;
+            let hz = occ.half_extents.z;
+            let ax = (hx * cos_y).abs() + (hz * sin_y).abs();
+            let az = (hx * sin_y).abs() + (hz * cos_y).abs();
+            let cx = transform.translation.x;
+            let cz = transform.translation.z;
+            let gx0 = ((cx - ax) / cell_m).floor() as i32;
+            let gx1 = ((cx + ax) / cell_m).floor() as i32;
+            let gz0 = ((cz - az) / cell_m).floor() as i32;
+            let gz1 = ((cz + az) / cell_m).floor() as i32;
+            for gz in gz0..=gz1 {
+                for gx in gx0..=gx1 {
+                    let wx = (gx as f32 + 0.5) * cell_m - cx;
+                    let wz = (gz as f32 + 0.5) * cell_m - cz;
+                    let lx = wx * cos_y + wz * sin_y;
+                    let lz = -wx * sin_y + wz * cos_y;
+                    if lx.abs() <= hx + cell_m * 0.25 && lz.abs() <= hz + cell_m * 0.25 {
+                        wall_cells.insert((floor, gx, gz));
+                    }
+                }
+            }
+        }
+        session.0.set_area_wall_cells(wall_cells);
+    }
     let spawn_pos = WorldPos::from_xyz(spawn.x, spawn.y, spawn.z);
     match (&campaign.database.party, state.keep_party) {
         (_, true) => {

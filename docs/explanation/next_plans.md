@@ -293,3 +293,5 @@ we handle the dialogues for NPCs.
 
 - Auto Journal and Automap
 - Fog of War
+
+- Barrelmancy

@@ -259,6 +259,8 @@ impl Simulation {
             lodgers: self.lodgers.clone(),
             key_map: self.key_overrides.clone(),
             bodies: self.saved_bodies(),
+            journal: self.journal.clone(),
+            automap: self.automap.clone(),
         }
     }
 
@@ -311,6 +313,9 @@ impl Simulation {
         self.stronghold = snapshot.stronghold;
         self.lodgers = snapshot.lodgers;
         self.key_overrides = snapshot.key_map;
+        self.journal = snapshot.journal;
+        self.automap = snapshot.automap;
+        self.last_reveal_positions.clear();
         self.siege_attackers.clear();
         self.found_stronghold();
         self.steer = [0.0; 2];

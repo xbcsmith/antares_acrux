@@ -7,7 +7,18 @@
             1: (
                 text: "Goblins trouble us. Will you help?",
                 choices: [
-                    (text: "We will.", actions: [StartQuest("goblin_trouble")]),
+                    (
+                        text: "We will.",
+                        actions: [
+                            StartQuest("goblin_trouble"),
+                            AddJournalEntry(
+                                id: "elder_meadow_clue",
+                                category: Lore,
+                                title: "Elder's Warning",
+                                body: "Elder Maren warned that the goblin raiders have been emerging from the sunken crypt east of the meadow.",
+                            ),
+                        ],
+                    ),
                     (text: "Here is a donation.", target: Some(2), conditions: [HasGold(50)], actions: [TakeGold(50)]),
                     (text: "Farewell."),
                     (
